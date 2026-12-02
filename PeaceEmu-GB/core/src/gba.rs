@@ -594,4 +594,58 @@ mod dma_execution_tests {
         assert_eq!(gba.io_devs.dmac.channels[0].ctrl.0 & (1 << 15), 0);
         assert_ne!(gba.interrupt_flags.get().value() & (1 << 8), 0);
     }
+
+    #[test]
+    fn immediate_dma_executes_every_unit_with_sequential_bus_timing() {
+        let mut gba = test_gba();
+        let source = 0x0200_0000;
+        let destination = 0x0300_0000;
+        let expected = [0x1234, 0x5678, 0x9abc];
+
+        for (index, value) in expected.iter().copied().enumerate() {
+            gba.sysbus.store_16(
+                source + (index as u32) * 2,
+                value,
+                MemoryAccess::NonSeq,
+            );
+        }
+
+        gba.io_devs.dmac.write_16(0, 0, source as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 2, (source >> 16) as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 4, destination as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 6, (destination >> 16) as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 8, expected.len() as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 10, 0xc000, &mut gba.scheduler);
+
+        gba.scheduler.update(3);
+        assert!(!gba.handle_events());
+        assert!(gba.io_devs.dmac.is_active());
+
+        let transfer_start = gba.scheduler.timestamp();
+        for unit in 0..expected.len() {
+            gba.single_step();
+            assert_eq!(
+                gba.io_devs.dmac.is_active(),
+                unit + 1 < expected.len(),
+                "DMA active state after unit {}",
+                unit + 1
+            );
+        }
+
+        // Each halfword uses one EWRAM access (3 cycles) and one IWRAM
+        // access (1 cycle), including the sequential accesses in this burst.
+        assert_eq!(gba.scheduler.timestamp() - transfer_start, 12);
+
+        for (index, value) in expected.iter().copied().enumerate() {
+            assert_eq!(
+                gba.sysbus.load_16(
+                    destination + (index as u32) * 2,
+                    MemoryAccess::NonSeq,
+                ),
+                value
+            );
+        }
+        assert_ne!(gba.interrupt_flags.get().value() & (1 << 8), 0);
+    }
+
 }
