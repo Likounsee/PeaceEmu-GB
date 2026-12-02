@@ -35,7 +35,7 @@ impl DebugPort {
     pub fn is_debug_access(x: u32) -> bool {
         x == REG_DEBUG_ENABLE
             || x == REG_DEBUG_FLAGS
-            || (x >= REG_DEBUG_STRING && x <= REG_DEBUG_STRING + (DEBUG_STRING_SIZE as u32))
+            || (x >= REG_DEBUG_STRING && x < REG_DEBUG_STRING + (DEBUG_STRING_SIZE as u32))
     }
 
     pub fn read(&mut self, addr: u32) -> u16 {
@@ -45,7 +45,7 @@ impl DebugPort {
         match addr {
             REG_DEBUG_ENABLE => 0x1DEA,
             REG_DEBUG_FLAGS => self.flags.0,
-            x if x >= REG_DEBUG_STRING && x <= REG_DEBUG_STRING + (DEBUG_STRING_SIZE as u32) => {
+            x if x >= REG_DEBUG_STRING && x < REG_DEBUG_STRING + (DEBUG_STRING_SIZE as u32) => {
                 self.debug_string.read_16(addr - REG_DEBUG_STRING)
             }
             _ => 0,
@@ -69,21 +69,23 @@ impl DebugPort {
                     self.debug_string.write_16(addr - REG_DEBUG_STRING, value);
                 }
             }
-            _ => unreachable!(),
+            _ => trace!("ignored invalid mGBA debug write at {addr:#010x}"),
         }
     }
 
     fn debug(&mut self) {
         if self.flags.send() {
-            let message = str::from_utf8(&self.debug_string)
-                .expect("Failed to parse log message to valid utf8");
+            let message = String::from_utf8_lossy(&self.debug_string);
 
             let level: Level = match self.flags.level() {
                 0 | 1 => Level::Error,
                 2 => Level::Warn,
                 3 => Level::Info,
                 4 => Level::Debug,
-                _ => panic!("invalid log level"),
+                invalid => {
+                    warn!("mGBA debug port requested invalid log level {invalid}; using warning");
+                    Level::Warn
+                }
             };
 
             log!(level, "[mGBA mLOG]: {}", message);
@@ -104,4 +106,39 @@ bitfield! {
     u16;
     pub into usize, level, _: 3, 0;
     pub send, set_send: 8;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn malformed_debug_message_and_level_do_not_crash() {
+        let mut port = DebugPort::new();
+        port.enable = true;
+        port.flags = DebugFlags((1 << 8) | 0x0f);
+        port.debug_string[0] = 0xff;
+
+        port.debug();
+
+        assert!(!port.flags.send());
+        assert!(port.debug_string.iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn debug_string_end_address_is_exclusive() {
+        assert!(DebugPort::is_debug_access(
+            REG_DEBUG_STRING + DEBUG_STRING_SIZE as u32 - 2
+        ));
+        assert!(!DebugPort::is_debug_access(
+            REG_DEBUG_STRING + DEBUG_STRING_SIZE as u32
+        ));
+    }
+
+    #[test]
+    fn invalid_debug_write_is_ignored() {
+        let mut port = DebugPort::new();
+        port.write(REG_DEBUG_STRING + DEBUG_STRING_SIZE as u32, 0xffff);
+        assert!(port.debug_string.iter().all(|byte| *byte == 0));
+    }
 }
