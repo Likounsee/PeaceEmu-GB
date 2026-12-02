@@ -50,8 +50,14 @@ impl Timer {
 
     #[inline]
     fn sync_timer_data(&mut self, timestamp: usize) {
-        let ticks_passed = (timestamp - self.start_time) >> self.prescalar_shift;
-        self.data += ticks_passed as u16;
+        // Account only for complete prescaler periods. Advance the reference time
+        // by those periods so repeated reads cannot count the same cycles twice.
+        let elapsed_cycles = timestamp.saturating_sub(self.start_time);
+        let ticks_passed = elapsed_cycles >> self.prescalar_shift;
+        let accounted_cycles = ticks_passed << self.prescalar_shift;
+
+        self.data = self.data.wrapping_add(ticks_passed as u16);
+        self.start_time = self.start_time.saturating_add(accounted_cycles);
     }
 
     #[inline]
@@ -275,4 +281,72 @@ bitfield! {
     cascade, _ : 2;
     irq_enabled, _ : 6;
     enabled, set_enabled : 7;
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    fn timer(prescalar_shift: usize, start_time: usize, data: u16) -> Timer {
+        let flags = Rc::new(Cell::new(super::super::interrupt::IrqBitmask::default()));
+        let mut timer = Timer::new(0, flags);
+        timer.prescalar_shift = prescalar_shift;
+        timer.start_time = start_time;
+        timer.data = data;
+        timer
+    }
+
+    #[test]
+    fn repeated_reads_do_not_count_the_same_cycles_twice() {
+        let mut timer = timer(0, 100, 0x1000);
+
+        timer.sync_timer_data(110);
+        assert_eq!(timer.data, 0x100a);
+
+        timer.sync_timer_data(110);
+        assert_eq!(timer.data, 0x100a);
+
+        timer.sync_timer_data(115);
+        assert_eq!(timer.data, 0x100f);
+    }
+
+    #[test]
+    fn prescaler_keeps_partial_cycles_between_reads() {
+        let mut timer = timer(6, 100, 0);
+
+        timer.sync_timer_data(163);
+        assert_eq!(timer.data, 0);
+        assert_eq!(timer.start_time, 100);
+
+        timer.sync_timer_data(164);
+        assert_eq!(timer.data, 1);
+        assert_eq!(timer.start_time, 164);
+
+        timer.sync_timer_data(227);
+        assert_eq!(timer.data, 1);
+        timer.sync_timer_data(228);
+        assert_eq!(timer.data, 2);
+    }
+
+    #[test]
+    fn timer_counter_wraps_like_a_hardware_register() {
+        let mut timer = timer(0, 0, u16::MAX);
+
+        timer.sync_timer_data(1);
+
+        assert_eq!(timer.data, 0);
+    }
+
+    #[test]
+    fn timestamp_before_reference_does_not_underflow() {
+        let mut timer = timer(0, 20, 7);
+
+        timer.sync_timer_data(10);
+
+        assert_eq!(timer.data, 7);
+        assert_eq!(timer.start_time, 20);
+    }
 }
