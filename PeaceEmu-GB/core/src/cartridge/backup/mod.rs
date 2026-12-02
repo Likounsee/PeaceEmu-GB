@@ -31,7 +31,10 @@ impl From<String> for BackupType {
             "flash128k" => Flash1M,
             "flash64k" => Flash512,
             "eeprom" => Eeprom,
-            _ => panic!("invalid save type {}", value),
+            _ => {
+                log::warn!("invalid save type {value:?}; falling back to automatic detection");
+                AutoDetect
+            },
         }
     }
 }
