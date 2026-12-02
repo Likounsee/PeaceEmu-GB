@@ -194,7 +194,7 @@ impl Scheduler {
     #[inline]
     pub fn get_cycles_to_next_event(&self) -> usize {
         if let Some(event) = self.events.peek() {
-            event.time - self.timestamp
+            event.time.saturating_sub(self.timestamp)
         } else {
             0
         }
@@ -391,4 +391,32 @@ mod test {
             println!("{:?}", typ);
         }
     }
+
+    #[test]
+    fn overdue_event_has_zero_cycles_until_due() {
+        let mut sched = Scheduler::new();
+        let event = EventType::DmaActivateChannel(1);
+
+        sched.schedule_at(event, 4);
+        sched.update(7);
+
+        assert_eq!(sched.get_cycles_to_next_event(), 0);
+        assert_eq!(sched.pop_pending_event(), Some((event, 4)));
+    }
+
+    #[test]
+    fn fast_forward_does_not_move_time_back_for_overdue_event() {
+        let mut sched = Scheduler::new();
+
+        sched.schedule_at(EventType::TimerOverflow(0), 8);
+        sched.update(12);
+        sched.fast_forward_to_next();
+
+        assert_eq!(sched.timestamp(), 12);
+        assert_eq!(
+            sched.pop_pending_event(),
+            Some((EventType::TimerOverflow(0), 8))
+        );
+    }
+
 }
