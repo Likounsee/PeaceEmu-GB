@@ -348,7 +348,7 @@ impl GameBoyAdvance {
             // performance-wise it would be best to run as many cycles as fast as possible while we know there are no pending events.
             // Safety: Since we pushed a RunLimitReached event, we know this check has a hard limit
             while self.scheduler.timestamp()
-                <= unsafe { self.scheduler.timestamp_of_next_event_unchecked() }
+                < unsafe { self.scheduler.timestamp_of_next_event_unchecked() }
             {
                 self.single_step();
                 if CHECK_BREAKPOINTS
