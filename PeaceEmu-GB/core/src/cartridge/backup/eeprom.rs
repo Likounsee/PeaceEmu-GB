@@ -183,12 +183,20 @@ impl EepromChip {
             }
             RxData => {
                 if self.rx_count == 64 {
-                    let mut data = self.rx_buffer;
-                    debug!("writing {:#x} to memory address {:#x}", data, self.address);
-                    for i in 0..8 {
-                        self.memory
-                            .write(self.address + (7 - i), (data & 0xff) as u8);
-                        data >>= 8;
+                    debug!(
+                        "writing {:#x} to memory address {:#x}",
+                        self.rx_buffer, self.address
+                    );
+                    let bytes = self.rx_buffer.to_be_bytes();
+                    let end = self.address + bytes.len();
+                    if let Some(destination) = self.memory.bytes_mut().get_mut(self.address..end) {
+                        destination.copy_from_slice(&bytes);
+                        self.memory.flush();
+                    } else {
+                        log::warn!(
+                            "ignored EEPROM write outside save memory: address {:#x}",
+                            self.address
+                        );
                     }
                     next_state = Some(StopBit(Write));
                     self.reset_rx_buffer();
