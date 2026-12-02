@@ -355,3 +355,20 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
 fn add_carry_result(a: u64, b: u64) -> bool {
     a.wrapping_add(b) > 0xffffffff
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Arm7tdmiCore, SimpleMemory};
+    use rustboyadvance_utils::Shared;
+
+    #[test]
+    fn rotated_immediate_operand_is_not_treated_as_an_invalid_shift() {
+        let memory = Shared::new(SimpleMemory::new(0x1000));
+        let mut cpu = Arm7tdmiCore::new(memory);
+        let operand = BarrelShifterValue::RotatedImmediate(0x80, 8);
+        let mut carry = false;
+
+        assert_eq!(cpu.get_barrel_shifted_value(&operand, &mut carry), 0x8000_0000);
+    }
+}
