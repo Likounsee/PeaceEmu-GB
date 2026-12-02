@@ -93,6 +93,7 @@ impl Gpu {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sched::Scheduler;
     use std::{cell::Cell, rc::Rc};
 
     #[test]
