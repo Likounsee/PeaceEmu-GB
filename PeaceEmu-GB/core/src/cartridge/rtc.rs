@@ -2,7 +2,6 @@ use bit::BitIndex;
 use bit_reverse::LookupReverse;
 use chrono::prelude::*;
 use chrono::LocalResult;
-use chrono::LocalResult;
 use num_derive::{FromPrimitive, ToPrimitive};
 use serde::{Deserialize, Serialize};
 
