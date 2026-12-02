@@ -312,12 +312,23 @@ impl EepromController {
     }
 
     pub fn write_half(&mut self, address: u32, value: u16) {
-        assert!(!self.detect);
+        if self.detect {
+            // The serial address width is not known until DMA3 identifies it.
+            // Ignore premature accesses rather than letting malformed software
+            // state terminate the emulator.
+            log::trace!("ignored EEPROM write before chip-size detection");
+            return;
+        }
         self.chip.borrow_mut().clock_data_in(address, value as u8);
     }
 
     pub fn read_half(&self, address: u32) -> u16 {
-        assert!(!self.detect);
+        if self.detect {
+            // An undetected EEPROM is idle and ready; DMA3 will establish the
+            // correct chip geometry when the first valid command is submitted.
+            log::trace!("EEPROM read before chip-size detection returned idle-high");
+            return 1;
+        }
         let mut chip = self.chip.borrow_mut();
         chip.clock_data_out(address) as u16
     }
@@ -469,6 +480,14 @@ mod tests {
             chip.state,
             SpiState::RxAddress(SpiInstruction::Read)
         ));
+    }
+
+    #[test]
+    fn premature_direct_access_before_size_detection_is_safe() {
+        let mut eeprom = EepromController::new(None);
+        eeprom.write_half(EEPROM_BASE_ADDR, 0xffff);
+        assert_eq!(eeprom.read_half(EEPROM_BASE_ADDR), 1);
+        assert!(eeprom.detect);
     }
 
     #[test]
