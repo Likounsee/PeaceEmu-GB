@@ -177,6 +177,13 @@ impl EepromChip {
                 }
             }
             StopBit(Read) => {
+                if self.rx_buffer & 1 != 0 {
+                    log::warn!("EEPROM rejected READ command with an invalid stop bit");
+                    self.state = RxInstruction;
+                    self.reset_rx_buffer();
+                    self.reset_tx_buffer();
+                    return;
+                }
                 next_state = Some(TxDummy);
                 self.reset_rx_buffer();
                 self.reset_tx_buffer();
@@ -522,6 +529,22 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), original);
 
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn read_command_with_invalid_stop_bit_resets_the_serial_protocol() {
+        let memory = BackupFile::new(EepromType::Eeprom512.size(), None);
+        let mut chip = EepromChip::new(EepromType::Eeprom512, memory);
+        let mut request = make_spi_read_request(0);
+        *request.last_mut().unwrap() = 1;
+
+        for bit in request {
+            chip.clock_data_in(EEPROM_BASE_ADDR, bit as u8);
+        }
+
+        assert!(matches!(chip.state, SpiState::RxInstruction));
+        assert_eq!(chip.rx_count, 0);
+        assert_eq!(chip.rx_buffer, 0);
     }
 
     #[test]
