@@ -48,6 +48,16 @@ pub mod consts {
 
 use consts::*;
 
+#[inline]
+fn sram_access_cycles(byte_cycles: usize, width: MemoryAccessWidth) -> usize {
+    byte_cycles
+        * match width {
+            MemoryAccess8 => 1,
+            MemoryAccess16 => 2,
+            MemoryAccess32 => 4,
+        }
+}
+
 // Only the first 15 entries are actually used, the rest are dummy entries for open-bus
 const CYCLE_LUT_SIZE: usize = 0x100;
 
@@ -255,11 +265,7 @@ impl SysBus {
                     Seq => *self.cycle_luts.s_cycles16.get_unchecked(page),
                 }
             };
-            byte_cycles * match width {
-                MemoryAccess8 => 1,
-                MemoryAccess16 => 2,
-                MemoryAccess32 => 4,
-            }
+            sram_access_cycles(byte_cycles, width)
         } else {
             unsafe {
                 match width {
@@ -586,9 +592,9 @@ mod tests {
     #[test]
     fn sram_access_width_scales_with_its_eight_bit_bus() {
         let byte_cycles = 5; // WAITCNT SRAM setting 0
-        assert_eq!(byte_cycles * 1, 5); // 8-bit access
-        assert_eq!(byte_cycles * 2, 10); // 16-bit access
-        assert_eq!(byte_cycles * 4, 20); // 32-bit access
+        assert_eq!(sram_access_cycles(byte_cycles, MemoryAccess8), 5);
+        assert_eq!(sram_access_cycles(byte_cycles, MemoryAccess16), 10);
+        assert_eq!(sram_access_cycles(byte_cycles, MemoryAccess32), 20);
     }
 
     #[test]
