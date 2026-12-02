@@ -68,6 +68,8 @@ fn dma_channel_can_access_gamepak(channel_id: usize) -> bool {
     channel_id == 3
 }
 
+/// Check whether a DMA master can access palette RAM, VRAM, or OAM
+/// in the current display phase. Other address regions are unaffected.
 #[inline]
 fn dma_video_access_allowed(
     addr: Addr,
@@ -746,8 +748,22 @@ mod tests {
 
     #[test]
     fn dma_video_access_policy_does_not_restrict_non_video_memory() {
-        for addr in [0x0200_0000, 0x0300_0000, 0x0800_0000] {
-            assert!(dma_video_access_allowed(addr, false, false, false, false));
+        for addr in [0x0200_0000, 0x0300_0000, 0x0400_0000, 0x0800_0000] {
+            for (vblank, hblank, force_blank, hblank_interval_free) in [
+                (false, false, false, false),
+                (true, false, false, false),
+                (false, true, false, false),
+                (false, false, true, false),
+                (false, true, true, true),
+            ] {
+                assert!(dma_video_access_allowed(
+                    addr,
+                    vblank,
+                    hblank,
+                    force_blank,
+                    hblank_interval_free,
+                ));
+            }
         }
     }
 
