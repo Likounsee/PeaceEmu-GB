@@ -262,16 +262,16 @@ impl Timers {
 
     pub fn handle_write(&mut self, io_addr: u32, value: u16, sched: &mut Scheduler) {
         match io_addr {
-            REG_TM0CNT_L => self.timers[0].initial_data = value
+            REG_TM0CNT_L => self.timers[0].initial_data = value,
             REG_TM0CNT_H => self.write_timer_ctl(0, value, sched),
 
-            REG_TM1CNT_L => self.timers[1].initial_data = value
+            REG_TM1CNT_L => self.timers[1].initial_data = value,
             REG_TM1CNT_H => self.write_timer_ctl(1, value, sched),
 
-            REG_TM2CNT_L => self.timers[2].initial_data = value
+            REG_TM2CNT_L => self.timers[2].initial_data = value,
             REG_TM2CNT_H => self.write_timer_ctl(2, value, sched),
 
-            REG_TM3CNT_L => self.timers[3].initial_data = value
+            REG_TM3CNT_L => self.timers[3].initial_data = value,
             REG_TM3CNT_H => self.write_timer_ctl(3, value, sched),
             _ => unreachable!(),
         }
