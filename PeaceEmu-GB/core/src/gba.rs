@@ -648,4 +648,55 @@ mod dma_execution_tests {
         assert_ne!(gba.interrupt_flags.get().value() & (1 << 8), 0);
     }
 
+
+    #[test]
+    fn simultaneous_immediate_dma_channels_execute_in_hardware_priority_order() {
+        let mut gba = test_gba();
+        let source_a = 0x0200_0000;
+        let source_b = 0x0200_0010;
+        let destination_a = 0x0300_0000;
+        let destination_b = 0x0300_0010;
+        let sentinel = 0xdead;
+
+        gba.sysbus.store_16(source_a, 0x1234, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(source_b, 0x5678, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(destination_a, sentinel, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(destination_b, sentinel, MemoryAccess::NonSeq);
+
+        for (channel, source, destination) in [
+            (0, source_a, destination_a),
+            (1, source_b, destination_b),
+        ] {
+            gba.io_devs.dmac.write_16(channel, 0, source as u16, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(channel, 2, (source >> 16) as u16, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(channel, 4, destination as u16, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(channel, 6, (destination >> 16) as u16, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(channel, 8, 1, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(channel, 10, 0x8000, &mut gba.scheduler);
+        }
+
+        gba.scheduler.update(3);
+        assert!(!gba.handle_events());
+        assert!(gba.io_devs.dmac.is_active());
+
+        // DMA0 has priority over DMA1 when both activation events coincide.
+        gba.single_step();
+        assert_eq!(
+            gba.sysbus.load_16(destination_a, MemoryAccess::NonSeq),
+            0x1234
+        );
+        assert_eq!(
+            gba.sysbus.load_16(destination_b, MemoryAccess::NonSeq),
+            sentinel
+        );
+        assert!(gba.io_devs.dmac.is_active());
+
+        gba.single_step();
+        assert_eq!(
+            gba.sysbus.load_16(destination_b, MemoryAccess::NonSeq),
+            0x5678
+        );
+        assert!(!gba.io_devs.dmac.is_active());
+    }
+
 }
