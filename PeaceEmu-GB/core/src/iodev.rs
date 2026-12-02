@@ -33,6 +33,9 @@ pub struct IoDevices {
     pub timers: Timers,
     pub dmac: DmaController,
     pub keyinput: u16,
+    // KEYCNT is omitted from the legacy save-state wire format for compatibility.
+    #[serde(skip)]
+    pub keycnt: u16,
     pub post_boot_flag: bool,
     pub waitcnt: WaitControl, // TODO also implement 4000800
     pub haltcnt: HaltState,
@@ -66,6 +69,7 @@ impl IoDevices {
             post_boot_flag: false,
             haltcnt: HaltState::Running,
             keyinput: keypad::KEYINPUT_ALL_RELEASED,
+            keycnt: 0,
             waitcnt: WaitControl(0),
             debug: DebugPort::new(),
             scheduler,
@@ -140,7 +144,8 @@ impl BusIO for IoDevices {
 
             REG_POSTFLG => io.post_boot_flag as u16,
             REG_HALTCNT => 0,
-            REG_KEYINPUT => io.keyinput,
+            REG_KEYINPUT => io.keyinput & 0x03ff,
+            REG_KEYCNT => io.keycnt,
 
             REG_BG0HOFS => io.gpu.bg_hofs[0],
             REG_BG0VOFS => io.gpu.bg_vofs[0],
@@ -317,10 +322,10 @@ impl BusIO for IoDevices {
             }
 
             REG_POSTFLG => io.post_boot_flag = value != 0,
+            REG_KEYCNT => io.keycnt = value & 0xc3ff,
             REG_HALTCNT => {
                 if value & 0x80 != 0 {
-                    // io.haltcnt = HaltState::Stop;
-                    panic!("Can't handle HaltCtrl == Stop yet");
+                    io.haltcnt = HaltState::Stop(io.keyinput & 0x03ff);
                 } else {
                     io.haltcnt = HaltState::Halt;
                 }
