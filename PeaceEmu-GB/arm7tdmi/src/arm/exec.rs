@@ -114,7 +114,15 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
         match self.cpsr.mode() {
             CpuMode::User => {
                 if SPSR_FLAG {
-                    panic!("User mode can't access SPSR")
+                    let instruction_address = self.pc_arm();
+                    log::warn!(
+                        "ARM instruction attempted SPSR access in User mode at {instruction_address:08x}"
+                    );
+                    self.exception(
+                        Exception::UndefinedInstruction,
+                        instruction_address.wrapping_add(4),
+                    );
+                    return CpuAction::PipelineFlushed;
                 }
                 self.cpsr.set_flag_bits(value);
             }
