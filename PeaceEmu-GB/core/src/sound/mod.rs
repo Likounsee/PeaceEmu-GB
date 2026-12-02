@@ -299,7 +299,7 @@ impl SoundController {
                 self.sqr1_sweep_shift as u16
                     | cbit(3, self.sqr1_sweep_negate)
                     | ((self.sqr1_sweep_time as u16) << 4)
-            }
+            },
             REG_SOUND1CNT_H => {
                 ((DUTY_RATIOS
                     .iter()
@@ -309,8 +309,8 @@ impl SoundController {
                     | ((self.sqr1_step_time as u16) << 8)
                     | cbit(11, self.sqr1_step_increase)
                     | ((self.sqr1_initial_vol as u16) << 12)
-            }
-            REG_SOUND1CNT_X => cbit(14, self.sqr1_timed)
+            },
+            REG_SOUND1CNT_X => cbit(14, self.sqr1_timed),
             REG_SOUND2CNT_L => {
                 ((DUTY_RATIOS
                     .iter()
@@ -320,22 +320,22 @@ impl SoundController {
                     | ((self.sqr2_step_time as u16) << 8)
                     | cbit(11, self.sqr2_step_increase)
                     | ((self.sqr2_initial_vol as u16) << 12)
-            }
-            REG_SOUND2CNT_H => cbit(14, self.sqr2_timed)
+            },
+            REG_SOUND2CNT_H => cbit(14, self.sqr2_timed),
             REG_SOUND3CNT_L => {
                 cbit(7, self.wave_enabled)
                     | cbit(6, self.wave_bank != 0)
                     | cbit(5, self.wave_dimension_64)
-            }
+            },
             REG_SOUND3CNT_H => {
                 ((self.wave_volume as u16) << 13) | cbit(15, self.wave_force_volume)
-            }
+            },
             REG_SOUND3CNT_X => cbit(14, self.wave_timed),
             REG_SOUND4CNT_L => {
                 ((self.noise_step_time as u16) << 8)
                     | cbit(11, self.noise_step_increase)
                     | ((self.noise_initial_vol as u16) << 12)
-            }
+            },
             REG_SOUND4CNT_H => {
                 self.noise_divisor as u16
                     | cbit(3, self.noise_short)
