@@ -54,6 +54,16 @@ fn is_sram_address(addr: Addr) -> bool {
 }
 
 #[inline]
+fn is_gamepak_rom_address(addr: Addr) -> bool {
+    matches!(
+        (addr >> 24) as usize,
+        PAGE_GAMEPAK_WS0 | (PAGE_GAMEPAK_WS0 + 1)
+            | PAGE_GAMEPAK_WS1 | (PAGE_GAMEPAK_WS1 + 1)
+            | PAGE_GAMEPAK_WS2 | (PAGE_GAMEPAK_WS2 + 1)
+    )
+}
+
+#[inline]
 fn sram_access_cycles(byte_cycles: usize, width: MemoryAccessWidth) -> usize {
     byte_cycles
         * match width {
@@ -169,6 +179,10 @@ pub struct SysBus {
 
     cycle_luts: CycleLookupTables,
 
+    // Last value driven by the DMA data bus. SysBus is reconstructed from
+    // save states, so this latch currently resets when a state is loaded.
+    dma_bus_value: u32,
+
     pub trace_access: bool,
 }
 
@@ -182,6 +196,42 @@ impl SchedulerConnect for SysBus {
 }
 
 impl SysBus {
+    /// DMA source reads that are electrically unavailable return the previous
+    /// DMA bus value instead of reading the backing cartridge/backup device.
+    #[inline]
+    pub(crate) fn dma_load_16(
+        &mut self,
+        channel_id: usize,
+        addr: Addr,
+        access: MemoryAccess,
+    ) -> u16 {
+        self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
+        if is_sram_address(addr) || (channel_id == 0 && is_gamepak_rom_address(addr)) {
+            return self.dma_bus_value as u16;
+        }
+
+        let value = self.read_16(addr);
+        self.dma_bus_value = (value as u32) | ((value as u32) << 16);
+        value
+    }
+
+    #[inline]
+    pub(crate) fn dma_load_32(
+        &mut self,
+        channel_id: usize,
+        addr: Addr,
+        access: MemoryAccess,
+    ) -> u32 {
+        self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
+        if is_sram_address(addr) || (channel_id == 0 && is_gamepak_rom_address(addr)) {
+            return self.dma_bus_value;
+        }
+
+        let value = self.read_32(addr);
+        self.dma_bus_value = value;
+        value
+    }
+
     /// Perform a DMA write while applying restrictions specific to the DMA bus.
     ///
     /// Game Pak SRAM is not a valid DMA destination. Keep the normal bus timing,
@@ -224,6 +274,7 @@ impl SysBus {
             ewram,
             iwram,
             cycle_luts: luts,
+            dma_bus_value: 0,
             trace_access: false,
         }
     }
@@ -600,6 +651,22 @@ impl DmaNotifer for SysBus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dma_gamepak_source_detection_covers_rom_waitstates_only() {
+        for page in [
+            PAGE_GAMEPAK_WS0,
+            PAGE_GAMEPAK_WS0 + 1,
+            PAGE_GAMEPAK_WS1,
+            PAGE_GAMEPAK_WS1 + 1,
+            PAGE_GAMEPAK_WS2,
+            PAGE_GAMEPAK_WS2 + 1,
+        ] {
+            assert!(is_gamepak_rom_address((page as u32) << 24));
+        }
+        assert!(!is_gamepak_rom_address(SRAM_LO));
+        assert!(!is_gamepak_rom_address(0x0200_0000));
+    }
 
     #[test]
     fn dma_sram_destination_detection_covers_both_mirrors() {
