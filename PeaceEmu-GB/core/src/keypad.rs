@@ -51,6 +51,19 @@ pub fn irq_condition(keyinput: u16, keycnt: u16) -> bool {
     }
 }
 
+/// Returns true when an enabled KEYCNT condition changes from false to true.
+pub fn irq_triggered(
+    previous_keyinput: u16,
+    current_keyinput: u16,
+    keycnt: u16,
+    interrupt_enabled: bool,
+) -> bool {
+    keycnt & (1 << 14) != 0
+        && interrupt_enabled
+        && !irq_condition(previous_keyinput, keycnt)
+        && irq_condition(current_keyinput, keycnt)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -70,6 +83,17 @@ mod tests {
         let both = only_a & !(1 << Keys::ButtonB as u16);
         assert!(!irq_condition(only_a, keycnt));
         assert!(irq_condition(both, keycnt));
+    }
+
+    #[test]
+    fn keypad_irq_requires_enable_bits_and_a_rising_condition_edge() {
+        let keycnt = (1 << 14) | (1 << Keys::ButtonA as u16);
+        let pressed = KEYINPUT_ALL_RELEASED & !(1 << Keys::ButtonA as u16);
+
+        assert!(!irq_triggered(KEYINPUT_ALL_RELEASED, pressed, keycnt, false));
+        assert!(irq_triggered(KEYINPUT_ALL_RELEASED, pressed, keycnt, true));
+        assert!(!irq_triggered(pressed, pressed, keycnt, true));
+        assert!(!irq_triggered(pressed, KEYINPUT_ALL_RELEASED, keycnt, true));
     }
 
     #[test]
