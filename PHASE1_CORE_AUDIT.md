@@ -6,13 +6,16 @@ This phase audits and hardens the existing Game Boy Advance emulation core. It d
 
 The core remains an internal component developed for PeaceEmu. Its existing Rust interfaces are maintained only as needed by the emulator.
 
-## Changes in this phase branch
+## Changes now committed on `main`
 
 - Replaced the process-global mutable frame overshoot counters in `GameBoyAdvance::frame` and the debugger's interruptible frame loop with per-instance state.
 - Used saturating arithmetic for frame-cycle budgeting so an unexpected cycle count cannot cause unsigned underflow.
 - Added unit tests for frame budget carry and overshoot boundary handling.
 - Reset the per-instance frame phase when restoring a save state; the current serialized format does not yet store this host-side pacing value.
-- Updated project status wording to describe internal PeaceEmu integration rather than a public developer API.
+- Added an explicit `BackupType::None` option. It disables cartridge backup memory even when a per-game save override exists.
+- Kept automatic detection as the default: SRAM, Flash and EEPROM games receive persistent `.sav` files; games with no detected save hardware remain without an external save file.
+- Added regression tests for no-save, undetected and SRAM file-creation behavior.
+- Updated project status and README to describe the internal-only integration and conditional save-file behavior.
 
 ## Confirmed audit findings
 
