@@ -206,7 +206,7 @@ impl SysBus {
         access: MemoryAccess,
     ) -> u16 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
-        if is_sram_address(addr) || (channel_id == 0 && is_gamepak_rom_address(addr)) {
+        if is_sram_address(addr) || (channel_id != 3 && is_gamepak_rom_address(addr)) {
             return self.dma_bus_value as u16;
         }
 
@@ -237,17 +237,17 @@ impl SysBus {
     /// Game Pak SRAM is not a valid DMA destination. Keep the normal bus timing,
     /// but suppress the write so DMA cannot modify SRAM/Flash backup media.
     #[inline]
-    pub(crate) fn dma_store_16(&mut self, addr: Addr, value: u16, access: MemoryAccess) {
+    pub(crate) fn dma_store_16(&mut self, channel_id: usize, addr: Addr, value: u16, access: MemoryAccess) {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
-        if !is_sram_address(addr) {
+        if !is_sram_address(addr) && (channel_id == 3 || !is_gamepak_rom_address(addr)) {
             self.write_16(addr, value);
         }
     }
 
     #[inline]
-    pub(crate) fn dma_store_32(&mut self, addr: Addr, value: u32, access: MemoryAccess) {
+    pub(crate) fn dma_store_32(&mut self, channel_id: usize, addr: Addr, value: u32, access: MemoryAccess) {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
-        if !is_sram_address(addr) {
+        if !is_sram_address(addr) && (channel_id == 3 || !is_gamepak_rom_address(addr)) {
             self.write_32(addr, value);
         }
     }
