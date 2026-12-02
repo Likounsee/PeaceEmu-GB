@@ -508,13 +508,12 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
 
         let rlist = insn.register_list();
 
-        if FLAG_S {
-            match self.cpsr.mode() {
-                CpuMode::User | CpuMode::System => {
-                    panic!("LDM/STM with S bit in unprivileged mode")
-                }
-                _ => {}
-            };
+        if FLAG_S && self.cpsr.mode() == CpuMode::User {
+            // The architecture classifies this encoding as unpredictable in
+            // User mode. Keep execution deterministic and non-fatal by treating
+            // the requested user-bank transfer as the currently visible bank.
+            // System mode is privileged and shares the User register bank.
+            log::warn!("LDM/STM with S bit executed in User mode; using visible User registers");
         }
 
         let user_bank_transfer = if FLAG_S {
