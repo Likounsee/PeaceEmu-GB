@@ -77,12 +77,9 @@ fn dma_video_access_allowed(
     hblank_interval_free: bool,
 ) -> bool {
     let page = (addr >> 24) as usize;
-    if force_blank || vblank {
-        return matches!(page, PAGE_PALRAM | PAGE_VRAM | PAGE_OAM);
-    }
     match page {
-        PAGE_PALRAM | PAGE_VRAM => hblank,
-        PAGE_OAM => hblank && hblank_interval_free,
+        PAGE_PALRAM | PAGE_VRAM => force_blank || vblank || hblank,
+        PAGE_OAM => force_blank || vblank || (hblank && hblank_interval_free),
         _ => true,
     }
 }
