@@ -282,43 +282,55 @@ impl Gpu {
         match self.dispcnt.mode {
             0 => {
                 for bg in 0..=3 {
-                    if self.dispcnt.enable_bg[bg] {
+                    if self.dispcnt.enable_bg[bg] && self.should_render_bg(bg) {
                         self.render_reg_bg(bg);
                     }
                 }
+                self.mosaic_sfx();
                 self.finalize_scanline(0, 3);
             }
             1 => {
-                if self.dispcnt.enable_bg[2] {
+                if self.dispcnt.enable_bg[2] && self.should_render_bg(2) {
                     self.render_aff_bg(2);
                 }
-                if self.dispcnt.enable_bg[1] {
+                if self.dispcnt.enable_bg[1] && self.should_render_bg(1) {
                     self.render_reg_bg(1);
                 }
-                if self.dispcnt.enable_bg[0] {
+                if self.dispcnt.enable_bg[0] && self.should_render_bg(0) {
                     self.render_reg_bg(0);
                 }
+                self.mosaic_sfx();
                 self.finalize_scanline(0, 2);
             }
             2 => {
-                if self.dispcnt.enable_bg[3] {
+                if self.dispcnt.enable_bg[3] && self.should_render_bg(3) {
                     self.render_aff_bg(3);
                 }
                 if self.dispcnt.enable_bg[2] {
                     self.render_aff_bg(2);
                 }
+                self.mosaic_sfx();
                 self.finalize_scanline(2, 3);
             }
             3 => {
-                self.render_mode3(2);
+                if self.should_render_bg(2) {
+                    self.render_mode3(2);
+                }
+                self.mosaic_sfx();
                 self.finalize_scanline(2, 2);
             }
             4 => {
-                self.render_mode4(2);
+                if self.should_render_bg(2) {
+                    self.render_mode4(2);
+                }
+                self.mosaic_sfx();
                 self.finalize_scanline(2, 2);
             }
             5 => {
-                self.render_mode5(2);
+                if self.should_render_bg(2) {
+                    self.render_mode5(2);
+                }
+                self.mosaic_sfx();
                 self.finalize_scanline(2, 2);
             }
             // Display modes 6 and 7 are reserved on GBA hardware. Their
@@ -332,7 +344,6 @@ impl Gpu {
                 self.frame_buffer[start..start + DISPLAY_WIDTH].fill(backdrop);
             }
         }
-        // self.mosaic_sfx();
     }
 
     /// Clears the gpu obj buffer
