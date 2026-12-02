@@ -367,6 +367,43 @@ mod tests {
     use rustboyadvance_utils::Shared;
 
     #[test]
+    fn barrel_shifter_obeys_arm7_zero_and_32_bit_edge_cases() {
+        let memory = Shared::new(SimpleMemory::new(0x1000));
+        let mut cpu = Arm7tdmiCore::new(memory);
+        let mut carry = true;
+
+        assert_eq!(cpu.lsl(0x8000_0001, 0, &mut carry), 0x8000_0001);
+        assert!(carry);
+        assert_eq!(cpu.lsl(1, 32, &mut carry), 0);
+        assert!(carry);
+        assert_eq!(cpu.lsl(1, 33, &mut carry), 0);
+        assert!(!carry);
+
+        carry = false;
+        assert_eq!(cpu.lsr(0x8000_0000, 0, &mut carry, true), 0);
+        assert!(carry);
+        carry = false;
+        assert_eq!(cpu.lsr(0x8000_0000, 0, &mut carry, false), 0x8000_0000);
+        assert!(!carry);
+
+        carry = false;
+        assert_eq!(cpu.asr(0x8000_0000, 0, &mut carry, true), 0xffff_ffff);
+        assert!(carry);
+        carry = true;
+        assert_eq!(cpu.asr(0x7fff_ffff, 32, &mut carry, false), 0);
+        assert!(!carry);
+
+        carry = false;
+        assert_eq!(cpu.ror(0x8000_0001, 0, &mut carry, true, true), 0x4000_0000);
+        assert!(carry);
+        carry = false;
+        assert_eq!(cpu.ror(0x8000_0001, 0, &mut carry, false, true), 0x8000_0001);
+        assert!(!carry);
+        assert_eq!(cpu.ror(0x8000_0001, 32, &mut carry, false, false), 0x8000_0001);
+        assert!(carry);
+    }
+
+    #[test]
     fn rotated_immediate_operand_is_not_treated_as_an_invalid_shift() {
         let memory = Shared::new(SimpleMemory::new(0x1000));
         let mut cpu = Arm7tdmiCore::new(memory);
