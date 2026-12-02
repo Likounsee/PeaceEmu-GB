@@ -289,7 +289,7 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
                 let abs = self.register_shift(shifted_reg, carry);
                 if added { abs } else { (-(abs as i32)) as u32 }
             }
-            _ => panic!("bad barrel shift"),
+
         }
     }
 
