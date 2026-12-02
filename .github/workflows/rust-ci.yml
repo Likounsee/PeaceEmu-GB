@@ -1,0 +1,51 @@
+name: Rust CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "PeaceEmu-GB/**"
+      - ".github/workflows/**"
+      - ".gitignore"
+  pull_request:
+    paths:
+      - "PeaceEmu-GB/**"
+      - ".github/workflows/**"
+      - ".gitignore"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build and test (stable)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            PeaceEmu-GB -> target
+
+      - name: Check workspace
+        working-directory: PeaceEmu-GB
+        run: cargo check --workspace --locked
+
+      - name: Test workspace
+        working-directory: PeaceEmu-GB
+        run: cargo test --workspace --locked
+
+      - name: Check debugger feature
+        working-directory: PeaceEmu-GB
+        run: cargo check -p rustboyadvance-core --features debugger --locked

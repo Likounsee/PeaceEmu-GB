@@ -1,0 +1,17 @@
+# Rust build output
+/target/
+/PeaceEmu-GB/target/
+
+# Rust editor / compiler artifacts
+**/*.rs.bk
+
+# Native build artifacts
+*.lib
+*.dll
+
+# Game dumps and firmware (never commit these)
+*.bin
+*.gba
+
+# Logs
+.logs/

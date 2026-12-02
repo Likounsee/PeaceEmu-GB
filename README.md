@@ -1,62 +1,39 @@
 # PeaceEmu-GB
 
-**PeaceEmu's Game Boy Advance emulator, rebuilt on RustBoyAdvance-NG.**
+**A Game Boy Advance emulator backend for PeaceEmu, based on RustBoyAdvance-NG.**
 
-PeaceEmu-GB is changing its technical foundation. The previous experimental GBA core is being retired and will not be continued as the emulator's implementation base.
+PeaceEmu-GB uses [RustBoyAdvance-NG](https://github.com/michelhe/rustboyadvance-ng) as its emulation foundation. The former experimental GBA core has been retired; this repository now keeps the upstream-derived implementation isolated in [`PeaceEmu-GB/`](PeaceEmu-GB/).
 
-## New foundation
+## Repository layout
 
-The project will use [RustBoyAdvance-NG](https://github.com/michelhe/rustboyadvance-ng) as its upstream technical foundation. Its code is published under the MIT License. This permits reuse, modification and redistribution when the required copyright and license notices are preserved.
+- [`PeaceEmu-GB/`](PeaceEmu-GB/) — Rust workspace containing the GBA core, ARM7TDMI CPU and shared utilities.
+- [`.github/workflows/`](.github/workflows/) — GitHub Actions build and test automation.
+- [`LICENSE`](LICENSE) — license for original PeaceEmu project material.
+- [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — third-party attribution and licensing notes.
 
-We are not claiming authorship of the upstream emulator. PeaceEmu-GB will be a maintained integration and improvement of that codebase, with clear attribution and a record of upstream-derived components.
+## Build and test
 
-**Migration status:** the upstream RustBoyAdvance-NG core has been imported under [`PCMUGB/`](PCMUGB/). The imported upstream revision and the exact scope of the cleanup are documented in [`PCMUGB/UPSTREAM.md`](PCMUGB/UPSTREAM.md).
+Requirements: Rust 1.88 or newer (stable toolchain; Edition 2024).
 
-## Project approach
+From the repository root:
 
-- Start from the upstream implementation instead of maintaining the previous experimental core.
-- Prefer complete, coherent upstream subsystems over parallel reimplementations.
-- Keep the CPU (ARM7TDMI), memory bus, cartridge and backup devices, DMA, timers, interrupts, video, audio and BIOS-related code as the foundation.
-- Improve upstream code where measurable correctness, compatibility, performance, safety or maintainability issues are found.
-- Preserve upstream copyright notices and the applicable license files for every reused component.
-- Audit dependencies and all non-code assets separately before redistribution.
+```sh
+cd PeaceEmu-GB
+cargo check --workspace --locked
+cargo test --workspace --locked
+cargo check -p rustboyadvance-core --features debugger --locked
+```
 
-## Frontend and integration
+The same checks run automatically through GitHub Actions on pushes and pull requests.
 
-[GhostEngine](https://github.com/Likounsee) is the intended production frontend.
+## Frontend boundary
 
-PeaceEmu-GB will expose a clean emulator/backend API for GhostEngine. Upstream frontends and platform-specific UI layers are not part of the target integration:
+[GhostEngine](https://github.com/Likounsee) is the intended production frontend. This repository provides the emulation backend; it does not include upstream SDL2, WASM, Libretro, terminal or Android/JNI applications. A PeaceEmu-owned adapter/API will form the integration boundary with GhostEngine.
 
-- SDL2 desktop frontend
-- WASM frontend
-- Libretro frontend
-- terminal frontend
-- Android/JNI frontend
-- standalone demo runners and unrelated presentation code
+The core's internal GBA video hardware emulation is retained. It models the console's PPU and produces emulated frame data; it is not a desktop frontend or a replacement for GhostEngine's presentation layer.
 
-The emulator core must remain independent of GhostEngine's rendering and UI implementation.
+## Upstream and licensing
 
-## Licensing and third-party material
+The imported RustBoyAdvance-NG revision, exact source scope, exclusions and local changes are recorded in [`PeaceEmu-GB/UPSTREAM.md`](PeaceEmu-GB/UPSTREAM.md). Its MIT license is kept beside the imported source at [`PeaceEmu-GB/LICENSE`](PeaceEmu-GB/LICENSE).
 
-- The PeaceEmu project license remains in [LICENSE](LICENSE).
-- The RustBoyAdvance-NG MIT notice is preserved in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). When upstream code is copied or adapted, its copyright and license notice must accompany the reused code or substantial portions.
-- The upstream repository's MIT license does **not** automatically grant rights to third-party BIOS images, commercial ROMs, screenshots, artwork, binaries or other separately licensed material.
-- Dependencies and vendored components must be audited independently. No unverified BIOS, ROM or asset will be bundled.
-
-## Development priorities
-
-1. Build and test the imported core in isolation.
-2. Audit dependency licenses and the upstream test-suite assets.
-3. Create a PeaceEmu-owned adapter/API for GhostEngine.
-4. Integrate GhostEngine without importing upstream frontends.
-5. Improve hardware accuracy, compatibility, performance and diagnostics without regressing upstream behavior.
-
-The Rust edition and minimum supported Rust version will follow the requirements of the selected upstream revision. The project is not constrained to its former Rust 1.78 / Edition 2021 setup.
-
-## Upstream
-
-- Repository: https://github.com/michelhe/rustboyadvance-ng
-- License: MIT
-- Upstream copyright: Copyright (c) 2019 Michel Heily
-
-This project is not an official upstream project and does not imply endorsement or partnership with the upstream author.
+The root [`LICENSE`](LICENSE) applies to original PeaceEmu project material. It does not replace third-party licenses or claim ownership of upstream code. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and review dependency licenses independently. No commercial ROMs, proprietary BIOS images or unverified binary assets are bundled.

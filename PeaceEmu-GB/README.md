@@ -1,6 +1,6 @@
-# PCMUGB — RustBoyAdvance-NG core
+# PeaceEmu-GB — RustBoyAdvance-NG backend
 
-This directory contains the upstream RustBoyAdvance-NG Game Boy Advance emulator core integrated into PeaceEmu-GB.
+This directory contains the RustBoyAdvance-NG Game Boy Advance emulator core imported as the emulation backend for PeaceEmu-GB.
 
 ## Upstream source
 
@@ -9,28 +9,34 @@ This directory contains the upstream RustBoyAdvance-NG Game Boy Advance emulator
 - License: MIT
 - Copyright: Copyright (c) 2019 Michel Heily
 
-See [UPSTREAM.md](UPSTREAM.md) for the import scope, attribution and intentional exclusions.
+See [UPSTREAM.md](UPSTREAM.md) for the import scope, attribution, exclusions and local integration changes. The upstream MIT license is preserved in [LICENSE](LICENSE).
 
-## Layout
+## Workspace layout
 
-- `core/`: GBA machine, memory map, cartridge, BIOS interface, video, audio, DMA, timers, interrupts and debugger support.
+- `core/`: GBA machine, memory map, cartridge and backup devices, BIOS interface, video hardware, audio, DMA, timers, interrupts and debugger support.
 - `arm7tdmi/`: ARM7TDMI CPU core and ARM/Thumb instruction execution.
 - `utils/`: shared upstream utility crate.
-- `Cargo.toml`: reduced workspace containing only the three crates required for the emulator backend.
+- `Cargo.toml` / `Cargo.lock`: reduced workspace and pinned dependency resolution.
+- `rust-toolchain.toml`: stable Rust toolchain selection.
 
-## Build
+## Build and test
 
-From this directory:
+Requirements: Rust 1.88 or newer, Edition 2024.
+
+Run from this directory:
 
 ```sh
-cargo check --workspace
-cargo test --workspace
+cargo check --workspace --locked
+cargo test --workspace --locked
+cargo check -p rustboyadvance-core --features debugger --locked
 ```
 
-The workspace requires Rust 1.88 or newer and Edition 2024, as specified by the upstream crates.
+These commands are also run by the repository's GitHub Actions workflow.
 
 ## Integration boundary
 
-This is the emulator backend. It does not include upstream SDL2, WASM, Libretro, terminal or Android/JNI frontends. GhostEngine is the intended host frontend and will integrate through a PeaceEmu-owned adapter/API outside this upstream source snapshot.
+This is the emulator backend, not a standalone user-facing application. It excludes upstream SDL2, WASM, Libretro, terminal and Android/JNI frontends. GhostEngine is the intended host frontend; a PeaceEmu-owned adapter/API will connect the two without importing upstream presentation layers.
+
+The GBA GPU/PPU implementation is retained because it emulates the console's video hardware and generates frame data required by games. GhostEngine remains responsible for final presentation.
 
 No commercial ROM, proprietary Nintendo BIOS, screenshot, artwork or unverified binary asset is bundled here.
