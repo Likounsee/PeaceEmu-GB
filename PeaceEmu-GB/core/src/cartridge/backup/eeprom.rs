@@ -476,7 +476,7 @@ mod tests {
         let mut eeprom = EepromController::new(None);
         eeprom.on_dma3_transfer(0x0200_0000, 0x0d00_0000, 10);
         assert!(eeprom.detect);
-        assert_eq!(eeprom.chip.borrow().eeprom_type, EepromType::Eeprom512);
+        assert_eq!(eeprom.chip.borrow().memory.bytes().len(), EepromType::Eeprom512.size());
     }
 
     #[test]
