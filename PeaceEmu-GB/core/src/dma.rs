@@ -301,7 +301,10 @@ impl DmaController {
     }
 
     pub fn read_16(&self, channel_id: usize, ofs: u32) -> u16 {
-        let ch = &self.channels[channel_id];
+        let Some(ch) = self.channels.get(channel_id) else {
+            log::warn!("ignored DMA register read for invalid channel {channel_id}");
+            return 0;
+        };
         match ofs {
             0 => ch.src as u16,
             2 => (ch.src >> 16) as u16,
@@ -314,6 +317,11 @@ impl DmaController {
     }
 
     pub fn write_16(&mut self, channel_id: usize, ofs: u32, value: u16, sched: &mut Scheduler) {
+        if channel_id >= self.channels.len() {
+            log::warn!("ignored DMA register write for invalid channel {channel_id}");
+            return;
+        }
+
         match ofs {
             0 => self.channels[channel_id].write_src_low(value),
             2 => self.channels[channel_id].write_src_high(value),
@@ -336,7 +344,7 @@ impl DmaController {
                     self.deactivate_channel(channel_id);
                 }
             }
-            _ => panic!("Invalid dma offset {:x}", ofs),
+            _ => log::warn!("ignored write to invalid DMA register offset {ofs:#x}"),
         }
     }
 
@@ -406,6 +414,20 @@ mod tests {
         Rc::new(Cell::new(Default::default()))
     }
 
+
+    #[test]
+    fn invalid_dma_register_accesses_are_ignored_without_panicking() {
+        let mut dmac = DmaController::new(interrupt_flags());
+        let mut scheduler = Scheduler::new();
+
+        assert_eq!(dmac.read_16(4, 0), 0);
+        assert_eq!(dmac.read_16(0, 12), 0);
+        dmac.write_16(4, 0, 0xffff, &mut scheduler);
+        dmac.write_16(0, 12, 0xffff, &mut scheduler);
+
+        assert_eq!(dmac.read_16(0, 0), 0);
+        assert_eq!(dmac.read_16(0, 10), 0);
+    }
 
     #[test]
     fn dma0_source_and_destination_registers_are_limited_to_27_bits() {
