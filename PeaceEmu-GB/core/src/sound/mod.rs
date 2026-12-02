@@ -17,6 +17,10 @@ const DMG_RATIOS: [f32; 4] = [0.25, 0.5, 1.0, 0.0];
 const DMA_TIMERS: [usize; 2] = [0, 1];
 const DUTY_RATIOS: [f32; 4] = [0.125, 0.25, 0.5, 0.75];
 
+fn default_inactive_volume() -> usize {
+    16
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct DmaSoundChannel {
     value: i8,
@@ -77,15 +81,25 @@ pub struct SoundController {
     dmg_volume_ratio: f32,
 
     sqr1_rate: usize,
+    #[serde(default)]
     sqr1_phase_cycles: usize,
+    #[serde(default)]
     sqr2_rate: usize,
+    #[serde(default)]
     sqr2_phase_cycles: usize, 
+    #[serde(default)]
     sqr2_timed: bool,
+    #[serde(default)]
     sqr2_length: f32,
+    #[serde(default)]
     sqr2_duty: f32,
+    #[serde(default)]
     sqr2_step_time: usize,
+    #[serde(default)]
     sqr2_step_increase: bool,
+    #[serde(default)]
     sqr2_initial_vol: usize,
+    #[serde(default = "default_inactive_volume")]
     sqr2_cur_vol: usize,
     sqr1_timed: bool,
     sqr1_length: f32,
@@ -374,7 +388,7 @@ impl SoundController {
         }
 
         let step_period = (2048 - self.sqr1_rate) * 16;
-        let phase = (self.cycles / step_period) % 8;
+        let phase = (self.sqr1_phase_cycles / step_period) % 8;
         let duty_steps = (self.sqr1_duty * 8.0) as usize;
         let amplitude = self.sqr1_cur_vol as i16 * 16;
 
@@ -406,6 +420,8 @@ impl SoundController {
     fn advance_square1(&mut self) {
         if !self.mse {
             self.cycles = 0;
+            self.sqr1_phase_cycles = 0;
+            self.sqr2_phase_cycles = 0;
             return;
         }
 
@@ -668,7 +684,7 @@ mod dma_fifo_trigger_tests {
         sound.sqr1_cur_vol = 8;
 
         assert_eq!(sound.square1_sample(), 128);
-        sound.cycles = 64;
+        sound.sqr1_phase_cycles = 64;
         assert_eq!(sound.square1_sample(), -128);
     }
 
