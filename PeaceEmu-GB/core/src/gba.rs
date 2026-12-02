@@ -449,8 +449,6 @@ impl GameBoyAdvance {
     }
 }
 
-
-
 #[inline]
 fn frame_cycle_budget(overshoot: usize) -> usize {
     CYCLES_FULL_REFRESH.saturating_sub(overshoot)
