@@ -703,6 +703,7 @@ mod tests {
         apu.handle_write(REG_SOUNDCNT_H, 1 << 10);
         for sample in 0..17 {
             apu.write_fifo(0, sample);
+            apu.write_fifo(1, sample);
         }
 
         // Timer 1 is one tick from overflow and cascades from Timer 0.
@@ -714,6 +715,10 @@ mod tests {
         timers.handle_timer_overflow(0, &mut apu, &mut dmac);
 
         assert_eq!(timers[1].data, 0xfffe);
+        // Timer 0 clocks FIFO B; its cascade overflow clocks FIFO A (selected
+        // to Timer 1). Both queues must consume exactly one sample.
+        assert_eq!(apu.fifo_sample_count(0), 16);
+        assert_eq!(apu.fifo_sample_count(1), 16);
         assert!(dmac.is_active());
         assert_ne!(
             flags.get().value() & (1 << Interrupt::Timer1_Overflow as usize),
