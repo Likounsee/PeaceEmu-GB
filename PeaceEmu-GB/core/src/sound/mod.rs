@@ -1416,7 +1416,7 @@ mod dma_fifo_trigger_tests {
     fn obsolete_per_channel_events_are_ignored_without_panicking() {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);
-        let mut audio = NullAudio::new();
+        let mut audio: DynAudioInterface = NullAudio::new();
 
         for event in [
             ApuEvent::Psg1Generate,
