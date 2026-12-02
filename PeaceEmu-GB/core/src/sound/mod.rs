@@ -191,19 +191,39 @@ impl SoundController {
                     self.mse = true;
                 }
             } else if self.mse {
-                info!("MSE disabled!");
+                info!("MSE disabled; resetting sound channels and FIFOs");
                 self.mse = false;
+                self.left_volume = 0;
+                self.left_sqr1 = false;
+                self.left_sqr2 = false;
+                self.left_wave = false;
+                self.left_noise = false;
+                self.right_volume = 0;
+                self.right_sqr1 = false;
+                self.right_sqr2 = false;
+                self.right_wave = false;
+                self.right_noise = false;
+                self.dmg_volume_ratio = 0.0;
+                self.sqr1_rate = 0;
+                self.sqr1_timed = false;
+                self.sqr1_length = 0.0;
+                self.sqr1_duty = DUTY_RATIOS[0];
+                self.sqr1_step_time = 0;
+                self.sqr1_step_increase = false;
+                self.sqr1_initial_vol = 0;
+                self.sqr1_cur_vol = 0;
+                self.dma_sound = [Default::default(), Default::default()];
             }
 
-            // other fields of this register are read-only anyway, ignore them.
+            // Other fields of this register are read-only.
             return;
         }
 
-        // TODO - figure out which writes should be disabled when MSE is off
-        // if !self.mse {
-        //     warn!("MSE disabled, refusing to write");
-        //     return;
-        // }
+        // Sound channel and mixer registers are powered down while master
+        // sound is disabled. SOUNDBIAS is independent of the master switch.
+        if !self.mse && io_addr != REG_SOUNDBIAS {
+            return;
+        }
 
         match io_addr {
             REG_SOUNDCNT_L => {
@@ -320,14 +340,15 @@ impl SoundController {
 
         for (channel, out_sample) in sample.iter_mut().enumerate() {
             let mut dma_sample = 0;
-            for dma in &mut self.dma_sound {
-                if dma.is_stereo_channel_enabled(channel) {
-                    let value = dma.value as i16;
-                    dma_sample += value * (2 << dma.volume_shift);
+            if self.mse {
+                for dma in &mut self.dma_sound {
+                    if dma.is_stereo_channel_enabled(channel) {
+                        let value = dma.value as i16;
+                        dma_sample += value * (2 << dma.volume_shift);
+                    }
                 }
+                apply_bias(&mut dma_sample, self.sound_bias.bit_range(0..10) as i16);
             }
-
-            apply_bias(&mut dma_sample, self.sound_bias.bit_range(0..10) as i16);
             *out_sample = dma_sample as i32 as f32;
         }
 
@@ -391,6 +412,29 @@ mod dma_fifo_trigger_tests {
         // DMA1: enabled, repeat, special timing (sound FIFO).
         dmac.write_16(1, 10, (1 << 15) | (1 << 9) | (3 << 12), &mut scheduler);
         dmac
+    }
+
+    #[test]
+    fn disabling_master_sound_resets_direct_sound_and_ignores_channel_writes() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+        sound.handle_write(REG_SOUNDCNT_H, (1 << 9) | (1 << 8));
+        sound.handle_write(REG_FIFO_A_L, 0x1234);
+        assert!(sound.mse);
+        assert!(sound.dma_sound[0].enable_left);
+        assert_eq!(sound.dma_sound[0].fifo.count(), 2);
+
+        sound.handle_write(REG_SOUNDCNT_X, 0);
+        assert!(!sound.mse);
+        assert!(!sound.dma_sound[0].enable_left);
+        assert_eq!(sound.dma_sound[0].fifo.count(), 0);
+
+        // Writes to powered-down channel/FIFO registers have no effect.
+        sound.handle_write(REG_SOUNDCNT_H, (1 << 9) | (1 << 8));
+        sound.handle_write(REG_FIFO_A_L, 0x5678);
+        assert!(!sound.dma_sound[0].enable_left);
+        assert_eq!(sound.dma_sound[0].fifo.count(), 0);
     }
 
     #[test]
