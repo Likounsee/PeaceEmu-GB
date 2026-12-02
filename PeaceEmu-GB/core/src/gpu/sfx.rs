@@ -193,7 +193,11 @@ impl Gpu {
         let sfx_enabled =
             self.bldcnt.mode != BlendMode::BldNone && top_flags.contains_render_layer(&top_layer); // sfx must at least have a first target configured
 
-        if top_layer.is_object() && obj_entry.alpha && bot_flags.contains_render_layer(&bot_layer) {
+        if win.flags.sfx_enabled()
+            && top_layer.is_object()
+            && obj_entry.alpha
+            && bot_flags.contains_render_layer(&bot_layer)
+        {
             self.do_alpha(top_layer.pixel, bot_layer.pixel)
         } else if win.flags.sfx_enabled() && sfx_enabled {
             let (top_layer, bot_layer) = (top_layer, bot_layer);
@@ -242,6 +246,40 @@ impl Gpu {
 mod tests {
     use super::*;
     use std::{cell::Cell, rc::Rc};
+
+    #[test]
+    fn semi_transparent_obj_blending_respects_window_effect_enable() {
+        let mut scheduler = Scheduler::new();
+        let mut gpu = Gpu::new(&mut scheduler, Rc::new(Cell::new(Default::default())));
+        gpu.dispcnt.enable_bg[0] = true;
+        gpu.dispcnt.enable_obj = true;
+        gpu.bgcnt[0].priority = 1;
+        gpu.bg_line[0][0] = Rgb15::from_rgb(0, 0, 31);
+
+        let obj = gpu.obj_buffer_get_mut(0, 0);
+        obj.color = Rgb15::from_rgb(31, 0, 0);
+        obj.priority = 0;
+        obj.alpha = true;
+
+        gpu.bldcnt.target2 = BlendFlags::BG0;
+        gpu.bldalpha.eva = 8;
+        gpu.bldalpha.evb = 8;
+
+        let enabled = WindowInfo::new(
+            WindowType::WinNone,
+            WindowFlags::OBJ | WindowFlags::BG0 | WindowFlags::SFX,
+        );
+        let disabled = WindowInfo::new(
+            WindowType::WinNone,
+            WindowFlags::OBJ | WindowFlags::BG0,
+        );
+
+        let blended = gpu.finalize_pixel(0, 0, &enabled, &[0], Rgb15::BLACK);
+        let unblended = gpu.finalize_pixel(0, 0, &disabled, &[0], Rgb15::BLACK);
+
+        assert_eq!(blended, Rgb15::from_rgb(15, 0, 15));
+        assert_eq!(unblended, Rgb15::from_rgb(31, 0, 0));
+    }
 
     #[test]
     fn window1_uses_its_own_horizontal_bounds() {
