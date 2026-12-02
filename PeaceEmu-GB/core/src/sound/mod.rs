@@ -115,7 +115,7 @@ impl SoundController {
             right_sqr2: false,
             right_wave: false,
             right_noise: false,
-            dmg_volume_ratio: 0.0,
+            dmg_volume_ratio: DMG_RATIOS[0],
             sqr1_rate: 0,
             sqr1_timed: false,
             sqr1_length: 0.0,
@@ -203,7 +203,7 @@ impl SoundController {
                 self.right_sqr2 = false;
                 self.right_wave = false;
                 self.right_noise = false;
-                self.dmg_volume_ratio = 0.0;
+                self.dmg_volume_ratio = DMG_RATIOS[0];
                 self.cycles = 0;
                 self.sqr1_rate = 0;
                 self.sqr1_timed = false;
