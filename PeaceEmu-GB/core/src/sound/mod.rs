@@ -60,6 +60,8 @@ const REG_FIFO_A_H: u32 = REG_FIFO_A + 2;
 const REG_FIFO_B_L: u32 = REG_FIFO_B;
 const REG_FIFO_B_H: u32 = REG_FIFO_B + 2;
 
+const REG_WAVE_RAM_END: u32 = REG_WAVE_RAM + 14;
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SoundController {
     cycles: usize, // cycles count when we last provided a new sample.
@@ -232,7 +234,7 @@ impl SoundController {
                     | cbit(14, self.wave_timed)
                     | cbit(15, self.wave_active)
             }
-            REG_WAVE_RAM..=REG_WAVE_RAM + 14 => {
+            REG_WAVE_RAM..=REG_WAVE_RAM_END => {
                 let offset = (io_addr - REG_WAVE_RAM) as usize;
                 let start = self.wave_bank * 16 + offset;
                 u16::from_le_bytes([self.wave_ram[start], self.wave_ram[start + 1]])
