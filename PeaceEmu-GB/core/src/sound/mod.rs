@@ -344,7 +344,7 @@ impl SoundController {
             self.sqr1_length -= self.cycles_per_sample as f32 / 16_777_216.0;
             if self.sqr1_length <= 0.0 {
                 self.sqr1_length = 0.0;
-                self.sqr1_cur_vol = 0;
+                self.sqr1_cur_vol = 16;
             }
         }
 
