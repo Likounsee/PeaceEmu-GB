@@ -310,9 +310,7 @@ impl SoundController {
                     | cbit(11, self.sqr1_step_increase)
                     | ((self.sqr1_initial_vol as u16) << 12)
             }
-            REG_SOUND1CNT_X => {
-                (self.sqr1_rate as u16) | cbit(14, self.sqr1_timed)
-            }
+            REG_SOUND1CNT_X => cbit(14, self.sqr1_timed)
             REG_SOUND2CNT_L => {
                 ((DUTY_RATIOS
                     .iter()
@@ -323,9 +321,7 @@ impl SoundController {
                     | cbit(11, self.sqr2_step_increase)
                     | ((self.sqr2_initial_vol as u16) << 12)
             }
-            REG_SOUND2CNT_H => {
-                (self.sqr2_rate as u16) | cbit(14, self.sqr2_timed)
-            }
+            REG_SOUND2CNT_H => cbit(14, self.sqr2_timed)
             REG_SOUND3CNT_L => {
                 cbit(7, self.wave_enabled)
                     | cbit(6, self.wave_bank != 0)
@@ -1455,7 +1451,7 @@ mod dma_fifo_trigger_tests {
 
         let square1_x = 0x7ff | (1 << 14) | (1 << 15);
         sound.handle_write(REG_SOUND1CNT_X, square1_x);
-        assert_eq!(sound.handle_read(REG_SOUND1CNT_X), 0x7ff | (1 << 14));
+        assert_eq!(sound.handle_read(REG_SOUND1CNT_X), 1 << 14);
 
         let square2_l = 24 | (1 << 6) | (5 << 8) | (10 << 12);
         sound.handle_write(REG_SOUND2CNT_L, square2_l);
@@ -1463,7 +1459,7 @@ mod dma_fifo_trigger_tests {
 
         let square2_h = 0x321 | (1 << 14) | (1 << 15);
         sound.handle_write(REG_SOUND2CNT_H, square2_h);
-        assert_eq!(sound.handle_read(REG_SOUND2CNT_H), 0x321 | (1 << 14));
+        assert_eq!(sound.handle_read(REG_SOUND2CNT_H), 1 << 14);
 
         sound.handle_write(REG_SOUND3CNT_H, 100 | (2 << 13) | (1 << 15));
         assert_eq!(sound.handle_read(REG_SOUND3CNT_H), (2 << 13) | (1 << 15));
