@@ -338,7 +338,7 @@ impl SysBus {
                 gpu.dispcnt.hblank_interval_free,
             )
         {
-            return self.dma_bus_value as u16;
+            return dma_open_bus_halfword(self.dma_bus_value, addr);
         }
 
         let value = self
@@ -963,6 +963,10 @@ mod tests {
         assert_eq!(dma_open_bus_halfword(latch, 0x0400_00b0), 0x5678);
         assert_eq!(dma_open_bus_halfword(latch, 0x0400_00b2), 0x1234);
         assert_eq!(dma_open_bus_halfword(latch, 0x0400_00b3), 0x1234);
+        // DMA source addresses are halfword-aligned before the bus read;
+        // A1 still selects which half of the 32-bit open-bus latch is visible.
+        assert_eq!(dma_open_bus_halfword(latch, 0x0000_0000), 0x5678);
+        assert_eq!(dma_open_bus_halfword(latch, 0x0000_0002), 0x1234);
     }
 
     #[test]
