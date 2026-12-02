@@ -162,8 +162,8 @@ impl DmaChannel {
                 let hw = sb.load_16(self.internal.src_addr & !1, access);
                 sb.store_16(self.internal.dst_addr & !1, hw, access);
                 access = MemoryAccess::Seq;
-                self.internal.src_addr = src_adjsrc_adj
-                self.internal.dst_addr = dst_adjsrc_adj
+                self.internal.src_addr = self.internal.src_addr.wrapping_add(src_adj);
+                self.internal.dst_addr = self.internal.dst_addr.wrapping_add(dst_adj);
             }
         }
         if self.ctrl.is_triggering_irq() {
