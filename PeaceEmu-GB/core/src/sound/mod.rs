@@ -300,23 +300,43 @@ impl SoundController {
                     | cbit(3, self.sqr1_sweep_negate)
                     | ((self.sqr1_sweep_time as u16) << 4)
             }
+            REG_SOUND1CNT_H => {
+                ((DUTY_RATIOS
+                    .iter()
+                    .position(|&duty| duty == self.sqr1_duty)
+                    .unwrap_or(0) as u16)
+                    << 6)
+                    | ((self.sqr1_step_time as u16) << 8)
+                    | cbit(11, self.sqr1_step_increase)
+                    | ((self.sqr1_initial_vol as u16) << 12)
+            }
+            REG_SOUND1CNT_X => {
+                (self.sqr1_rate as u16) | cbit(14, self.sqr1_timed)
+            }
+            REG_SOUND2CNT_L => {
+                ((DUTY_RATIOS
+                    .iter()
+                    .position(|&duty| duty == self.sqr2_duty)
+                    .unwrap_or(0) as u16)
+                    << 6)
+                    | ((self.sqr2_step_time as u16) << 8)
+                    | cbit(11, self.sqr2_step_increase)
+                    | ((self.sqr2_initial_vol as u16) << 12)
+            }
+            REG_SOUND2CNT_H => {
+                (self.sqr2_rate as u16) | cbit(14, self.sqr2_timed)
+            }
             REG_SOUND3CNT_L => {
                 cbit(7, self.wave_enabled)
                     | cbit(6, self.wave_bank != 0)
                     | cbit(5, self.wave_dimension_64)
             }
             REG_SOUND3CNT_H => {
-                self.wave_length_reg as u16 | ((self.wave_volume as u16) << 13)
-                    | cbit(15, self.wave_force_volume)
+                ((self.wave_volume as u16) << 13) | cbit(15, self.wave_force_volume)
             }
-            REG_SOUND3CNT_X => {
-                self.wave_rate as u16
-                    | cbit(14, self.wave_timed)
-                    | cbit(15, self.wave_active)
-            }
+            REG_SOUND3CNT_X => cbit(14, self.wave_timed),
             REG_SOUND4CNT_L => {
-                self.noise_length_reg as u16
-                    | ((self.noise_step_time as u16) << 8)
+                ((self.noise_step_time as u16) << 8)
                     | cbit(11, self.noise_step_increase)
                     | ((self.noise_initial_vol as u16) << 12)
             }
@@ -1418,6 +1438,45 @@ mod dma_fifo_trigger_tests {
         ] {
             assert!(sound.on_event(event, &mut audio).is_none());
         }
+    }
+
+    #[test]
+    fn sound_register_readback_hides_write_only_fields() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+
+        let square1_h = 16 | (3 << 6) | (7 << 8) | (1 << 11) | (15 << 12);
+        sound.handle_write(REG_SOUND1CNT_H, square1_h);
+        assert_eq!(
+            sound.handle_read(REG_SOUND1CNT_H),
+            square1_h & !0x003f
+        );
+
+        let square1_x = 0x7ff | (1 << 14) | (1 << 15);
+        sound.handle_write(REG_SOUND1CNT_X, square1_x);
+        assert_eq!(sound.handle_read(REG_SOUND1CNT_X), 0x7ff | (1 << 14));
+
+        let square2_l = 24 | (1 << 6) | (5 << 8) | (10 << 12);
+        sound.handle_write(REG_SOUND2CNT_L, square2_l);
+        assert_eq!(sound.handle_read(REG_SOUND2CNT_L), square2_l & !0x003f);
+
+        let square2_h = 0x321 | (1 << 14) | (1 << 15);
+        sound.handle_write(REG_SOUND2CNT_H, square2_h);
+        assert_eq!(sound.handle_read(REG_SOUND2CNT_H), 0x321 | (1 << 14));
+
+        sound.handle_write(REG_SOUND3CNT_H, 100 | (2 << 13) | (1 << 15));
+        assert_eq!(sound.handle_read(REG_SOUND3CNT_H), (2 << 13) | (1 << 15));
+        sound.handle_write(REG_SOUND3CNT_X, 0x456 | (1 << 14) | (1 << 15));
+        assert_eq!(sound.handle_read(REG_SOUND3CNT_X), 1 << 14);
+
+        sound.handle_write(REG_SOUND4CNT_L, 20 | (7 << 8) | (1 << 11) | (15 << 12));
+        assert_eq!(
+            sound.handle_read(REG_SOUND4CNT_L),
+            (7 << 8) | (1 << 11) | (15 << 12)
+        );
+        sound.handle_write(REG_SOUND4CNT_H, 7 | (1 << 3) | (15 << 4) | (1 << 14) | (1 << 15));
+        assert_eq!(sound.handle_read(REG_SOUND4CNT_H), 7 | (1 << 3) | (15 << 4) | (1 << 14));
     }
 
     #[test]
