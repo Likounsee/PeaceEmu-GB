@@ -1073,6 +1073,7 @@ fn bit(idx: u8) -> u16 {
 #[cfg(test)]
 mod dma_fifo_trigger_tests {
     use super::*;
+    use super::interface::NullAudio;
     use crate::interrupt::SharedInterruptFlags;
     use std::cell::Cell;
     use std::rc::Rc;
