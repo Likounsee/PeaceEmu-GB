@@ -548,6 +548,25 @@ mod tests {
     }
 
     #[test]
+    fn page_programming_is_persisted_to_the_external_save_file() {
+        let path = std::env::temp_dir().join(format!(
+            "peaceemu-eeprom-page-{}.sav",
+            std::process::id()
+        ));
+        let payload = *b"EEPROM!!";
+        let mut eeprom =
+            EepromController::new_with_type(Some(path.clone()), EepromType::Eeprom512);
+
+        for bit in make_spi_write_request(3, payload) {
+            eeprom.write_half(EEPROM_BASE_ADDR, bit);
+        }
+
+        let persisted = fs::read(&path).unwrap();
+        assert_eq!(&persisted[24..32], &payload);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn test_spi_read_write() {
         let mut spi = EepromController::new_with_type(None, EepromType::Eeprom512);
         // hacky way to initialize the backup file with contents.
