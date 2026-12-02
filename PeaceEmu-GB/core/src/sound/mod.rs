@@ -204,6 +204,7 @@ impl SoundController {
                 self.right_wave = false;
                 self.right_noise = false;
                 self.dmg_volume_ratio = 0.0;
+                self.cycles = 0;
                 self.sqr1_rate = 0;
                 self.sqr1_timed = false;
                 self.sqr1_length = 0.0;
@@ -331,6 +332,11 @@ impl SoundController {
 
     /// Advance channel-1 length and envelope counters by one output sample.
     fn advance_square1(&mut self) {
+        if !self.mse {
+            self.cycles = 0;
+            return;
+        }
+
         let previous_cycles = self.cycles;
         self.cycles = self.cycles.wrapping_add(self.cycles_per_sample);
 
