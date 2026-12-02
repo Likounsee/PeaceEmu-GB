@@ -306,7 +306,7 @@ impl Gpu {
                 if self.dispcnt.enable_bg[3] && self.should_render_bg(3) {
                     self.render_aff_bg(3);
                 }
-                if self.dispcnt.enable_bg[2] {
+                if self.dispcnt.enable_bg[2] && self.should_render_bg(2) {
                     self.render_aff_bg(2);
                 }
                 self.mosaic_sfx();
