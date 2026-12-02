@@ -650,6 +650,74 @@ mod dma_execution_tests {
 
 
     #[test]
+    fn hblank_event_triggers_dma_through_the_gpu_scheduler_and_bus() {
+        let mut gba = test_gba();
+        let source = 0x0200_0000;
+        let destination = 0x0300_0000;
+        let expected = 0x6a3c;
+
+        gba.sysbus.store_16(source, expected, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(destination, 0xdead, MemoryAccess::NonSeq);
+
+        // DMA1: one halfword, HBlank timing, completion IRQ enabled.
+        gba.io_devs.dmac.write_16(1, 0, source as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(1, 2, (source >> 16) as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(1, 4, destination as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(1, 6, (destination >> 16) as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(1, 8, 1, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(1, 10, 0xe000, &mut gba.scheduler);
+
+        // The initial HDraw event ends after 960 + 46 cycles and raises HBlank.
+        gba.scheduler.update(1006);
+        assert!(!gba.handle_events());
+        assert!(gba.io_devs.gpu.dispstat.hblank_flag);
+        assert!(gba.io_devs.dmac.is_active());
+
+        gba.single_step();
+
+        assert_eq!(
+            gba.sysbus.load_16(destination, MemoryAccess::NonSeq),
+            expected
+        );
+        assert!(!gba.io_devs.dmac.is_active());
+        assert_ne!(gba.interrupt_flags.get().value() & (1 << 9), 0);
+    }
+
+    #[test]
+    fn vblank_event_triggers_dma_through_the_gpu_scheduler_and_bus() {
+        let mut gba = test_gba();
+        let source = 0x0200_0000;
+        let destination = 0x0300_0000;
+        let expected = 0xb47e;
+
+        gba.sysbus.store_16(source, expected, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(destination, 0xdead, MemoryAccess::NonSeq);
+
+        // DMA1: one halfword, VBlank timing, completion IRQ enabled.
+        gba.io_devs.dmac.write_16(1, 0, source as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(1, 2, (source >> 16) as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(1, 4, destination as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(1, 6, (destination >> 16) as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(1, 8, 1, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(1, 10, 0xd000, &mut gba.scheduler);
+
+        // 160 complete scanlines reach the first VBlank transition.
+        gba.scheduler.update(160 * 1232);
+        assert!(!gba.handle_events());
+        assert!(gba.io_devs.gpu.dispstat.vblank_flag);
+        assert!(gba.io_devs.dmac.is_active());
+
+        gba.single_step();
+
+        assert_eq!(
+            gba.sysbus.load_16(destination, MemoryAccess::NonSeq),
+            expected
+        );
+        assert!(!gba.io_devs.dmac.is_active());
+        assert_ne!(gba.interrupt_flags.get().value() & (1 << 9), 0);
+    }
+
+    #[test]
     fn simultaneous_immediate_dma_channels_execute_in_hardware_priority_order() {
         let mut gba = test_gba();
         let source_a = 0x0200_0000;
