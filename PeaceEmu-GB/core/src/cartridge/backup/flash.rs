@@ -134,9 +134,17 @@ impl Flash {
             (address, FlashCommand::EraseSector) if (0x0E00_0000..=0x0E00_FFFF).contains(&address) => {
                 if self.mode == FlashMode::Erase {
                     let sector_offset = self.flash_offset((address & 0xf000) as usize);
-                    let sector_end = (sector_offset + SECTOR_SIZE).min(self.size);
-                    self.memory.bytes_mut()[sector_offset..sector_end].fill(0xff);
-                    self.memory.flush();
+                    let sector_end = sector_offset
+                        .saturating_add(SECTOR_SIZE)
+                        .min(self.memory.bytes().len());
+                    if let Some(sector) = self.memory.bytes_mut().get_mut(sector_offset..sector_end) {
+                        sector.fill(0xff);
+                        self.memory.flush();
+                    } else {
+                        log::warn!(
+                            "[FLASH] ignored sector erase outside backing save memory at {sector_offset:#x}"
+                        );
+                    }
                 } else {
                     log::warn!("[FLASH] ignored sector erase outside erase mode");
                 }
@@ -146,7 +154,7 @@ impl Flash {
                 self.mode = FlashMode::Write;
                 self.wrseq = FlashWriteSequence::Argument;
             }
-            (COMMAND_ADDR, FlashCommand::SelectBank) if self.size > BANK_SIZE => {
+            (COMMAND_ADDR, FlashCommand::SelectBank) if self.memory.bytes().len() > BANK_SIZE => {
                 self.mode = FlashMode::Select;
                 self.wrseq = FlashWriteSequence::Argument;
             }
@@ -160,7 +168,10 @@ impl Flash {
     /// Returns the physical offset inside flash according to the selected bank.
     #[inline]
     fn flash_offset(&self, offset: usize) -> usize {
-        let bank_count = (self.size / BANK_SIZE).max(1);
+        // The serialized logical size can disagree with the actual backing
+        // buffer in a damaged or incompatible save state. The buffer is the
+        // authoritative physical capacity for bank selection.
+        let bank_count = (self.memory.bytes().len() / BANK_SIZE).max(1);
         let bank = self.bank % bank_count;
         bank * BANK_SIZE + (offset & 0xffff)
     }
@@ -305,6 +316,36 @@ mod tests {
         let mut flash = Flash::new(None, FlashSize::Flash64k);
         unlock_and_command(&mut flash, 0x7F);
         assert_eq!(flash.read(0x0E00_0002), 0xff);
+    }
+
+    #[test]
+    fn sector_erase_handles_backing_memory_smaller_than_serialized_flash_size() {
+        // A damaged/incompatible save state can contain inconsistent logical
+        // geometry and backing storage. Sector erase must remain bounds-safe.
+        let mut flash = Flash {
+            chip_id: MACRONIX_128K_CHIP_ID,
+            size: 128 * 1024,
+            wrseq: FlashWriteSequence::Initial,
+            mode: FlashMode::Initial,
+            bank: 1,
+            memory: BackupFile::new(64 * 1024, None),
+        };
+        flash.memory.bytes_mut().fill(0x00);
+
+        unlock_and_command(&mut flash, 0x80);
+        flash.write(COMMAND_ADDR, 0xAA);
+        flash.write(MAGIC_ADDR, 0x55);
+        flash.write(0x0E00_1000, 0x30);
+
+        assert!(flash.memory.bytes()[0x1000..0x2000]
+            .iter()
+            .all(|byte| *byte == 0xff));
+        assert!(flash.memory.bytes()[..0x1000]
+            .iter()
+            .all(|byte| *byte == 0x00));
+        assert!(flash.memory.bytes()[0x2000..]
+            .iter()
+            .all(|byte| *byte == 0x00));
     }
 
     #[test]
