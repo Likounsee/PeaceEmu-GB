@@ -537,6 +537,7 @@ mod tests {
     fn reserved_display_modes_do_not_panic_or_leave_stale_scanlines() {
         let mut sched = Scheduler::new();
         let mut gpu = Gpu::new(&mut sched, Rc::new(Cell::new(Default::default())));
+        gpu.dispcnt.force_blank = false;
         let backdrop = Rgb15(gpu.palette_ram.read_16(0) & 0x7fff).to_rgb24();
 
         for mode in [6, 7] {
