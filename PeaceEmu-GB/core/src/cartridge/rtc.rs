@@ -24,6 +24,42 @@ fn encode_weekday(weekday: Weekday) -> u8 {
     (weekday.number_from_monday() - 1) as u8
 }
 
+fn decode_bcd(value: u8, min: u8, max: u8, fallback: u8) -> u8 {
+    let tens = (value >> 4) & 0x0f;
+    let ones = value & 0x0f;
+    if tens > 9 || ones > 9 {
+        return fallback;
+    }
+    let decoded = tens * 10 + ones;
+    if (min..=max).contains(&decoded) { decoded } else { fallback }
+}
+
+fn resolve_local_datetime(
+    date: NaiveDate,
+    hour: u8,
+    minute: u8,
+    second: u8,
+) -> Option<DateTime<Local>> {
+    let naive = date.and_hms_opt(hour as u32, minute as u32, second as u32)?;
+    match Local.from_local_datetime(&naive) {
+        LocalResult::Single(value) => Some(value),
+        LocalResult::Ambiguous(earliest, _) => Some(earliest),
+        LocalResult::None => {
+            // A clock write can land in the spring DST gap. Move to the first
+            // representable local time rather than rejecting the whole command.
+            for minutes in 1..=180 {
+                let adjusted = naive + chrono::Duration::minutes(minutes);
+                match Local.from_local_datetime(&adjusted) {
+                    LocalResult::Single(value) => return Some(value),
+                    LocalResult::Ambiguous(earliest, _) => return Some(earliest),
+                    LocalResult::None => {}
+                }
+            }
+            None
+        }
+    }
+}
+
 fn num2bcd(mut num: u8) -> u8 {
     num = cmp::min(num, 99);
 
@@ -209,6 +245,10 @@ pub struct Rtc {
     status: registers::StatusRegister,
     serial_buffer: SerialBuffer,
     internal_buffer: [u8; 8],
+    #[serde(default)]
+    time_offset_seconds: i64,
+    #[serde(default)]
+    weekday_offset: i8,
 }
 
 impl Rtc {
@@ -221,6 +261,61 @@ impl Rtc {
             status: registers::StatusRegister(0x82),
             serial_buffer: SerialBuffer::new(),
             internal_buffer: [0; 8],
+            time_offset_seconds: 0,
+            weekday_offset: 0,
+        }
+    }
+
+    fn current_time(&self) -> DateTime<Local> {
+        Local::now() + chrono::Duration::seconds(self.time_offset_seconds)
+    }
+
+    fn set_current_time(&mut self, value: DateTime<Local>) {
+        self.time_offset_seconds = value.timestamp() - Local::now().timestamp();
+    }
+
+    fn decode_hour(&self, value: u8) -> u8 {
+        if self.status.mode_24h() {
+            decode_bcd(value & 0x7f, 0, 23, 0)
+        } else {
+            decode_bcd(value & 0x3f, 0, 11, 0) + if value & 0x40 != 0 { 12 } else { 0 }
+        }
+    }
+
+    fn write_datetime_register(&mut self) {
+        let year = 2000 + decode_bcd(self.internal_buffer[0], 0, 99, 0) as i32;
+        let month = decode_bcd(self.internal_buffer[1], 1, 12, 1) as u32;
+        let day = decode_bcd(self.internal_buffer[2], 1, 31, 1) as u32;
+        let first_of_month = NaiveDate::from_ymd_opt(year, month, 1).unwrap();
+        let next_month = if month == 12 {
+            NaiveDate::from_ymd_opt(year + 1, 1, 1).unwrap()
+        } else {
+            NaiveDate::from_ymd_opt(year, month + 1, 1).unwrap()
+        };
+        let days_in_month = (next_month - first_of_month).num_days() as u32;
+        let date = if day > days_in_month {
+            next_month
+        } else {
+            first_of_month + chrono::Duration::days((day - 1) as i64)
+        };
+
+        let hour = self.decode_hour(self.internal_buffer[4]);
+        let minute = decode_bcd(self.internal_buffer[5], 0, 59, 0);
+        let second = decode_bcd(self.internal_buffer[6] & 0x7f, 0, 59, 0);
+        if let Some(value) = resolve_local_datetime(date, hour, minute, second) {
+            self.set_current_time(value);
+            let requested_weekday = decode_bcd(self.internal_buffer[3], 0, 6, 0) as i8;
+            self.weekday_offset = requested_weekday - encode_weekday(value.weekday()) as i8;
+        }
+    }
+
+    fn write_time_register(&mut self) {
+        let current = self.current_time();
+        let hour = self.decode_hour(self.internal_buffer[0]);
+        let minute = decode_bcd(self.internal_buffer[1], 0, 59, 0);
+        let second = decode_bcd(self.internal_buffer[2] & 0x7f, 0, 59, 0);
+        if let Some(value) = resolve_local_datetime(current.date_naive(), hour, minute, second) {
+            self.set_current_time(value);
         }
     }
 
@@ -232,8 +327,19 @@ impl Rtc {
         self.serial_buffer.reset();
         self.state = RtcState::Idle;
         self.status.write(0);
-        // TODO according to the S3511 datasheet,
-        // the date time registers should be reset to 0-0-0-0..
+        self.internal_buffer = [0; 8];
+        self.internal_buffer[1] = 1;
+        self.internal_buffer[2] = 1;
+
+        if let Some(reset_time) = resolve_local_datetime(
+            NaiveDate::from_ymd_opt(2000, 1, 1).unwrap(),
+            0,
+            0,
+            0,
+        ) {
+            self.set_current_time(reset_time);
+            self.weekday_offset = -(encode_weekday(reset_time.weekday()) as i8);
+        }
     }
 
     fn serial_transfer_in_progress(&self) -> bool {
@@ -246,21 +352,19 @@ impl Rtc {
         match r {
             RegisterKind::Status => self.internal_buffer[0] = self.status.read(),
             RegisterKind::DateTime => {
-                let local: DateTime<Local> = Local::now();
-                // The RTC exposes a two-digit BCD year and wraps naturally
-                // at the century boundary.
-                let year = local.year();
-
-                self.internal_buffer[0] = num2bcd((year % 100) as u8);
+                let local = self.current_time();
+                self.internal_buffer[0] = num2bcd((local.year() % 100) as u8);
                 self.internal_buffer[1] = num2bcd(local.month() as u8);
                 self.internal_buffer[2] = num2bcd(local.day() as u8);
-                self.internal_buffer[3] = encode_weekday(local.weekday());
+                self.internal_buffer[3] =
+                    (encode_weekday(local.weekday()) as i8 + self.weekday_offset)
+                        .rem_euclid(7) as u8;
                 self.internal_buffer[4] = encode_hour(&local, self.status.mode_24h());
                 self.internal_buffer[5] = num2bcd(local.minute() as u8);
                 self.internal_buffer[6] = num2bcd(local.second() as u8);
             }
             RegisterKind::Time => {
-                let local: DateTime<Local> = Local::now();
+                let local = self.current_time();
                 self.internal_buffer[0] = encode_hour(&local, self.status.mode_24h());
                 self.internal_buffer[1] = num2bcd(local.minute() as u8);
                 self.internal_buffer[2] = num2bcd(local.second() as u8);
@@ -273,6 +377,8 @@ impl Rtc {
         use RegisterKind::*;
         match r {
             Status => self.status.write(self.internal_buffer[0]),
+            DateTime => self.write_datetime_register(),
+            Time => self.write_time_register(),
             ForceReset => self.force_reset(),
             _ => warn!("RTC: write {:?} not implemented", r),
         }
@@ -574,6 +680,42 @@ mod tests {
     fn rtc_weekday_register_uses_zero_based_monday_to_sunday() {
         assert_eq!(encode_weekday(Weekday::Mon), 0);
         assert_eq!(encode_weekday(Weekday::Sun), 6);
+    }
+
+    #[test]
+    fn rtc_datetime_write_updates_clock_and_weekday() {
+        let mut rtc = Rtc::new();
+        rtc.status.set_mode_24h(true);
+        rtc.internal_buffer = [0x40, 0x07, 0x15, 0x03, 0x13, 0x45, 0x50, 0];
+        rtc.store_register(RegisterKind::DateTime);
+
+        rtc.load_register(RegisterKind::DateTime);
+        assert_eq!(&rtc.internal_buffer[..6], &[0x40, 0x07, 0x15, 0x03, 0x13, 0x45]);
+        assert!((0x50..=0x51).contains(&rtc.internal_buffer[6]));
+    }
+
+    #[test]
+    fn rtc_time_write_preserves_date_and_honors_twelve_hour_pm() {
+        let mut rtc = Rtc::new();
+        rtc.status.set_mode_24h(false);
+        rtc.internal_buffer[..3].copy_from_slice(&[0x4b, 0x23, 0x45]);
+        rtc.store_register(RegisterKind::Time);
+
+        rtc.load_register(RegisterKind::Time);
+        assert_eq!(rtc.internal_buffer[0], 0x4b);
+        assert_eq!(rtc.internal_buffer[1], 0x23);
+        assert!((0x45..=0x46).contains(&rtc.internal_buffer[2]));
+    }
+
+    #[test]
+    fn rtc_force_reset_restores_documented_calendar_defaults() {
+        let mut rtc = Rtc::new();
+        rtc.force_reset();
+        rtc.load_register(RegisterKind::DateTime);
+
+        assert_eq!(&rtc.internal_buffer[..6], &[0x00, 0x01, 0x01, 0x00, 0x00, 0x00]);
+        assert!((0x00..=0x01).contains(&rtc.internal_buffer[6]));
+        assert_eq!(rtc.status.read(), 0);
     }
 
     #[test]
