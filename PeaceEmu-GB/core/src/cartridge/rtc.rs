@@ -276,9 +276,9 @@ impl Rtc {
 
     fn decode_hour(&self, value: u8) -> u8 {
         if self.status.mode_24h() {
-            decode_bcd(value & 0x7f, 0, 23, 0)
+            decode_bcd(value & 0x3f, 0, 23, 0)
         } else {
-            decode_bcd(value & 0x3f, 0, 11, 0) + if value & 0x40 != 0 { 12 } else { 0 }
+            decode_bcd(value & 0x3f, 0, 11, 0) + if value & 0x80 != 0 { 12 } else { 0 }
         }
     }
 
