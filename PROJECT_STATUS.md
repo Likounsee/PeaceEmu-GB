@@ -196,7 +196,7 @@ The CI workflow runs:
 2. `cargo test --workspace`
 3. `cargo check -p rustboyadvance-core --features debugger`
 
-The previous CI attempt exposed a malformed Rust documentation fence in `arm7tdmi/src/memory.rs`. That documentation example was restored and fenced as ignored code. A new CI run was triggered for the fix; its final result must be checked before claiming the repository is green.
+The CI run after the documentation fix confirmed that `cargo check --workspace` and `cargo test --workspace` pass, including all 8 existing unit tests. The optional debugger-feature check then exposed two dependencies (`hexdump` and `nom-language`) that are used only by debugger modules but had been removed from the manifest. They have now been restored as optional dependencies and added to the `debugger` feature. The follow-up run is queued: https://github.com/Likounsee/PeaceEmu-GB/actions/runs/46928297998. Do not claim the repository is fully green until that run completes successfully.
 
 Workflow: https://github.com/Likounsee/PeaceEmu-GB/actions
 
