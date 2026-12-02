@@ -9,7 +9,7 @@ use super::gpu::*;
 use super::interrupt::{InterruptConnect, InterruptController, SharedInterruptFlags};
 use super::keypad;
 use super::mgba_debug::DebugPort;
-use super::sched::{Scheduler, SchedulerConnect, SharedScheduler};
+use super::sched::{ApuEvent, EventType, Scheduler, SchedulerConnect, SharedScheduler};
 use super::sound::SoundController;
 use super::sysbus::SysBusPtr;
 use super::timer::Timers;
@@ -306,7 +306,15 @@ impl BusIO for IoDevices {
             }
 
             SOUND_BASE..=SOUND_END => {
+                let previous_sample_period = io.sound.sample_period();
                 io.sound.handle_write(io_addr, value);
+                let next_sample_period = io.sound.sample_period();
+                if previous_sample_period != next_sample_period {
+                    io.scheduler.reschedule_future(
+                        EventType::Apu(ApuEvent::Sample),
+                        next_sample_period,
+                    );
+                }
             }
 
             DMA_BASE..=REG_DMA3CNT_H => {
