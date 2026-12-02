@@ -802,7 +802,7 @@ mod dma_execution_tests {
 
     #[test]
     fn timer_overflow_refills_both_direct_sound_fifos_through_real_dma_bursts() {
-        use crate::iodev::consts::{REG_FIFO_A, REG_FIFO_B, REG_TM0CNT_L};
+        use crate::iodev::consts::{REG_FIFO_A, REG_FIFO_B, REG_SOUNDCNT_X, REG_TM0CNT_L};
 
         let mut gba = test_gba();
         let source_a = 0x0200_0000;
