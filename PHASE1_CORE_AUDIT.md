@@ -11,6 +11,7 @@ The core remains an internal component developed for PeaceEmu. Its existing Rust
 - Replaced the process-global mutable frame overshoot counters in `GameBoyAdvance::frame` and the debugger's interruptible frame loop with per-instance state.
 - Used saturating arithmetic for frame-cycle budgeting so an unexpected cycle count cannot cause unsigned underflow.
 - Added unit tests for frame budget carry and overshoot boundary handling.
+- Reset the per-instance frame phase when restoring a save state; the current serialized format does not yet store this host-side pacing value.
 - Updated project status wording to describe internal PeaceEmu integration rather than a public developer API.
 
 ## Confirmed audit findings
