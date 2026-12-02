@@ -1,14 +1,12 @@
 use std::fmt;
-use std::fs::{File, OpenOptions};
-use std::io::SeekFrom;
-use std::io::prelude::*;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 
 use serde::de::{self, Deserialize, Deserializer, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeStruct, Serializer};
 
 use super::BackupMemoryInterface;
-use rustboyadvance_utils::write_bin_file;
 
 #[derive(Debug)]
 pub struct BackupFile {
@@ -20,6 +18,7 @@ pub struct BackupFile {
 
 impl Clone for BackupFile {
     fn clone(&self) -> Self {
+        // Re-open the same save path so the cloned cartridge retains persistent storage.
         BackupFile::new(self.size, self.path.clone())
     }
 }
@@ -70,30 +69,65 @@ impl<'de> Deserialize<'de> for BackupFile {
 }
 
 impl BackupFile {
+    /// Opens a persistent cartridge save, or creates an in-memory save when no path is supplied.
+    ///
+    /// Disk failures are reported through the logger and do not crash emulation. In that case,
+    /// the in-memory save remains usable for the current session, but cannot survive a restart.
     pub fn new(size: usize, path: Option<PathBuf>) -> BackupFile {
-        // TODO handle errors without unwrap
-        let mut file: Option<File> = None;
-        let buffer = if let Some(path) = &path {
-            if !path.is_file() {
-                write_bin_file(path, &vec![0xff; size]).unwrap();
+        let mut file = None;
+        let mut buffer = vec![0xff; size];
+
+        if let Some(save_path) = path.as_ref() {
+            if let Some(parent) = save_path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+                if let Err(error) = fs::create_dir_all(parent) {
+                    log::error!("failed to create save directory {}: {error}", parent.display());
+                }
             }
 
-            let mut _file = OpenOptions::new()
+            match OpenOptions::new()
                 .read(true)
                 .write(true)
-                .open(path)
-                .unwrap();
-
-            let mut buffer = Vec::new();
-            _file.read_to_end(&mut buffer).unwrap();
-            buffer.resize(size, 0xff);
-
-            file = Some(_file);
-
-            buffer
-        } else {
-            vec![0xff; size]
-        };
+                .create(true)
+                .open(save_path)
+            {
+                Ok(mut opened) => {
+                    let mut existing = Vec::new();
+                    match opened.read_to_end(&mut existing) {
+                        Ok(_) => {
+                            let copy_len = existing.len().min(size);
+                            buffer[..copy_len].copy_from_slice(&existing[..copy_len]);
+                            if existing.len() != size {
+                                log::debug!(
+                                    "resizing cartridge save {} from {} to {} bytes",
+                                    save_path.display(),
+                                    existing.len(),
+                                    size
+                                );
+                            }
+                            if let Err(error) = persist_buffer(&mut opened, &buffer) {
+                                log::error!(
+                                    "failed to initialize cartridge save {}: {error}",
+                                    save_path.display()
+                                );
+                            }
+                            file = Some(opened);
+                        }
+                        Err(error) => {
+                            log::error!(
+                                "failed to read cartridge save {}: {error}",
+                                save_path.display()
+                            );
+                        }
+                    }
+                }
+                Err(error) => {
+                    log::error!(
+                        "failed to open cartridge save {}: {error}",
+                        save_path.display()
+                    );
+                }
+            }
+        }
 
         BackupFile {
             size,
@@ -113,28 +147,120 @@ impl BackupFile {
 
     pub fn flush(&mut self) {
         if let Some(file) = &mut self.file {
-            file.seek(SeekFrom::Start(0)).unwrap();
-            file.write_all(&self.buffer).unwrap();
+            if let Err(error) = persist_buffer(file, &self.buffer) {
+                let location = self.path.as_deref().map_or_else(
+                    || "<unknown>".to_owned(),
+                    |path| path.display().to_string(),
+                );
+                log::error!("failed to flush cartridge save {location}: {error}");
+            }
         }
     }
 }
 
+fn persist_buffer(file: &mut File, buffer: &[u8]) -> std::io::Result<()> {
+    file.seek(SeekFrom::Start(0))?;
+    file.write_all(buffer)?;
+    file.set_len(buffer.len() as u64)?;
+    file.flush()
+}
+
 impl BackupMemoryInterface for BackupFile {
     fn write(&mut self, offset: usize, value: u8) {
-        self.buffer[offset] = value;
+        let Some(byte) = self.buffer.get_mut(offset) else {
+            log::warn!(
+                "ignored out-of-range cartridge save write at {offset} (size {})",
+                self.size
+            );
+            return;
+        };
+
+        *byte = value;
         if let Some(file) = &mut self.file {
-            file.seek(SeekFrom::Start(offset as u64)).unwrap();
-            file.write_all(&[value]).unwrap();
+            if let Err(error) = file
+                .seek(SeekFrom::Start(offset as u64))
+                .and_then(|_| file.write_all(&[value]))
+            {
+                let location = self.path.as_deref().map_or_else(
+                    || "<unknown>".to_owned(),
+                    |path| path.display().to_string(),
+                );
+                log::error!("failed to write cartridge save {location}: {error}");
+            }
         }
     }
 
     fn read(&self, offset: usize) -> u8 {
-        self.buffer[offset]
+        self.buffer.get(offset).copied().unwrap_or(0xff)
     }
 
     fn resize(&mut self, new_size: usize) {
         self.size = new_size;
         self.buffer.resize(new_size, 0xff);
         self.flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static NEXT_TEST_FILE: AtomicUsize = AtomicUsize::new(0);
+
+    fn test_save_path() -> PathBuf {
+        let id = NEXT_TEST_FILE.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "peaceemu-gba-backup-file-{}-{id}.sav",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn in_memory_save_does_not_create_a_file() {
+        let mut save = BackupFile::new(16, None);
+        save.write(3, 0x42);
+        assert_eq!(save.read(3), 0x42);
+        assert_eq!(save.read(16), 0xff);
+    }
+
+    #[test]
+    fn persistent_save_survives_reopening() {
+        let path = test_save_path();
+        let _ = fs::remove_file(&path);
+
+        {
+            let mut save = BackupFile::new(32, Some(path.clone()));
+            save.write(7, 0x5a);
+            save.flush();
+        }
+
+        let reopened = BackupFile::new(32, Some(path.clone()));
+        assert_eq!(reopened.read(7), 0x5a);
+        assert_eq!(fs::metadata(&path).unwrap().len(), 32);
+
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn save_file_is_resized_to_the_detected_hardware_size() {
+        let path = test_save_path();
+        fs::write(&path, [0x12; 8]).unwrap();
+
+        let save = BackupFile::new(16, Some(path.clone()));
+        assert_eq!(save.bytes().len(), 16);
+        assert_eq!(&save.bytes()[..8], &[0x12; 8]);
+        assert_eq!(&save.bytes()[8..], &[0xff; 8]);
+        assert_eq!(fs::metadata(&path).unwrap().len(), 16);
+
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn out_of_range_access_does_not_panic() {
+        let mut save = BackupFile::new(4, None);
+        save.write(4, 0x11);
+        assert_eq!(save.read(4), 0xff);
+        assert_eq!(save.bytes(), &[0xff; 4]);
     }
 }
