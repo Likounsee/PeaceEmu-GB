@@ -227,8 +227,8 @@ impl SoundController {
 
         match io_addr {
             REG_SOUNDCNT_L => {
-                self.left_volume = value.bit_range(0..2) as usize;
-                self.right_volume = value.bit_range(4..6) as usize;
+                self.left_volume = value.bit_range(0..3) as usize;
+                self.right_volume = value.bit_range(4..7) as usize;
                 self.left_sqr1 = value.bit(8);
                 self.left_sqr2 = value.bit(9);
                 self.left_wave = value.bit(10);
@@ -240,7 +240,7 @@ impl SoundController {
             }
 
             REG_SOUNDCNT_H => {
-                self.dmg_volume_ratio = DMG_RATIOS[value.bit_range(0..1) as usize];
+                self.dmg_volume_ratio = DMG_RATIOS[value.bit_range(0..2) as usize];
                 self.dma_sound[0].volume_shift = value.bit(2) as i16;
                 self.dma_sound[1].volume_shift = value.bit(3) as i16;
                 self.dma_sound[0].enable_right = value.bit(8);
@@ -259,15 +259,15 @@ impl SoundController {
             }
 
             REG_SOUND1CNT_H => {
-                self.sqr1_length = (64 - value.bit_range(0..5) as usize) as f32 / 256.0;
-                self.sqr1_duty = DUTY_RATIOS[value.bit_range(6..7) as usize];
-                self.sqr1_step_time = value.bit_range(8..10) as usize;
+                self.sqr1_length = (64 - value.bit_range(0..6) as usize) as f32 / 256.0;
+                self.sqr1_duty = DUTY_RATIOS[value.bit_range(6..8) as usize];
+                self.sqr1_step_time = value.bit_range(8..11) as usize;
                 self.sqr1_step_increase = value.bit(11);
-                self.sqr1_initial_vol = value.bit_range(12..15) as usize;
+                self.sqr1_initial_vol = value.bit_range(12..16) as usize;
             }
 
             REG_SOUND1CNT_X => {
-                self.sqr1_rate = value.bit_range(0..10) as usize;
+                self.sqr1_rate = value.bit_range(0..11) as usize;
                 self.sqr1_timed = value.bit(14);
                 if value.bit(15) {
                     self.sqr1_cur_vol = self.sqr1_initial_vol;
@@ -412,6 +412,33 @@ mod dma_fifo_trigger_tests {
         // DMA1: enabled, repeat, special timing (sound FIFO).
         dmac.write_16(1, 10, (1 << 15) | (1 << 9) | (3 << 12), &mut scheduler);
         dmac
+    }
+
+    #[test]
+    fn sound_register_fields_use_the_full_hardware_bit_widths() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+
+        sound.handle_write(REG_SOUNDCNT_L, 7 | (5 << 4));
+        assert_eq!(sound.left_volume, 7);
+        assert_eq!(sound.right_volume, 5);
+
+        sound.handle_write(REG_SOUNDCNT_H, 3);
+        assert_eq!(sound.dmg_volume_ratio, DMG_RATIOS[3]);
+
+        let channel1 = 63 | (3 << 6) | (7 << 8) | (1 << 11) | (15 << 12);
+        sound.handle_write(REG_SOUND1CNT_H, channel1);
+        assert_eq!(sound.sqr1_length, 1.0 / 256.0);
+        assert_eq!(sound.sqr1_duty, DUTY_RATIOS[3]);
+        assert_eq!(sound.sqr1_step_time, 7);
+        assert!(sound.sqr1_step_increase);
+        assert_eq!(sound.sqr1_initial_vol, 15);
+
+        sound.handle_write(REG_SOUND1CNT_X, 0x7ff | (1 << 14) | (1 << 15));
+        assert_eq!(sound.sqr1_rate, 0x7ff);
+        assert!(sound.sqr1_timed);
+        assert_eq!(sound.sqr1_cur_vol, 15);
     }
 
     #[test]
