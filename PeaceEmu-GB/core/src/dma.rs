@@ -117,7 +117,8 @@ impl DmaChannel {
             self.fifo_mode = timing == 3
                 && ctrl.repeat()
                 && (self.id == 1 || self.id == 2)
-                && (self.dst & !3 == REG_FIFO_A || self.dst & !3 == REG_FIFO_B);
+                && (self.internal.dst_addr & !3 == REG_FIFO_A
+                    || self.internal.dst_addr & !3 == REG_FIFO_B);
         }
         if !ctrl.is_enabled() {
             self.running = false;
@@ -361,7 +362,7 @@ impl DmaController {
             if self.channels[i].ctrl.is_enabled()
                 && self.channels[i].running
                 && self.channels[i].fifo_mode
-                && self.channels[i].dst & !3 == fifo_addr
+                && self.channels[i].internal.dst_addr & !3 == fifo_addr
             {
                 self.queue_channel(i);
             }
@@ -584,6 +585,26 @@ mod tests {
             assert_eq!(dmac.pending_set, 1 << 1, "low address bits {low_bits}");
             assert_eq!(dmac.channels[1].internal.remaining, 4);
         }
+    }
+
+    #[test]
+    fn fifo_dma_requests_use_the_destination_latched_when_enabled() {
+        let mut dmac = DmaController::new(interrupt_flags());
+        let mut sched = Scheduler::new();
+
+        dmac.channels[1].dst = REG_FIFO_A;
+        dmac.write_16(1, 10, (1 << 15) | (1 << 9) | (3 << 12), &mut sched);
+
+        // Writes to DAD after enable change the visible register, not the
+        // internal destination already latched for the active DMA request.
+        dmac.write_16(1, 4, 0x0000, &mut sched);
+        dmac.write_16(1, 6, 0x0200, &mut sched);
+        assert_eq!(dmac.channels[1].dst, 0x0200_0000);
+        assert_eq!(dmac.channels[1].internal.dst_addr, REG_FIFO_A);
+
+        dmac.notify_sound_fifo(REG_FIFO_A);
+        assert_eq!(dmac.pending_set, 1 << 1);
+        assert_eq!(dmac.channels[1].internal.remaining, 4);
     }
 
     #[test]
