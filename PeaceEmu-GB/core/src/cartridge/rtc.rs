@@ -712,7 +712,7 @@ mod tests {
     fn rtc_datetime_write_normalizes_invalid_bcd_fields() {
         let mut rtc = Rtc::new();
         rtc.status.set_mode_24h(true);
-        rtc.internal_buffer = [0xfa, 0x00, 0x32, 0x07, 0x30, 0x99, 0x60, 0];
+        rtc.internal_buffer = [0xfa, 0x00, 0x32, 0x07, 0x00, 0x00, 0x00, 0];
         rtc.store_register(RegisterKind::DateTime);
 
         rtc.load_register(RegisterKind::DateTime);
@@ -720,14 +720,21 @@ mod tests {
     }
 
     #[test]
+    fn rtc_invalid_bcd_time_components_fall_back_to_zero() {
+        assert_eq!(decode_bcd(0x30, 0, 23, 0), 0);
+        assert_eq!(decode_bcd(0x99, 0, 59, 0), 0);
+        assert_eq!(decode_bcd(0x60, 0, 59, 0), 0);
+    }
+
+    #[test]
     fn rtc_time_write_preserves_date_and_honors_twelve_hour_pm() {
         let mut rtc = Rtc::new();
         rtc.status.set_mode_24h(false);
-        rtc.internal_buffer[..3].copy_from_slice(&[0x8b, 0x23, 0x45]);
+        rtc.internal_buffer[..3].copy_from_slice(&[0x91, 0x23, 0x45]);
         rtc.store_register(RegisterKind::Time);
 
         rtc.load_register(RegisterKind::Time);
-        assert_eq!(rtc.internal_buffer[0], 0x8b);
+        assert_eq!(rtc.internal_buffer[0], 0x91);
         assert_eq!(rtc.internal_buffer[1], 0x23);
         assert!((0x45..=0x46).contains(&rtc.internal_buffer[2]));
     }
