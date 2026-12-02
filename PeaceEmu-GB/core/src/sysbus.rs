@@ -64,7 +64,12 @@ fn is_gamepak_rom_address(addr: Addr) -> bool {
 }
 
 #[inline]
-fn dma_channel_can_access_gamepak(channel_id: usize) -> bool {
+fn dma_channel_can_read_gamepak(channel_id: usize) -> bool {
+    channel_id != 0
+}
+
+#[inline]
+fn dma_channel_can_write_gamepak(channel_id: usize) -> bool {
     channel_id == 3
 }
 
@@ -231,7 +236,7 @@ impl SysBus {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
         let gpu = &self.io.gpu;
         if is_sram_address(addr)
-            || (!dma_channel_can_access_gamepak(channel_id) && is_gamepak_rom_address(addr))
+            || (!dma_channel_can_read_gamepak(channel_id) && is_gamepak_rom_address(addr))
             || !dma_video_access_allowed(
                 addr,
                 gpu.dispstat.vblank_flag,
@@ -258,7 +263,7 @@ impl SysBus {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
         let gpu = &self.io.gpu;
         if is_sram_address(addr)
-            || (!dma_channel_can_access_gamepak(channel_id) && is_gamepak_rom_address(addr))
+            || (!dma_channel_can_read_gamepak(channel_id) && is_gamepak_rom_address(addr))
             || !dma_video_access_allowed(
                 addr,
                 gpu.dispstat.vblank_flag,
@@ -291,7 +296,7 @@ impl SysBus {
             gpu.dispcnt.hblank_interval_free,
         );
         if !is_sram_address(addr)
-            && (dma_channel_can_access_gamepak(channel_id) || !is_gamepak_rom_address(addr))
+            && (dma_channel_can_write_gamepak(channel_id) || !is_gamepak_rom_address(addr))
             && video_access_allowed
         {
             self.write_16(addr, value);
@@ -310,7 +315,7 @@ impl SysBus {
             gpu.dispcnt.hblank_interval_free,
         );
         if !is_sram_address(addr)
-            && (dma_channel_can_access_gamepak(channel_id) || !is_gamepak_rom_address(addr))
+            && (dma_channel_can_write_gamepak(channel_id) || !is_gamepak_rom_address(addr))
             && video_access_allowed
         {
             self.write_32(addr, value);
@@ -765,6 +770,22 @@ mod tests {
                 ));
             }
         }
+    }
+
+    #[test]
+    fn dma_gamepak_read_access_is_available_to_channels_one_to_three() {
+        assert!(!dma_channel_can_read_gamepak(0));
+        assert!(dma_channel_can_read_gamepak(1));
+        assert!(dma_channel_can_read_gamepak(2));
+        assert!(dma_channel_can_read_gamepak(3));
+    }
+
+    #[test]
+    fn only_dma3_can_write_to_gamepak() {
+        assert!(!dma_channel_can_write_gamepak(0));
+        assert!(!dma_channel_can_write_gamepak(1));
+        assert!(!dma_channel_can_write_gamepak(2));
+        assert!(dma_channel_can_write_gamepak(3));
     }
 
     #[test]
