@@ -296,6 +296,10 @@ impl DmaController {
                 let start_immediately = self.channels[channel_id].write_dma_ctrl(value, self.trace);
                 #[cfg(not(feature = "debugger"))]
                 let start_immediately = self.channels[channel_id].write_dma_ctrl(value);
+                // A delayed start belongs to the enable transition that scheduled it.
+                // Cancel it before handling this control-register write so an old
+                // activation cannot start a later re-enabled request prematurely.
+                sched.cancel_pending(EventType::DmaActivateChannel(channel_id));
                 if start_immediately {
                     // DMA actually starts after 3 cycles
                     sched.schedule((EventType::DmaActivateChannel(channel_id), 3));
@@ -513,6 +517,32 @@ mod tests {
 
         dmac.pending_set &= !(1 << 0);
         assert_eq!(dmac.highest_priority_pending_channel(), Some(1));
+    }
+
+    #[test]
+    fn reenable_does_not_inherit_an_old_delayed_activation() {
+        let mut dmac = DmaController::new(interrupt_flags());
+        let mut sched = Scheduler::new();
+
+        // First enable schedules an activation at cycle 3.
+        dmac.write_16(0, 10, 1 << 15, &mut sched);
+        sched.update(1);
+
+        // Disable cancels the old activation, then re-enable schedules one at cycle 4.
+        dmac.write_16(0, 10, 0, &mut sched);
+        dmac.write_16(0, 10, 1 << 15, &mut sched);
+
+        sched.update(2);
+        assert_eq!(sched.pop_pending_event(), None);
+
+        sched.update(1);
+        assert_eq!(
+            sched.pop_pending_event(),
+            Some((EventType::DmaActivateChannel(0), 4))
+        );
+
+        dmac.activate_channel(0);
+        assert!(dmac.is_active());
     }
 
     #[test]
