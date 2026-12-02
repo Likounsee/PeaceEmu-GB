@@ -2,6 +2,7 @@ use bit::BitIndex;
 
 use crate::{
     Arm7tdmiCore, CpuAction, CpuMode, CpuState,
+    exception::Exception,
     alu::*,
     memory::{MemoryAccess, MemoryInterface},
     psr::RegPSR,
@@ -15,11 +16,17 @@ use super::*;
 
 impl<I: MemoryInterface> Arm7tdmiCore<I> {
     pub fn arm_undefined(&mut self, insn: u32) -> CpuAction {
-        panic!(
-            "executing undefined arm instruction {:08x} at @{:08x}",
-            insn,
-            self.pc_arm()
-        )
+        let instruction_address = self.pc_arm();
+        log::warn!(
+            "executing undefined ARM instruction {insn:08x} at {instruction_address:08x}"
+        );
+        // ARM7TDMI enters UND mode with LR_und = address of the
+        // undefined instruction + 4. Exception entry also flushes the pipeline.
+        self.exception(
+            Exception::UndefinedInstruction,
+            instruction_address.wrapping_add(4),
+        );
+        CpuAction::PipelineFlushed
     }
 
     /// Branch and Branch with Link (B, BL)
