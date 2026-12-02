@@ -763,6 +763,20 @@ mod data_processing_tests {
     use rustboyadvance_utils::Shared;
 
     #[test]
+    fn system_mode_user_bank_transfer_uses_the_shared_register_bank() {
+        let memory = Shared::new(SimpleMemory::new(0x1000));
+        let mut cpu = Arm7tdmiCore::new(memory);
+        cpu.cpsr.set_mode(CpuMode::System);
+        cpu.gpr[0] = 0;
+        cpu.gpr[1] = 0x1234_5678;
+
+        let action = cpu.exec_arm_ldm_stm::<false, false, true, true, false>((1 << 1) | (0 << 16));
+
+        assert!(matches!(action, CpuAction::AdvancePC(_)));
+        assert_eq!(cpu.cpsr.mode(), CpuMode::System);
+    }
+
+    #[test]
     fn test_opcode_with_rd_pc_does_not_restore_spsr() {
         let memory = Shared::new(SimpleMemory::new(0x1000));
         let mut cpu = Arm7tdmiCore::new(memory);
