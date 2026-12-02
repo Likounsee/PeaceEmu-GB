@@ -148,13 +148,17 @@ impl GamepakBuilder {
                 header.game_code, overrides
             );
             if let Some(override_save_type) = overrides.save_type() {
-                if override_save_type != save_type && save_type != BackupType::AutoDetect {
-                    warn!(
-                        "Forced save type {:?} takes priority of {:?}",
-                        save_type, override_save_type
-                    );
+                if save_type == BackupType::None {
+                    info!("Explicit no-save selection takes priority over the game override");
+                } else {
+                    if override_save_type != save_type && save_type != BackupType::AutoDetect {
+                        warn!(
+                            "Forced save type {:?} takes priority of {:?}",
+                            save_type, override_save_type
+                        );
+                    }
+                    save_type = override_save_type;
                 }
-                save_type = override_save_type;
             }
 
             if overrides.force_rtc() {
@@ -213,7 +217,7 @@ fn create_backup(backup_type: BackupType, rom_path: Option<PathBuf>) -> BackupMe
         BackupType::Flash1M => BackupMedia::Flash(Flash::new(backup_path, FlashSize::Flash128k)),
         BackupType::Sram => BackupMedia::Sram(BackupFile::new(0x8000, backup_path)),
         BackupType::Eeprom => BackupMedia::Eeprom(EepromController::new(backup_path)),
-        BackupType::AutoDetect => BackupMedia::Undetected,
+        BackupType::AutoDetect | BackupType::None => BackupMedia::Undetected,
     }
 }
 
@@ -227,4 +231,59 @@ fn detect_backup_type(bytes: &[u8]) -> Option<BackupType> {
         }
     }
     None
+}
+
+
+#[cfg(test)]
+mod backup_selection_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static NEXT_TEST_FILE: AtomicUsize = AtomicUsize::new(0);
+
+    fn test_save_path(label: &str) -> PathBuf {
+        let id = NEXT_TEST_FILE.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "peaceemu-gba-{label}-{}-{id}.sav",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn games_without_save_memory_do_not_create_external_files() {
+        let path = test_save_path("none");
+        let _ = std::fs::remove_file(&path);
+
+        let backup = create_backup(BackupType::None, Some(path.clone()));
+
+        assert!(matches!(backup, BackupMedia::Undetected));
+        assert!(!path.exists(), "a no-save game must not create a .sav file");
+    }
+
+    #[test]
+    fn undetected_games_do_not_create_external_files() {
+        let path = test_save_path("undetected");
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(detect_backup_type(b"ROM without a backup marker"), None);
+        let backup = create_backup(BackupType::AutoDetect, Some(path.clone()));
+
+        assert!(matches!(backup, BackupMedia::Undetected));
+        assert!(!path.exists(), "an undetected game must not create a .sav file");
+    }
+
+    #[test]
+    fn games_with_sram_create_a_persistent_save_file() {
+        let path = test_save_path("sram");
+        let _ = std::fs::remove_file(&path);
+
+        {
+            let backup = create_backup(BackupType::Sram, Some(path.clone()));
+            assert!(matches!(backup, BackupMedia::Sram(_)));
+            assert!(path.exists(), "an SRAM game must create its .sav file");
+            assert_eq!(std::fs::metadata(&path).unwrap().len(), 0x8000);
+        }
+
+        let _ = std::fs::remove_file(path);
+    }
 }
