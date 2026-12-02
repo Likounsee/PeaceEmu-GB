@@ -10,6 +10,20 @@ use std::cmp;
 
 use super::gpio::{GpioDevice, GpioDirection, GpioState};
 
+fn encode_hour(local: DateTime<Local>, mode_24h: bool) -> u8 {
+    let (is_pm, hour12) = local.hour12();
+    let hour = if mode_24h {
+        local.hour()
+    } else {
+        hour12 % 12
+    };
+    num2bcd(hour as u8) | ((is_pm as u8) << 6)
+}
+
+fn encode_weekday(weekday: Weekday) -> u8 {
+    (weekday.number_from_monday() - 1) as u8
+}
+
 fn num2bcd(mut num: u8) -> u8 {
     num = cmp::min(num, 99);
 
@@ -237,30 +251,17 @@ impl Rtc {
                 // at the century boundary.
                 let year = local.year();
 
-                let hour = if self.status.mode_24h() {
-                    local.hour()
-                } else {
-                    let (_, hour12) = local.hour12();
-                    hour12 - 1
-                };
-
                 self.internal_buffer[0] = num2bcd((year % 100) as u8);
                 self.internal_buffer[1] = num2bcd(local.month() as u8);
                 self.internal_buffer[2] = num2bcd(local.day() as u8);
-                self.internal_buffer[3] = num2bcd(local.weekday().number_from_monday() as u8);
-                self.internal_buffer[4] = num2bcd(hour as u8);
+                self.internal_buffer[3] = encode_weekday(local.weekday());
+                self.internal_buffer[4] = encode_hour(local, self.status.mode_24h());
                 self.internal_buffer[5] = num2bcd(local.minute() as u8);
                 self.internal_buffer[6] = num2bcd(local.second() as u8);
             }
             RegisterKind::Time => {
                 let local: DateTime<Local> = Local::now();
-                let hour = if self.status.mode_24h() {
-                    local.hour()
-                } else {
-                    let (_, hour12) = local.hour12();
-                    hour12 - 1
-                };
-                self.internal_buffer[0] = num2bcd(hour as u8);
+                self.internal_buffer[0] = encode_hour(local, self.status.mode_24h());
                 self.internal_buffer[1] = num2bcd(local.minute() as u8);
                 self.internal_buffer[2] = num2bcd(local.second() as u8);
             }
@@ -553,6 +554,26 @@ mod tests {
         // set CS high, SCK rising edge
         rtc.write(gpio_state, 0b0101);
         assert_eq!(rtc.state, RtcState::GetCommandByte);
+    }
+
+    #[test]
+    fn rtc_hour_register_encodes_twelve_and_twenty_four_hour_modes() {
+        let midnight = Local.with_ymd_and_hms(2024, 1, 1, 0, 0, 0).single().unwrap();
+        let noon = Local.with_ymd_and_hms(2024, 1, 1, 12, 0, 0).single().unwrap();
+        let afternoon = Local.with_ymd_and_hms(2024, 1, 1, 13, 0, 0).single().unwrap();
+
+        assert_eq!(encode_hour(midnight, false), 0x00);
+        assert_eq!(encode_hour(midnight, true), 0x00);
+        assert_eq!(encode_hour(noon, false), 0x40);
+        assert_eq!(encode_hour(noon, true), 0x52);
+        assert_eq!(encode_hour(afternoon, false), 0x41);
+        assert_eq!(encode_hour(afternoon, true), 0x53);
+    }
+
+    #[test]
+    fn rtc_weekday_register_uses_zero_based_monday_to_sunday() {
+        assert_eq!(encode_weekday(Weekday::Mon), 0);
+        assert_eq!(encode_weekday(Weekday::Sun), 6);
     }
 
     #[test]
