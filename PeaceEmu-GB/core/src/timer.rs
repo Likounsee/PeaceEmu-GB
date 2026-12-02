@@ -686,6 +686,43 @@ mod tests {
     }
 
     #[test]
+    fn cascade_overflow_clocks_selected_sound_fifo_and_requests_fifo_dma() {
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
+        let mut timers = Timers::new(flags.clone());
+        let mut dmac = DmaController::new(flags.clone());
+        let mut sched = Scheduler::new();
+        let mut apu = SoundController::new(&mut sched, 44_100.0);
+
+        // Configure DMA1 as a repeating special-timing request targeting FIFO A.
+        dmac.channels[1].dst = REG_FIFO_A;
+        dmac.write_16(1, 10, (1 << 15) | (1 << 9) | (3 << 12), &mut sched);
+
+        // FIFO A is clocked by Timer 1, not Timer 0.
+        apu.handle_write(REG_SOUNDCNT_X, 1 << 7);
+        apu.dma_sound[0].timer_select = 1;
+        for sample in 0..17 {
+            apu.write_fifo(0, sample);
+        }
+
+        // Timer 1 is one tick from overflow and cascades from Timer 0.
+        timers[0].data = u16::MAX;
+        timers[1].data = u16::MAX;
+        timers[1].initial_data = 0xfffe;
+        timers[1].ctl = TimerCtl((1 << 7) | (1 << 6) | (1 << 2));
+
+        timers.handle_timer_overflow(0, &mut apu, &mut dmac);
+
+        assert_eq!(timers[1].data, 0xfffe);
+        assert_eq!(apu.dma_sound[0].fifo.count(), 16);
+        assert!(dmac.is_active());
+        assert_ne!(
+            flags.get().value() & (1 << Interrupt::Timer1_Overflow as usize),
+            0
+        );
+    }
+
+
+    #[test]
     fn timestamp_before_reference_does_not_underflow() {
         let mut timer = timer(0, 20, 7);
 
