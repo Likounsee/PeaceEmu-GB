@@ -391,6 +391,7 @@ impl SoundController {
                 self.noise_short = false;
                 self.noise_phase_cycles = 0;
                 self.noise_lfsr = 0x4000;
+                self.noise_output_high = false;
                 self.noise_timed = false;
                 self.noise_length_reg = 0;
                 self.noise_length = 0.0;
@@ -988,6 +989,7 @@ mod dma_fifo_trigger_tests {
             sound.clock_noise();
         }
         assert_eq!(sound.noise_lfsr, 0x60);
+        assert!(sound.noise_output_high);
 
         sound.noise_short = false;
         sound.noise_lfsr = 0x4000;
@@ -995,6 +997,7 @@ mod dma_fifo_trigger_tests {
             sound.clock_noise();
         }
         assert_eq!(sound.noise_lfsr, 0x6000);
+        assert!(sound.noise_output_high);
     }
 
     #[test]
