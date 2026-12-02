@@ -830,7 +830,7 @@ impl SoundController {
             }
         }
 
-        if self.sqr1_sweep_enabled && self.sqr1_cur_vol <= 15 {
+        if self.sqr1_sweep_enabled && self.sqr1_sweep_time != 0 && self.sqr1_cur_vol <= 15 {
             let sweep_period = self.sqr1_sweep_time * 131_072;
             self.sqr1_sweep_cycles =
                 self.sqr1_sweep_cycles.wrapping_add(self.cycles_per_sample);
