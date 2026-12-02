@@ -136,6 +136,33 @@ pub struct SoundController {
     #[serde(default)]
     wave_force_volume: bool,
 
+    #[serde(default)]
+    noise_active: bool,
+    #[serde(default)]
+    noise_divisor: usize,
+    #[serde(default)]
+    noise_shift: usize,
+    #[serde(default)]
+    noise_short: bool,
+    #[serde(default)]
+    noise_phase_cycles: usize,
+    #[serde(default)]
+    noise_lfsr: u16,
+    #[serde(default)]
+    noise_timed: bool,
+    #[serde(default)]
+    noise_length_reg: usize,
+    #[serde(default)]
+    noise_length: f32,
+    #[serde(default)]
+    noise_step_time: usize,
+    #[serde(default)]
+    noise_step_increase: bool,
+    #[serde(default)]
+    noise_initial_vol: usize,
+    #[serde(default = "default_inactive_volume")]
+    noise_cur_vol: usize,
+
     sound_bias: u16,
 
     sample_rate: f32,
@@ -197,6 +224,19 @@ impl SoundController {
             wave_length: 0.0,
             wave_volume: 0,
             wave_force_volume: false,
+            noise_active: false,
+            noise_divisor: 0,
+            noise_shift: 0,
+            noise_short: false,
+            noise_phase_cycles: 0,
+            noise_lfsr: 0x4000,
+            noise_timed: false,
+            noise_length_reg: 0,
+            noise_length: 0.0,
+            noise_step_time: 0,
+            noise_step_increase: false,
+            noise_initial_vol: 0,
+            noise_cur_vol: 16,
             sound_bias: 0x200,
             sample_rate: 32_768f32,
             dma_sound: [Default::default(), Default::default()],
@@ -219,6 +259,7 @@ impl SoundController {
                     | cbit(0, self.sqr1_cur_vol <= 15)
                     | cbit(1, self.sqr2_cur_vol <= 15)
                     | cbit(2, self.wave_active)
+                    | cbit(3, self.noise_active)
             },
             REG_SOUND3CNT_L => {
                 cbit(7, self.wave_enabled)
@@ -233,6 +274,18 @@ impl SoundController {
                 self.wave_rate as u16
                     | cbit(14, self.wave_timed)
                     | cbit(15, self.wave_active)
+            }
+            REG_SOUND4CNT_L => {
+                self.noise_length_reg as u16
+                    | ((self.noise_step_time as u16) << 8)
+                    | cbit(11, self.noise_step_increase)
+                    | ((self.noise_initial_vol as u16) << 12)
+            }
+            REG_SOUND4CNT_H => {
+                self.noise_divisor as u16
+                    | cbit(3, self.noise_short)
+                    | ((self.noise_shift as u16) << 4)
+                    | cbit(14, self.noise_timed)
             }
             REG_WAVE_RAM..=REG_WAVE_RAM_END => {
                 let offset = (io_addr - REG_WAVE_RAM) as usize;
@@ -329,6 +382,19 @@ impl SoundController {
                 self.wave_length = 0.0;
                 self.wave_volume = 0;
                 self.wave_force_volume = false;
+                self.noise_active = false;
+                self.noise_divisor = 0;
+                self.noise_shift = 0;
+                self.noise_short = false;
+                self.noise_phase_cycles = 0;
+                self.noise_lfsr = 0x4000;
+                self.noise_timed = false;
+                self.noise_length_reg = 0;
+                self.noise_length = 0.0;
+                self.noise_step_time = 0;
+                self.noise_step_increase = false;
+                self.noise_initial_vol = 0;
+                self.noise_cur_vol = 16;
                 self.dma_sound = [Default::default(), Default::default()];
             }
 
@@ -444,6 +510,30 @@ impl SoundController {
                 }
             }
 
+            REG_SOUND4CNT_L => {
+                self.noise_length_reg = value.bit_range(0..6) as usize;
+                self.noise_length = (64 - self.noise_length_reg) as f32 / 256.0;
+                self.noise_step_time = value.bit_range(8..11) as usize;
+                self.noise_step_increase = value.bit(11);
+                self.noise_initial_vol = value.bit_range(12..16) as usize;
+            }
+
+            REG_SOUND4CNT_H => {
+                self.noise_divisor = value.bit_range(0..3) as usize;
+                self.noise_short = value.bit(3);
+                self.noise_shift = value.bit_range(4..8) as usize;
+                self.noise_timed = value.bit(14);
+                if value.bit(15) {
+                    self.noise_phase_cycles = 0;
+                    self.noise_lfsr = if self.noise_short { 0x40 } else { 0x4000 };
+                    self.noise_cur_vol = self.noise_initial_vol;
+                    self.noise_active = true;
+                    if self.noise_timed && self.noise_length <= 0.0 {
+                        self.noise_length = 64.0 / 256.0;
+                    }
+                }
+            }
+
             REG_WAVE_RAM..=REG_WAVE_RAM_END => {
                 let offset = (io_addr - REG_WAVE_RAM) as usize;
                 let start = (self.wave_bank ^ 1) * 16 + offset;
@@ -496,6 +586,36 @@ impl SoundController {
         let amplitude = self.sqr1_cur_vol as i16 * 16;
 
         if phase < duty_steps {
+            amplitude
+        } else {
+            -amplitude
+        }
+    }
+
+    fn noise_period(&self) -> usize {
+        let base_period = if self.noise_divisor == 0 {
+            32
+        } else {
+            64 * self.noise_divisor
+        };
+        base_period << self.noise_shift
+    }
+
+    fn clock_noise(&mut self) {
+        let carry = self.noise_lfsr & 1 != 0;
+        self.noise_lfsr >>= 1;
+        if carry {
+            self.noise_lfsr ^= if self.noise_short { 0x0060 } else { 0x6000 };
+        }
+    }
+
+    fn noise_sample(&self) -> i16 {
+        if !self.mse || !self.noise_active || self.noise_cur_vol == 0 {
+            return 0;
+        }
+
+        let amplitude = self.noise_cur_vol as i16 * 16;
+        if self.noise_lfsr & 1 == 0 {
             amplitude
         } else {
             -amplitude
@@ -576,6 +696,40 @@ impl SoundController {
                 if self.wave_length <= 0.0 {
                     self.wave_length = 0.0;
                     self.wave_active = false;
+                }
+            }
+        }
+
+        if self.noise_active {
+            self.noise_phase_cycles =
+                self.noise_phase_cycles.wrapping_add(self.cycles_per_sample);
+            let period = self.noise_period();
+            while self.noise_phase_cycles >= period {
+                self.noise_phase_cycles -= period;
+                self.clock_noise();
+            }
+
+            if self.noise_timed {
+                self.noise_length -= self.cycles_per_sample as f32 / 16_777_216.0;
+                if self.noise_length <= 0.0 {
+                    self.noise_length = 0.0;
+                    self.noise_active = false;
+                }
+            }
+        }
+
+        if self.noise_step_time != 0
+            && self.noise_active
+            && (!self.noise_timed || self.noise_length > 0.0)
+        {
+            let envelope_period = self.noise_step_time * 262_144;
+            let previous_steps = previous_cycles / envelope_period;
+            let current_steps = self.cycles / envelope_period;
+            for _ in previous_steps..current_steps {
+                if self.noise_step_increase {
+                    self.noise_cur_vol = (self.noise_cur_vol + 1).min(15);
+                } else {
+                    self.noise_cur_vol = self.noise_cur_vol.saturating_sub(1);
                 }
             }
         }
@@ -678,6 +832,22 @@ impl SoundController {
                     };
                     let channel_sample =
                         (self.square1_sample() as f32 * self.dmg_volume_ratio).round() as i16;
+                    dma_sample += channel_sample * (master_volume as i16 + 1) / 8;
+                }
+
+                let noise_routed = if channel == 0 {
+                    self.left_noise
+                } else {
+                    self.right_noise
+                };
+                if noise_routed {
+                    let master_volume = if channel == 0 {
+                        self.left_volume
+                    } else {
+                        self.right_volume
+                    };
+                    let channel_sample =
+                        (self.noise_sample() as f32 * self.dmg_volume_ratio).round() as i16;
                     dma_sample += channel_sample * (master_volume as i16 + 1) / 8;
                 }
 
@@ -800,6 +970,56 @@ mod dma_fifo_trigger_tests {
 
         sound.handle_write(REG_SOUNDCNT_X, 0);
         assert_eq!(sound.handle_read(REG_SOUNDCNT_X) & 0x81, 0);
+    }
+
+    #[test]
+    fn noise_channel_uses_the_hardware_polynomial_counter_widths() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+
+        sound.noise_short = true;
+        sound.noise_lfsr = 0x40;
+        for _ in 0..7 {
+            sound.clock_noise();
+        }
+        assert_eq!(sound.noise_lfsr, 0x60);
+
+        sound.noise_short = false;
+        sound.noise_lfsr = 0x4000;
+        for _ in 0..15 {
+            sound.clock_noise();
+        }
+        assert_eq!(sound.noise_lfsr, 0x6000);
+    }
+
+    #[test]
+    fn noise_channel_trigger_sets_status_and_generates_signed_output() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+        sound.handle_write(REG_SOUND4CNT_L, 15 << 12);
+        sound.handle_write(REG_SOUND4CNT_H, (1 << 3) | (1 << 15));
+
+        assert!(sound.noise_active);
+        assert_eq!(sound.noise_lfsr, 0x40);
+        assert_eq!(sound.handle_read(REG_SOUNDCNT_X) & 0x08, 0x08);
+        assert_eq!(sound.noise_sample(), 240);
+
+        sound.noise_lfsr = 0x41;
+        assert_eq!(sound.noise_sample(), -240);
+    }
+
+    #[test]
+    fn noise_divisor_and_shift_produce_expected_timer_periods() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+
+        assert_eq!(sound.noise_period(), 32); // r=0 means r=0.5.
+        sound.noise_divisor = 1;
+        assert_eq!(sound.noise_period(), 64);
+        sound.noise_divisor = 7;
+        sound.noise_shift = 3;
+        assert_eq!(sound.noise_period(), 3584);
     }
 
     #[test]
