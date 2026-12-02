@@ -202,7 +202,11 @@ impl Flash {
             FlashWriteSequence::Argument => {
                 match self.mode {
                     FlashMode::Write => {
-                        self.memory.write(self.flash_offset((addr & 0xffff) as usize), value);
+                        let offset = self.flash_offset((addr & 0xffff) as usize);
+                        // NOR flash programming can only clear bits. Bits are
+                        // restored to 1 exclusively by an erase operation.
+                        let programmed = self.memory.read(offset) & value;
+                        self.memory.write(offset, programmed);
                     }
                     FlashMode::Select => {
                         if addr == BANK_SELECT_ADDR {
@@ -239,6 +243,18 @@ mod tests {
         unlock_and_command(&mut flash, 0xA0);
         flash.write(0x0E00_0123, 0x5A);
         assert_eq!(flash.read(0x0E00_0123), 0x5A);
+    }
+
+    #[test]
+    fn programming_flash_cannot_change_zero_bits_back_to_one() {
+        let mut flash = Flash::new(None, FlashSize::Flash64k);
+
+        unlock_and_command(&mut flash, 0xA0);
+        flash.write(0x0E00_0042, 0x0F);
+        unlock_and_command(&mut flash, 0xA0);
+        flash.write(0x0E00_0042, 0xF0);
+
+        assert_eq!(flash.read(0x0E00_0042), 0x00);
     }
 
     #[test]
