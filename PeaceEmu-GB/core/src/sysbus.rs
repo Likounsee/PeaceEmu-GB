@@ -274,8 +274,7 @@ impl SysBus {
     ) -> u32 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
         let gpu = &self.io.gpu;
-        if is_sram_address(addr)
-            || (!dma_channel_can_read_gamepak(channel_id) && is_gamepak_rom_address(addr))
+        if dma_source_uses_open_bus(channel_id, addr)
             || !dma_video_access_allowed(
                 addr,
                 gpu.dispstat.vblank_flag,
