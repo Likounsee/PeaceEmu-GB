@@ -503,7 +503,11 @@ impl SoundController {
     }
 
     fn wave3_sample(&self) -> i16 {
-        if !self.mse || !self.wave_active || self.wave_volume == 0 || self.wave_rate >= 2048 {
+        if !self.mse
+            || !self.wave_active
+            || (self.wave_volume == 0 && !self.wave_force_volume)
+            || self.wave_rate >= 2048
+        {
             return 0;
         }
 
@@ -815,6 +819,37 @@ mod dma_fifo_trigger_tests {
 
         sound.wave_phase_cycles = 8;
         assert_eq!(sound.wave3_sample(), -128);
+    }
+
+    #[test]
+    fn wave3_64_sample_mode_reads_both_wave_ram_banks() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.wave_active = true;
+        sound.wave_dimension_64 = true;
+        sound.wave_volume = 1;
+        sound.wave_rate = 2047;
+        sound.wave_ram[0] = 0xf0;
+        sound.wave_ram[16] = 0x00;
+
+        assert_eq!(sound.wave3_sample(), 112);
+        sound.wave_phase_cycles = 32 * 8;
+        assert_eq!(sound.wave3_sample(), -128);
+    }
+
+    #[test]
+    fn wave3_force_volume_overrides_a_muted_level_setting() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.wave_active = true;
+        sound.wave_volume = 0;
+        sound.wave_force_volume = true;
+        sound.wave_rate = 2047;
+        sound.wave_ram[0] = 0xf0;
+
+        assert_eq!(sound.wave3_sample(), 84);
     }
 
     #[test]
