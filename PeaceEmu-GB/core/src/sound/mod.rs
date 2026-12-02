@@ -1548,6 +1548,32 @@ mod dma_fifo_trigger_tests {
     }
 
     #[test]
+    fn sound_control_fifo_reset_bits_clear_only_the_selected_fifo() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+
+        for value in 0..8 {
+            sound.write_fifo(0, value);
+            sound.write_fifo(1, value + 16);
+        }
+        assert_eq!(sound.dma_sound[0].fifo.count(), 8);
+        assert_eq!(sound.dma_sound[1].fifo.count(), 8);
+
+        // FIFO A reset is write-only and must not disturb FIFO B.
+        sound.handle_write(REG_SOUNDCNT_H, 1 << 11);
+        assert_eq!(sound.dma_sound[0].fifo.count(), 0);
+        assert_eq!(sound.dma_sound[1].fifo.count(), 8);
+        assert_eq!(sound.handle_read(REG_SOUNDCNT_H) & (1 << 11), 0);
+
+        // FIFO B has an independent reset bit.
+        sound.handle_write(REG_SOUNDCNT_H, 1 << 15);
+        assert_eq!(sound.dma_sound[0].fifo.count(), 0);
+        assert_eq!(sound.dma_sound[1].fifo.count(), 0);
+        assert_eq!(sound.handle_read(REG_SOUNDCNT_H) & (1 << 15), 0);
+    }
+
+    #[test]
     fn fifo_dma_is_requested_when_remaining_count_reaches_sixteen() {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);
