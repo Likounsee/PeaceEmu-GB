@@ -768,9 +768,9 @@ mod data_processing_tests {
         let mut cpu = Arm7tdmiCore::new(memory);
         cpu.spsr.set_mode(CpuMode::User);
 
-        // TST r0, r0 with the ignored Rd field set to PC.
-        let insn = 0x0000_f000;
-        let action = cpu.exec_arm_data_processing::<false, true, 8, false>(insn);
+        // TST r0, r0 with the ignored Rd field set to PC (opcode=8, S=1).
+        let insn = (8 << 21) | (1 << 20) | (15 << 12);
+        let action = cpu.exec_arm_data_processing::<8, false, true, false>(insn);
 
         assert!(matches!(action, CpuAction::AdvancePC(_)));
         assert_eq!(cpu.cpsr.mode(), CpuMode::Supervisor);
