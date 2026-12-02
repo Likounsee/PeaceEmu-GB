@@ -1,54 +1,54 @@
-# Import RustBoyAdvance-NG : provenance et périmètre
+# RustBoyAdvance-NG import: source and scope
 
 ## Source
 
-- Projet : https://github.com/michelhe/rustboyadvance-ng
-- Référence importée : `master`
-- Commit exact : `1d7ff23a6adb42d803ebd393c3d27d94e4fea15e`
-- Licence : MIT
-- Copyright upstream : Copyright (c) 2019 Michel Heily
-- Texte de licence conservé : [PeaceEmu-GB/LICENSE](PeaceEmu-GB/LICENSE)
+- Project: https://github.com/michelhe/rustboyadvance-ng
+- Imported reference: `master`
+- Exact commit: `1d7ff23a6adb42d803ebd393c3d27d94e4fea15e`
+- License: MIT
+- Upstream copyright: Copyright (c) 2019 Michel Heily
+- Preserved license text: [LICENSE-RUSTBOYADVANCE-NG](LICENSE-RUSTBOYADVANCE-NG)
 
-Le code upstream reste attribué à son auteur. PeaceEmu-GB ne revendique pas la paternité de cette implémentation et ne suggère aucun partenariat ou soutien de l'auteur upstream.
+The upstream code remains attributed to its original author. PeaceEmu-GB does not claim authorship of this implementation and does not imply any partnership, endorsement, or sponsorship by the upstream author or project.
 
-## Code conservé
+## Retained code
 
-- `PeaceEmu-GB/core/` : cœur GBA, mémoire, cartouches, sauvegardes, DMA, GPU/PPU, audio, timing, debugger et GDB.
-- `PeaceEmu-GB/arm7tdmi/` : cœur CPU ARM7TDMI et instructions ARM/Thumb.
-- `PeaceEmu-GB/utils/` : utilitaires partagés.
+- `PeaceEmu-GB/core/`: GBA core, memory, cartridges, save hardware, DMA, GPU/PPU, audio, timing, debugger, and GDB support.
+- `PeaceEmu-GB/arm7tdmi/`: ARM7TDMI CPU core and ARM/Thumb instruction implementations.
+- `PeaceEmu-GB/utils/`: shared utilities.
 
-Les fichiers de code des trois crates constituent la base de l'émulation. Ils sont conservés plutôt que remplacés par une nouvelle implémentation sans nécessité.
+The source files in these three crates form the emulation backend. They are retained as the upstream implementation rather than replaced with a new implementation without a technical reason.
 
-## Éléments exclus
+## Excluded components
 
-- Interfaces SDL2 et minifb.
-- Frontend WebAssembly.
-- Frontend Libretro.
-- Frontend terminal.
-- Application Android/JNI et projet Android Studio.
-- Démonstration FPS et applications autonomes de bureau.
-- Captures d'écran, icônes et ressources graphiques liées aux frontends.
-- Sous-modules externes et bases de contrôleurs spécifiques aux plateformes.
-- BIOS et ROMs binaires upstream, y compris les fichiers de benchmark.
-- Fixtures du sous-module `external/gba-tests`, dont les droits de redistribution ne sont pas établis ici.
+- SDL2 and minifb frontends.
+- WebAssembly frontend.
+- Libretro frontend.
+- Terminal frontend.
+- Android/JNI application and Android Studio project.
+- FPS demonstration and standalone desktop applications.
+- Screenshots, icons, and frontend-specific graphical assets.
+- External submodules and platform-specific controller databases.
+- Upstream BIOS and binary ROM files, including benchmark files.
+- Fixtures from the `external/gba-tests` submodule, whose redistribution rights are not established here.
 
-Ces éléments ne sont pas requis pour intégrer le backend dans GhostEngine ou n'ont pas de droits de redistribution vérifiés.
+These components are either unnecessary for integrating the backend into GhostEngine or have redistribution rights that have not been verified.
 
-## Adaptations apportées
+## Changes made for this repository
 
-- Les trois crates `core`, `arm7tdmi` et `utils` sont conservées dans un workspace déclaré par le `Cargo.toml` à la racine du dépôt.
-- Les manifests propres à chaque crate restent dans leurs dossiers.
-- La cible de benchmark Criterion liée aux ROMs de benchmark retirées a été supprimée.
-- Les exemples et dépendances utilisés uniquement par les frontends/exemples exclus ont été retirés.
-- Le module de tests `gba_tests` dépendant de `external/gba-tests` n'est pas activé ; les tests unitaires internes disponibles restent conservés.
-- Les configurations de build et le lockfile Cargo sont centralisés à la racine.
+- The `core`, `arm7tdmi`, and `utils` crates are members of a workspace declared by the root `Cargo.toml`.
+- Each crate's own manifest remains in its respective directory.
+- The Criterion benchmark target that depended on removed benchmark ROMs was removed.
+- Examples and dependencies used only by excluded frontends/examples were removed.
+- The `gba_tests` module that depends on `external/gba-tests` is not enabled; available internal unit tests remain in place.
+- Cargo build configuration and the lockfile are located at the repository root.
 
-Aucune modification fonctionnelle volontaire du CPU, de la mémoire, du GPU/PPU, de l'audio, des cartouches ou du timing n'est revendiquée par le simple import. Les adaptations fonctionnelles ultérieures devront être documentées séparément.
+The import itself does not claim any intentional functional changes to the CPU, memory, GPU/PPU, audio, cartridges, or timing. Any future functional modifications will be documented separately.
 
-## Frontend cible
+## Target frontend
 
-GhostEngine gère l'affichage final. Le GPU/PPU du cœur est conservé parce qu'il émule le matériel vidéo de la GBA et produit les données d'image nécessaires. Les frontends upstream, eux, ne sont pas intégrés.
+GhostEngine handles final display presentation. The core GPU/PPU remains because it emulates the GBA video hardware and produces the required frame data. The upstream frontends are not included.
 
-## Licences
+## Licensing
 
-La licence MIT upstream est conservée à côté du code importé dans `PeaceEmu-GB/LICENSE`. Elle ne couvre pas automatiquement les BIOS, ROMs, assets ou dépendances ayant une licence distincte. L'audit des licences des dépendances reste un travail séparé.
+The upstream MIT license is preserved at [LICENSE-RUSTBOYADVANCE-NG](LICENSE-RUSTBOYADVANCE-NG). It does not automatically grant rights to BIOS files, ROMs, assets, or dependencies distributed under separate terms. Dependency license auditing remains a separate task.

@@ -1,59 +1,59 @@
 # PeaceEmu-GB
 
-**Backend d'émulation Game Boy Advance destiné à PeaceEmu et à GhostEngine.**
+**Game Boy Advance emulation backend for PeaceEmu and GhostEngine.**
 
-Le moteur est fondé sur [RustBoyAdvance-NG](https://github.com/michelhe/rustboyadvance-ng), importé depuis le commit `1d7ff23a6adb42d803ebd393c3d27d94e4fea15e`. Le cœur upstream constitue la base technique ; ce dépôt n'est pas une réécriture indépendante de l'émulateur.
+This project is based on [RustBoyAdvance-NG](https://github.com/michelhe/rustboyadvance-ng), imported from commit `1d7ff23a6adb42d803ebd393c3d27d94e4fea15e`. The upstream emulator core is the technical foundation of this backend; this is not an independent rewrite.
 
-## Structure du dépôt
+## Repository layout
 
-- `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` : workspace Rust et configuration de compilation à la racine.
-- `PeaceEmu-GB/core/` : cœur GBA, cartouches, mémoire, DMA, GPU/PPU, audio, ordonnancement et debugger.
-- `PeaceEmu-GB/arm7tdmi/` : CPU ARM7TDMI, instructions ARM/Thumb, registres et accès mémoire.
-- `PeaceEmu-GB/utils/` : utilitaires partagés.
-- `.github/workflows/` : compilation et tests automatisés.
-- `LICENSE` : licence du matériel original PeaceEmu.
-- `PeaceEmu-GB/LICENSE` : licence MIT conservée pour le code RustBoyAdvance-NG importé.
-- `UPSTREAM.md` et `THIRD_PARTY_NOTICES.md` : provenance, périmètre importé et attributions.
+- `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`: root Rust workspace and build configuration.
+- `PeaceEmu-GB/core/`: GBA system core, cartridges, memory, DMA, GPU/PPU, audio, scheduling, and debugger.
+- `PeaceEmu-GB/arm7tdmi/`: ARM7TDMI CPU, ARM/Thumb instructions, registers, and memory interface.
+- `PeaceEmu-GB/utils/`: shared utilities.
+- `.github/workflows/`: automated builds and tests.
+- `LICENSE`: license for original PeaceEmu project material.
+- `LICENSE-RUSTBOYADVANCE-NG`: the original MIT license for the imported RustBoyAdvance-NG code.
+- `UPSTREAM.md` and `THIRD_PARTY_NOTICES.md`: source provenance, import scope, and attributions.
 
-Les manifests `Cargo.toml` situés dans les trois crates restent à leur place : chacun décrit les dépendances et caractéristiques de compilation de sa crate. Seul le manifest du workspace est à la racine.
+Each crate keeps its own `Cargo.toml` because those manifests define that crate's dependencies and build features. Only the workspace manifest is located at the repository root.
 
-## Ce qui a été repris
+## What was imported
 
-Depuis RustBoyAdvance-NG, nous avons conservé les composants techniques qui constituent le moteur d'émulation :
+The following emulation components were retained from RustBoyAdvance-NG:
 
-- **ARM7TDMI** : exécution des instructions ARM et Thumb, registres, exceptions et bus mémoire.
-- **Core GBA** : machine, mémoire, cartouches, sauvegardes EEPROM/Flash, RTC et DMA.
-- **GPU/PPU** : émulation des couches graphiques, registres vidéo, modes bitmap/tile, composition et génération des données de frame.
-- **Audio et timing** : composants d'émulation audio et ordonnanceur de cycles/événements.
-- **Debugger et GDB** : infrastructure de débogage présente dans le cœur.
-- **Utils** : utilitaires partagés par les crates.
+- **ARM7TDMI**: ARM and Thumb instruction execution, registers, exceptions, and memory bus.
+- **GBA core**: machine state, memory, cartridges, EEPROM/Flash saves, RTC, and DMA.
+- **GPU/PPU**: video hardware emulation, display registers, bitmap/tile modes, layer composition, and frame data generation.
+- **Audio and timing**: audio emulation components and cycle/event scheduling.
+- **Debugger and GDB**: debugging infrastructure included in the upstream core.
+- **Utilities**: shared support code used by the crates.
 
-Le GPU/PPU interne est indispensable pour émuler la console. Il reste dans le backend même si **GhostEngine gère la présentation graphique finale**. Les frontends graphiques upstream ne sont donc pas nécessaires.
+The internal GPU/PPU is required to emulate the console's video hardware. It remains part of the backend even though **GhostEngine is responsible for final graphical presentation**. The upstream graphical frontends are therefore not needed.
 
-## Ce qui a été retiré de l'import
+## What was excluded
 
-Nous avons volontairement exclu les éléments qui ne font pas partie du backend embarqué dans PeaceEmu :
+The following upstream components were intentionally left out because they do not belong in the backend embedded in PeaceEmu:
 
-- frontends SDL2 et minifb ;
-- frontend WebAssembly ;
-- intégration Libretro ;
-- frontend terminal ;
-- application Android/JNI et projet Android Studio ;
-- démonstration FPS et applications de bureau ;
-- captures d'écran, icônes et ressources graphiques des applications ;
-- sous-modules externes et bases de contrôleurs propres aux frontends ;
-- BIOS et ROMs binaires fournis avec le dépôt upstream, y compris les ROMs de benchmark ;
-- fixtures de tests GBA externes dépendant du sous-module `external/gba-tests`.
+- SDL2 and minifb frontends.
+- WebAssembly frontend.
+- Libretro integration.
+- Terminal frontend.
+- Android/JNI application and Android Studio project.
+- FPS demonstration and standalone desktop applications.
+- Screenshots, icons, and application-specific graphical assets.
+- External submodules and frontend-specific controller databases.
+- BIOS and binary ROM files shipped with the upstream repository, including benchmark ROMs.
+- External GBA test fixtures provided through the `external/gba-tests` submodule.
 
-Nous avons également retiré du workspace les exemples et dépendances qui ne servaient qu'à ces applications, ainsi que la cible de benchmark Criterion liée aux ROMs retirées. Le module de tests `gba_tests` dépendant de ces ressources externes n'est pas activé. Les tests unitaires présents dans le code source ont été conservés.
+Examples and dependencies used only by those excluded applications were also removed, as was the Criterion benchmark target that depended on the removed ROMs. The `gba_tests` module, which depends on those external fixtures, is not enabled. Unit tests already present in the source code were retained.
 
-Le détail de l'import et des adaptations est documenté dans [UPSTREAM.md](UPSTREAM.md). Aucune ROM commerciale ni image BIOS propriétaire n'est distribuée.
+See [UPSTREAM.md](UPSTREAM.md) for the import details. No commercial ROMs or proprietary BIOS images are distributed.
 
-## Compilation et tests
+## Build and test
 
-Prérequis : Rust stable (Rust 1.88 ou plus récent).
+Requirements: stable Rust (Rust 1.88 or newer).
 
-Depuis la racine :
+Run from the repository root:
 
 ```sh
 cargo check --workspace
@@ -61,12 +61,12 @@ cargo test --workspace
 cargo check -p rustboyadvance-core --features debugger
 ```
 
-GitHub Actions exécute ces vérifications automatiquement.
+GitHub Actions runs these checks automatically.
 
-## Intégration GhostEngine
+## GhostEngine integration
 
-GhostEngine est le frontend de production prévu. Ce dépôt fournit le backend d'émulation et ses données de frame ; il ne réintroduit pas les interfaces utilisateur upstream. Une API/adaptateur appartenant à PeaceEmu sera défini pour exposer proprement le chargement de ROM, le cycle d'émulation, l'audio, les entrées, les sauvegardes et les frames à GhostEngine.
+GhostEngine is the intended production frontend. This repository provides the emulation backend and its frame data; it does not include the upstream user interfaces. A PeaceEmu-owned API/adapter will expose ROM loading, emulation stepping, audio, input, save data, and frames to GhostEngine.
 
-## Licences
+## Licensing
 
-Le code importé conserve son attribution et sa licence MIT dans `PeaceEmu-GB/LICENSE`. La licence à la racine concerne le matériel original PeaceEmu. Les licences des dépendances Rust et des éventuels composants tiers doivent être auditées séparément ; voir [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The original PeaceEmu project material is covered by the root [LICENSE](LICENSE). The imported RustBoyAdvance-NG code remains attributed to its original author and is covered by the upstream MIT license in [LICENSE-RUSTBOYADVANCE-NG](LICENSE-RUSTBOYADVANCE-NG). These are separate licenses for separate parts of the repository. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party attribution and dependency-license notes.
