@@ -581,3 +581,26 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
         CpuAction::PipelineFlushed
     }
 }
+
+#[cfg(test)]
+mod exception_tests {
+    use super::*;
+    use crate::{Arm7tdmiCore, CpuMode, CpuState, SimpleMemory};
+    use rustboyadvance_utils::Shared;
+
+    #[test]
+    fn undefined_thumb_instruction_enters_und_mode_with_correct_return_address() {
+        let memory = Shared::new(SimpleMemory::new(0x1000));
+        let mut cpu = Arm7tdmiCore::new(memory);
+        cpu.pc = 4;
+        cpu.cpsr.set_state(CpuState::THUMB);
+
+        let action = cpu.thumb_undefined(0xffff);
+
+        assert!(matches!(action, CpuAction::PipelineFlushed));
+        assert_eq!(cpu.cpsr.mode(), CpuMode::Undefined);
+        assert_eq!(cpu.get_reg(14), 2);
+        assert_eq!(cpu.get_next_pc(), 4);
+        assert_eq!(cpu.get_cpu_state(), CpuState::ARM);
+    }
+}
