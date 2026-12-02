@@ -10,7 +10,7 @@ Install a recent stable Rust toolchain, then run:
 cargo run --release --manifest-path GameBoy/Cargo.toml --bin peaceemu-gba -- "C:\path\to\game.gba"
 ```
 
-The ROM must be a valid GBA image with a valid Nintendo header checksum. The runner opens a 4× resizable window, reads keyboard input, and writes battery-backed cartridge data to a sibling `.sav` file when you close it.
+The ROM must be a valid GBA image with a valid Nintendo header checksum. The minifb runner is an optional development tool; the production frontend is GhostEngine. The backend library builds without enabling the `desktop-runner` feature. The runner opens a 4× resizable window, reads keyboard input, and writes battery-backed cartridge data to a sibling `.sav` file when you close it.
 
 ## Keyboard
 
@@ -33,4 +33,4 @@ The ROM must be a valid GBA image with a valid Nintendo header checksum. The run
 - The core can generate queued PCM samples, but the desktop runner does not yet connect them to a host audio device.
 - Game Boy and Game Boy Color emulation are not implemented in this repository yet.
 
-Please use ROM images you are legally entitled to use.
+Please use ROM images you are legally entitled to use. See [`docs/GHOSTENGINE_INTEGRATION.md`](../docs/GHOSTENGINE_INTEGRATION.md) for the frontend/backend boundary and [`docs/BIOS_CONFIGURATION.md`](../docs/BIOS_CONFIGURATION.md) for the BIOS selection plan and current limitations.
