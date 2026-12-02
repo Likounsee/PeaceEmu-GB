@@ -69,6 +69,25 @@ fn dma_channel_can_access_gamepak(channel_id: usize) -> bool {
 }
 
 #[inline]
+fn dma_video_access_allowed(
+    addr: Addr,
+    vblank: bool,
+    hblank: bool,
+    force_blank: bool,
+    hblank_interval_free: bool,
+) -> bool {
+    let page = (addr >> 24) as usize;
+    if force_blank || vblank {
+        return matches!(page, PAGE_PALRAM | PAGE_VRAM | PAGE_OAM);
+    }
+    match page {
+        PAGE_PALRAM | PAGE_VRAM => hblank,
+        PAGE_OAM => hblank && hblank_interval_free,
+        _ => true,
+    }
+}
+
+#[inline]
 fn sram_access_cycles(byte_cycles: usize, width: MemoryAccessWidth) -> usize {
     byte_cycles
         * match width {
@@ -211,7 +230,17 @@ impl SysBus {
         access: MemoryAccess,
     ) -> u16 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
-        if is_sram_address(addr) || (!dma_channel_can_access_gamepak(channel_id) && is_gamepak_rom_address(addr)) {
+        let gpu = &self.io.gpu;
+        if is_sram_address(addr)
+            || (!dma_channel_can_access_gamepak(channel_id) && is_gamepak_rom_address(addr))
+            || !dma_video_access_allowed(
+                addr,
+                gpu.dispstat.vblank_flag,
+                gpu.dispstat.hblank_flag,
+                gpu.dispcnt.force_blank,
+                gpu.dispcnt.hblank_interval_free,
+            )
+        {
             return self.dma_bus_value as u16;
         }
 
@@ -228,7 +257,17 @@ impl SysBus {
         access: MemoryAccess,
     ) -> u32 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
-        if is_sram_address(addr) || (!dma_channel_can_access_gamepak(channel_id) && is_gamepak_rom_address(addr)) {
+        let gpu = &self.io.gpu;
+        if is_sram_address(addr)
+            || (!dma_channel_can_access_gamepak(channel_id) && is_gamepak_rom_address(addr))
+            || !dma_video_access_allowed(
+                addr,
+                gpu.dispstat.vblank_flag,
+                gpu.dispstat.hblank_flag,
+                gpu.dispcnt.force_blank,
+                gpu.dispcnt.hblank_interval_free,
+            )
+        {
             return self.dma_bus_value;
         }
 
@@ -244,7 +283,18 @@ impl SysBus {
     #[inline]
     pub(crate) fn dma_store_16(&mut self, channel_id: usize, addr: Addr, value: u16, access: MemoryAccess) {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
-        if !is_sram_address(addr) && (dma_channel_can_access_gamepak(channel_id) || !is_gamepak_rom_address(addr)) {
+        let gpu = &self.io.gpu;
+        let video_access_allowed = dma_video_access_allowed(
+            addr,
+            gpu.dispstat.vblank_flag,
+            gpu.dispstat.hblank_flag,
+            gpu.dispcnt.force_blank,
+            gpu.dispcnt.hblank_interval_free,
+        );
+        if !is_sram_address(addr)
+            && (dma_channel_can_access_gamepak(channel_id) || !is_gamepak_rom_address(addr))
+            && video_access_allowed
+        {
             self.write_16(addr, value);
         }
     }
@@ -252,7 +302,18 @@ impl SysBus {
     #[inline]
     pub(crate) fn dma_store_32(&mut self, channel_id: usize, addr: Addr, value: u32, access: MemoryAccess) {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
-        if !is_sram_address(addr) && (dma_channel_can_access_gamepak(channel_id) || !is_gamepak_rom_address(addr)) {
+        let gpu = &self.io.gpu;
+        let video_access_allowed = dma_video_access_allowed(
+            addr,
+            gpu.dispstat.vblank_flag,
+            gpu.dispstat.hblank_flag,
+            gpu.dispcnt.force_blank,
+            gpu.dispcnt.hblank_interval_free,
+        );
+        if !is_sram_address(addr)
+            && (dma_channel_can_access_gamepak(channel_id) || !is_gamepak_rom_address(addr))
+            && video_access_allowed
+        {
             self.write_32(addr, value);
         }
     }
@@ -663,6 +724,34 @@ mod tests {
             assert!(!dma_channel_can_access_gamepak(channel_id));
         }
         assert!(dma_channel_can_access_gamepak(3));
+    }
+
+    #[test]
+    fn dma_video_access_requires_blank_periods() {
+        for page in [PAGE_PALRAM, PAGE_VRAM] {
+            let addr = (page as u32) << 24;
+            assert!(!dma_video_access_allowed(addr, false, false, false, false));
+            assert!(dma_video_access_allowed(addr, true, false, false, false));
+            assert!(dma_video_access_allowed(addr, false, true, false, false));
+            assert!(dma_video_access_allowed(addr, false, false, true, false));
+        }
+    }
+
+    #[test]
+    fn dma_oam_access_obeys_hblank_interval_free() {
+        let addr = OAM_ADDR;
+        assert!(!dma_video_access_allowed(addr, false, false, false, true));
+        assert!(!dma_video_access_allowed(addr, false, true, false, false));
+        assert!(dma_video_access_allowed(addr, false, true, false, true));
+        assert!(dma_video_access_allowed(addr, true, false, false, false));
+        assert!(dma_video_access_allowed(addr, false, false, true, false));
+    }
+
+    #[test]
+    fn dma_video_access_policy_does_not_restrict_non_video_memory() {
+        for addr in [0x0200_0000, 0x0300_0000, 0x0800_0000] {
+            assert!(dma_video_access_allowed(addr, false, false, false, false));
+        }
     }
 
     #[test]
