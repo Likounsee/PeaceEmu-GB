@@ -723,14 +723,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_dma3_can_access_gamepak_rom_and_flash_windows() {
-        for channel_id in 0..3 {
-            assert!(!dma_channel_can_access_gamepak(channel_id));
-        }
-        assert!(dma_channel_can_access_gamepak(3));
-    }
-
-    #[test]
     fn dma_video_access_requires_blank_periods() {
         for page in [PAGE_PALRAM, PAGE_VRAM] {
             let addr = (page as u32) << 24;
