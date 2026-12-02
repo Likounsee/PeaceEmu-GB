@@ -220,7 +220,7 @@ impl Flash {
                     }
                     FlashMode::Select => {
                         if addr == BANK_SELECT_ADDR {
-                            let bank_count = (self.size / BANK_SIZE).max(1);
+                            let bank_count = (self.memory.bytes().len() / BANK_SIZE).max(1);
                             self.bank = (value as usize) % bank_count;
                         } else {
                             log::warn!("[FLASH] ignored invalid bank-select address {addr:#x}");
