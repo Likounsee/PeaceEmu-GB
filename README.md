@@ -30,6 +30,8 @@ The following emulation components were retained from RustBoyAdvance-NG:
 
 The internal GPU/PPU is required to emulate the console's video hardware. It remains part of the backend even though **GhostEngine is responsible for final graphical presentation**. The upstream graphical frontends are therefore not needed.
 
+Cartridge save files (`.sav`) are created only when the ROM is detected or configured to use SRAM, Flash, or EEPROM. Games without cartridge save memory do not produce external save files. The explicit `none` save type disables cartridge save memory even when a game override exists.
+
 ## What was excluded
 
 The following upstream components were intentionally left out because they do not belong in the backend embedded in PeaceEmu:
