@@ -102,6 +102,17 @@ fn dma_open_bus_halfword(value: u32, addr: Addr) -> u16 {
     (value >> ((addr & 2) * 8)) as u16
 }
 
+#[inline]
+fn dma_io_read_is_open_bus_16(addr: Addr) -> bool {
+    matches!(dma_io_register_read(addr), Some(DmaIoRegisterRead::OpenBus))
+}
+
+#[inline]
+fn dma_io_read_is_open_bus_32(addr: Addr) -> bool {
+    let addr = addr & !3;
+    dma_io_read_is_open_bus_16(addr) && dma_io_read_is_open_bus_16(addr + 2)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DmaIoRegisterRead {
     OpenBus,
@@ -341,9 +352,16 @@ impl SysBus {
             return dma_open_bus_halfword(self.dma_bus_value, addr);
         }
 
-        let value = self
-            .dma_read_io_16(addr)
-            .unwrap_or_else(|| self.read_16(addr));
+        if let Some(value) = self.dma_read_io_16(addr) {
+            // Write-only DMA address registers expose the existing bus value;
+            // reading them must not collapse the other half of the 32-bit latch.
+            if !dma_io_read_is_open_bus_16(addr) {
+                self.dma_bus_value = (value as u32) | ((value as u32) << 16);
+            }
+            return value;
+        }
+
+        let value = self.read_16(addr);
         self.dma_bus_value = (value as u32) | ((value as u32) << 16);
         value
     }
@@ -369,9 +387,16 @@ impl SysBus {
             return self.dma_bus_value;
         }
 
-        let value = self
-            .dma_read_io_32(addr)
-            .unwrap_or_else(|| self.read_32(addr));
+        if let Some(value) = self.dma_read_io_32(addr) {
+            // A 32-bit read composed entirely of write-only fragments is
+            // electrically open bus and therefore leaves the latch untouched.
+            if !dma_io_read_is_open_bus_32(addr) {
+                self.dma_bus_value = value;
+            }
+            return value;
+        }
+
+        let value = self.read_32(addr);
         self.dma_bus_value = value;
         value
     }
@@ -955,6 +980,17 @@ mod tests {
         ] {
             assert!(!is_dma_internal_source_address(addr), "addr={addr:#010x}");
         }
+    }
+
+    #[test]
+    fn dma_write_only_register_reads_do_not_mutate_the_other_latch_lane() {
+        for addr in [0x0400_00b0, 0x0400_00b2, 0x0400_00b4, 0x0400_00b6] {
+            assert!(dma_io_read_is_open_bus_16(addr));
+        }
+        assert!(dma_io_read_is_open_bus_32(0x0400_00b0));
+        assert!(dma_io_read_is_open_bus_32(0x0400_00b4));
+        assert!(!dma_io_read_is_open_bus_16(0x0400_00b8)); // CNT_L reads zero
+        assert!(!dma_io_read_is_open_bus_32(0x0400_00b8)); // CNT_L + CNT_H
     }
 
     #[test]
