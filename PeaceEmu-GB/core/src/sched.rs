@@ -149,6 +149,27 @@ impl Scheduler {
 
     /// Cancel all events with type `typ`
     /// This method is rather expansive to call since we are reallocating the entire event tree
+    /// Reschedule a future event without discarding an event that is already due.
+    pub fn reschedule_future(&mut self, typ: EventType, when: usize) {
+        let due_event_exists = self
+            .events
+            .iter()
+            .any(|event| event.typ == typ && event.time <= self.timestamp);
+
+        let mut new_events = BinaryHeap::with_capacity(NUM_EVENTS);
+        self.events
+            .iter()
+            .filter(|event| {
+                event.typ != typ || (due_event_exists && event.time <= self.timestamp)
+            })
+            .for_each(|event| new_events.push(event.clone()));
+        self.events = new_events;
+
+        if !due_event_exists {
+            self.schedule((typ, when));
+        }
+    }
+
     pub fn cancel_pending(&mut self, typ: EventType) {
         let mut new_events = BinaryHeap::with_capacity(NUM_EVENTS);
         self.events
@@ -382,6 +403,33 @@ mod test {
             let typ = e.get_type();
             println!("{:?}", typ);
         }
+    }
+
+    #[test]
+    fn reschedule_future_replaces_a_not_yet_due_event() {
+        let mut sched = Scheduler::new();
+        let event = EventType::Apu(ApuEvent::Sample);
+        sched.schedule((event, 100));
+        sched.update(10);
+
+        sched.reschedule_future(event, 20);
+
+        assert_eq!(sched.get_cycles_to_next_event(), 20);
+        sched.update(20);
+        assert_eq!(sched.pop_pending_event(), Some((event, 30)));
+    }
+
+    #[test]
+    fn reschedule_future_preserves_an_event_already_due() {
+        let mut sched = Scheduler::new();
+        let event = EventType::Apu(ApuEvent::Sample);
+        sched.schedule((event, 10));
+        sched.update(10);
+
+        sched.reschedule_future(event, 20);
+
+        assert_eq!(sched.pop_pending_event(), Some((event, 10)));
+        assert_eq!(sched.pop_pending_event(), None);
     }
 
     #[test]
