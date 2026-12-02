@@ -145,7 +145,7 @@ impl DmaChannel {
 
         if self.fifo_mode {
             let value = sb.load_32(self.internal.src_addr & !3, access);
-            sb.store_32(self.internal.dst_addr & !3, value, access);
+            sb.dma_store_32(self.internal.dst_addr & !3, value, access);
             self.internal.src_addr = self.internal.src_addr.wrapping_add(4);
         } else {
             let src_adj = dma_address_delta(self.ctrl.src_adj(), word_size, false);
@@ -155,7 +155,7 @@ impl DmaChannel {
                 sb.store_32(self.internal.dst_addr & !3, value, access);
             } else {
                 let value = sb.load_16(self.internal.src_addr & !1, access);
-                sb.store_16(self.internal.dst_addr & !1, value, access);
+                sb.dma_store_16(self.internal.dst_addr & !1, value, access);
             }
             self.internal.src_addr = self.internal.src_addr.wrapping_add(src_adj);
             self.internal.dst_addr = self.internal.dst_addr.wrapping_add(dst_adj);
