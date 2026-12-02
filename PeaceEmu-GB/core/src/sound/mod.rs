@@ -1235,15 +1235,16 @@ mod dma_fifo_trigger_tests {
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);
         sound.mse = true;
         sound.sqr1_cur_vol = 15;
-        sound.sqr1_rate = 1000;
-        sound.sqr1_sweep_shadow = 1000;
+        sound.sqr1_rate = 800;
+        sound.sqr1_sweep_shadow = 800;
         sound.sqr1_sweep_time = 1;
         sound.sqr1_sweep_shift = 1;
         sound.sqr1_sweep_enabled = true;
         sound.cycles_per_sample = 131_072;
 
         sound.advance_square1();
-        assert_eq!(sound.sqr1_rate, 1500);
+        assert_eq!(sound.sqr1_rate, 1200);
+        assert_eq!(sound.sqr1_cur_vol, 15);
 
         sound.sqr1_sweep_negate = true;
         sound.sqr1_sweep_shadow = 1000;
