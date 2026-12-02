@@ -569,10 +569,15 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
     }
 
     pub fn thumb_undefined(&mut self, insn: u16) -> CpuAction {
-        panic!(
-            "executing undefind thumb instruction {:04x} at @{:08x}",
-            insn,
-            self.pc_thumb()
-        )
+        let instruction_address = self.pc_thumb();
+        log::warn!(
+            "executing undefined Thumb instruction {insn:04x} at {instruction_address:08x}"
+        );
+        // In Thumb state LR_und points two bytes beyond the offending opcode.
+        self.exception(
+            Exception::UndefinedInstruction,
+            instruction_address.wrapping_add(2),
+        );
+        CpuAction::PipelineFlushed
     }
 }
