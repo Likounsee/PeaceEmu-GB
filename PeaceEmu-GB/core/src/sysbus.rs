@@ -55,12 +55,10 @@ fn is_sram_address(addr: Addr) -> bool {
 
 #[inline]
 fn is_gamepak_rom_address(addr: Addr) -> bool {
-    matches!(
-        (addr >> 24) as usize,
-        PAGE_GAMEPAK_WS0 | (PAGE_GAMEPAK_WS0 + 1)
-            | PAGE_GAMEPAK_WS1 | (PAGE_GAMEPAK_WS1 + 1)
-            | PAGE_GAMEPAK_WS2 | (PAGE_GAMEPAK_WS2 + 1)
-    )
+    let page = (addr >> 24) as usize;
+    (PAGE_GAMEPAK_WS0..=PAGE_GAMEPAK_WS0 + 1).contains(&page)
+        || (PAGE_GAMEPAK_WS1..=PAGE_GAMEPAK_WS1 + 1).contains(&page)
+        || (PAGE_GAMEPAK_WS2..=PAGE_GAMEPAK_WS2 + 1).contains(&page)
 }
 
 #[inline]
@@ -176,9 +174,9 @@ fn dma_video_access_allowed(
 fn sram_access_cycles(byte_cycles: usize, width: MemoryAccessWidth) -> usize {
     byte_cycles
         * match width {
-            MemoryAccess8 => 1,
-            MemoryAccess16 => 2,
-            MemoryAccess32 => 4,
+            MemoryAccessWidth::MemoryAccess8 => 1,
+            MemoryAccessWidth::MemoryAccess16 => 2,
+            MemoryAccessWidth::MemoryAccess32 => 4,
         }
 }
 
