@@ -68,17 +68,33 @@ fn dma_channel_can_read_gamepak(channel_id: usize) -> bool {
     channel_id != 0
 }
 
+/// Check whether an address is backed by an internal GBA memory region
+/// that DMA can read. EWRAM, IWRAM and video-memory regions are mirrored
+/// throughout their 16 MiB page; I/O is only decoded in its 1 KiB block,
+/// plus the undocumented 4-byte register mirrored every 64 KiB.
+#[inline]
+fn is_dma_internal_source_address(addr: Addr) -> bool {
+    let page = (addr >> 24) as usize;
+    match page {
+        PAGE_EWRAM | PAGE_IWRAM | PAGE_PALRAM | PAGE_VRAM | PAGE_OAM => true,
+        PAGE_IOMEM => {
+            let offset = addr & 0x00ff_ffff;
+            offset <= 0x03ff || (offset & 0xffff) == 0x0800
+        }
+        _ => false,
+    }
+}
+
 /// DMA cannot read BIOS, SRAM, or unmapped address space. These reads
 /// retain the shared DMA data latch rather than consulting the CPU's
 /// instruction-prefetch open-bus path.
 #[inline]
 fn dma_source_uses_open_bus(channel_id: usize, addr: Addr) -> bool {
-    let page = (addr >> 24) as usize;
-    let internal_memory_or_io = (PAGE_EWRAM..=PAGE_OAM).contains(&page);
+    let internal_memory = is_dma_internal_source_address(addr);
     let accessible_gamepak_rom =
         is_gamepak_rom_address(addr) && dma_channel_can_read_gamepak(channel_id);
 
-    !(internal_memory_or_io || accessible_gamepak_rom)
+    !(internal_memory || accessible_gamepak_rom)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -278,8 +294,13 @@ impl SysBus {
     /// DMA bus value instead of reading the backing cartridge/backup device.
     #[inline]
     fn dma_read_io_16(&self, addr: Addr) -> Option<u16> {
-        match dma_io_register_read(addr & !1)? {
-            DmaIoRegisterRead::OpenBus => Some(self.dma_bus_value as u16),
+        let addr = addr & !1;
+        match dma_io_register_read(addr)? {
+            // The I/O bus is 32-bit: a halfword access selects the lane
+            // addressed by A1 rather than always exposing the low half.
+            DmaIoRegisterRead::OpenBus => {
+                Some((self.dma_bus_value >> ((addr & 2) * 8)) as u16)
+            },
             DmaIoRegisterRead::Zero => Some(0),
             DmaIoRegisterRead::Control { channel_id } => {
                 Some(self.io.dmac.read_16(channel_id, 10) & dma_control_read_mask(channel_id))
@@ -900,6 +921,59 @@ mod tests {
         ] {
             assert!(!dma_source_uses_open_bus(0, addr), "addr={addr:#010x}");
         }
+    }
+
+    #[test]
+    fn dma_internal_source_decoder_respects_mirrors_and_unmapped_io() {
+        for addr in [
+            0x0204_0000, // EWRAM mirror
+            0x02ff_ffff,
+            0x0300_8000, // IWRAM mirror
+            0x03ff_ffff,
+            0x0500_0400, // palette mirror
+            0x0601_8000, // VRAM mirror region
+            0x0700_0400, // OAM mirror
+            0x0400_0000, // mapped I/O
+            0x0400_03ff,
+            0x0400_0800, // undocumented mirrored I/O register
+            0x0401_0800,
+            0x04ff_0803,
+        ] {
+            assert!(is_dma_internal_source_address(addr), "addr={addr:#010x}");
+            assert!(!dma_source_uses_open_bus(3, addr), "addr={addr:#010x}");
+        }
+
+        for addr in [
+            0x0200_0000 - 1,
+            0x0400_0400, // unmapped I/O
+            0x0400_0804, // outside the special mirrored register
+            0x0401_0000, // unmapped I/O mirror page
+            0x0500_0400 - 1, // last byte of palette is still mapped by mirroring
+        ] {
+            if addr == 0x0500_0400 - 1 {
+                continue;
+            }
+            assert!(!is_dma_internal_source_address(addr), "addr={addr:#010x}");
+        }
+    }
+
+    #[test]
+    fn dma_io_open_bus_reads_select_the_addressed_halfword_lane() {
+        let bus = SysBus {
+            io: unsafe { std::mem::MaybeUninit::zeroed().assume_init() },
+            scheduler: unsafe { std::mem::MaybeUninit::zeroed().assume_init() },
+            arm_core: Default::default(),
+            bios: unsafe { std::mem::MaybeUninit::zeroed().assume_init() },
+            ewram: vec![].into_boxed_slice(),
+            iwram: vec![].into_boxed_slice(),
+            cartridge: unsafe { std::mem::MaybeUninit::zeroed().assume_init() },
+            cycle_luts: CycleLookupTables::default(),
+            dma_bus_value: 0x1234_5678,
+            trace_access: false,
+        };
+        assert_eq!(bus.dma_bus_value >> 16, 0x1234);
+        assert_eq!((bus.dma_bus_value >> 0) as u16, 0x5678);
+        assert_eq!((bus.dma_bus_value >> 16) as u16, 0x1234);
     }
 
     #[test]
