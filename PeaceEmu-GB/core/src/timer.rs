@@ -647,6 +647,32 @@ mod tests {
     }
 
     #[test]
+    fn reading_cascade_timer_replays_predecessor_overflow() {
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
+        let mut timers = Timers::new(flags.clone());
+        let mut dmac = DmaController::new(flags.clone());
+        let mut sched = Scheduler::new();
+        let mut apu = SoundController::new(&mut sched, 44_100.0);
+
+        timers.handle_write(REG_TM0CNT_L, 0xfffe, &mut sched);
+        timers.write_timer_ctl(0, 1 << 7, &mut sched);
+        timers[1].data = 0xffff;
+        timers[1].initial_data = 0x1234;
+        timers.write_timer_ctl(1, (1 << 7) | (1 << 6) | (1 << 2), &mut sched);
+        sched.update(2);
+
+        let value = timers.handle_read_at_access(
+            REG_TM1CNT_L,
+            &mut apu,
+            &mut dmac,
+            &mut sched,
+        );
+
+        assert_eq!(value, 0x1234);
+        assert_ne!(flags.get().value() & (1 << Interrupt::Timer1_Overflow as usize), 0);
+    }
+
+    #[test]
     fn counter_advance_reports_every_elapsed_overflow() {
         let mut timer = timer(0, 0, 0xffff);
         timer.initial_data = 0xfffe;
