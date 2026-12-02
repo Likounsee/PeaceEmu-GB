@@ -722,6 +722,40 @@ mod tests {
 
 
     #[test]
+    fn one_overflow_cascades_through_all_four_timers_and_signals_each_irq() {
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
+        let mut timers = Timers::new(flags.clone());
+        let mut dmac = DmaController::new(flags.clone());
+        let mut sched = Scheduler::new();
+        let mut apu = SoundController::new(&mut sched, 44_100.0);
+
+        // Timer 0 uses the prescaled clock. Timers 1-3 use cascade mode;
+        // their prescaler fields must not affect predecessor-driven ticks.
+        for id in 0..4 {
+            timers[id].data = u16::MAX;
+            timers[id].initial_data = 0xfffe;
+            let control = (1 << 7)
+                | (1 << 6)
+                | if id == 0 { 0 } else { (1 << 2) | 3 };
+            timers[id].ctl = TimerCtl(control);
+        }
+
+        timers.handle_timer_overflow(0, &mut apu, &mut dmac);
+
+        for id in 0..4 {
+            assert_eq!(timers[id].data, 0xfffe, "timer {id} did not reload");
+            assert!(timers[id].ctl.enabled(), "timer {id} unexpectedly stopped");
+        }
+
+        let timer_irq_mask = (1 << Interrupt::Timer0_Overflow as usize)
+            | (1 << Interrupt::Timer1_Overflow as usize)
+            | (1 << Interrupt::Timer2_Overflow as usize)
+            | (1 << Interrupt::Timer3_Overflow as usize);
+        assert_eq!(flags.get().value() & timer_irq_mask, timer_irq_mask);
+    }
+
+
+    #[test]
     fn timestamp_before_reference_does_not_underflow() {
         let mut timer = timer(0, 20, 7);
 
