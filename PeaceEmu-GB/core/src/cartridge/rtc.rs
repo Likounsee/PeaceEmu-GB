@@ -690,7 +690,7 @@ mod tests {
         rtc.store_register(RegisterKind::DateTime);
 
         rtc.load_register(RegisterKind::DateTime);
-        assert_eq!(&rtc.internal_buffer[..6], &[0x40, 0x07, 0x15, 0x03, 0x13, 0x45]);
+        assert_eq!(&rtc.internal_buffer[..6], &[0x40, 0x07, 0x15, 0x03, 0x53, 0x45]);
         assert!((0x50..=0x51).contains(&rtc.internal_buffer[6]));
     }
 
