@@ -7,11 +7,17 @@ license = "MIT"
 rust-version = "1.78"
 repository = "https://github.com/Likounsee/PeaceEmu-GB"
 
+[features]
+default = []
+# Optional standalone development window. Production UI is provided by GhostEngine.
+desktop-runner = ["dep:minifb", "dep:tempfile"]
+
 [[bin]]
 name = "peaceemu-gba"
 path = "src/bin/peaceemu.rs"
+required-features = ["desktop-runner"]
 
 [dependencies]
-minifb = "0.27"
+minifb = { version = "0.27", optional = true }
 # Keep minifb's transitive tempfile dependency compatible with the Rust 1.78 MSRV.
-tempfile = "=3.10.1"
+tempfile = { version = "=3.10.1", optional = true }
