@@ -281,6 +281,9 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
         // TODO decide if error handling or panic here
         match sval {
             BarrelShifterValue::ImmediateValue(offset) => *offset,
+            BarrelShifterValue::RotatedImmediate(immediate, rotate) => {
+                immediate.rotate_right(*rotate)
+            }
             BarrelShifterValue::ShiftedRegister(shifted_reg) => {
                 let added = shifted_reg.added.unwrap_or(true);
                 let abs = self.register_shift(shifted_reg, carry);
