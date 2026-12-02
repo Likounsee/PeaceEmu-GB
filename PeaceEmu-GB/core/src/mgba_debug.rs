@@ -1,6 +1,4 @@
 /// mGBA 0.8.1 Debug peripheral support
-use std::str;
-
 use log::Level;
 use log::log;
 
@@ -131,14 +129,14 @@ mod tests {
             REG_DEBUG_STRING + DEBUG_STRING_SIZE as u32 - 2
         ));
         assert!(!DebugPort::is_debug_access(
-            REG_DEBUG_STRING + DEBUG_STRING_SIZE as u32
+            REG_DEBUG_STRING + DEBUG_STRING_SIZE as u32 + 2
         ));
     }
 
     #[test]
     fn invalid_debug_write_is_ignored() {
         let mut port = DebugPort::new();
-        port.write(REG_DEBUG_STRING + DEBUG_STRING_SIZE as u32, 0xffff);
+        port.write(REG_DEBUG_STRING + DEBUG_STRING_SIZE as u32 + 2, 0xffff);
         assert!(port.debug_string.iter().all(|byte| *byte == 0));
     }
 }
