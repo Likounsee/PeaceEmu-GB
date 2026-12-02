@@ -35,6 +35,9 @@ pub struct GameBoyAdvance {
     interrupt_flags: SharedInterruptFlags,
     audio_interface: DynAudioInterface,
     pub(crate) debugger: Option<DebuggerRequestHandler>,
+    // Frame timing belongs to each emulated machine, never to process-global state.
+    frame_overshoot: usize,
+    interruptible_frame_overshoot: usize,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -115,6 +118,8 @@ impl GameBoyAdvance {
             scheduler,
             interrupt_flags,
             debugger: None,
+            frame_overshoot: 0,
+            interruptible_frame_overshoot: 0,
         };
 
         gba.sysbus.init(gba.cpu.weak_ptr());
@@ -161,6 +166,8 @@ impl GameBoyAdvance {
             audio_interface,
             scheduler,
             debugger: None,
+            frame_overshoot: 0,
+            interruptible_frame_overshoot: 0,
         })
     }
 
@@ -183,6 +190,10 @@ impl GameBoyAdvance {
             bincode::serde::borrow_decode_from_slice(bytes, CONFIG)?;
 
         self.cpu.restore_state(decoded.cpu_state);
+        // The serialized format does not yet carry host frame-phase bookkeeping.
+        // Reset it rather than leaking timing from the state that was just replaced.
+        self.frame_overshoot = 0;
+        self.interruptible_frame_overshoot = 0;
         self.scheduler = Scheduler::make_shared(decoded.scheduler);
         self.interrupt_flags = Rc::new(Cell::new(IrqBitmask(decoded.interrupt_flags)));
         self.io_devs = Shared::new(decoded.io_devs);
@@ -220,20 +231,16 @@ impl GameBoyAdvance {
 
     /// Advance the emulation for one frame worth of time
     pub fn frame(&mut self) {
-        static mut OVERSHOOT: usize = 0;
-        unsafe {
-            OVERSHOOT = CYCLES_FULL_REFRESH
-                .saturating_sub(self.run::<false>(CYCLES_FULL_REFRESH - OVERSHOOT));
-        }
+        let cycle_budget = frame_cycle_budget(self.frame_overshoot);
+        let cycles_ran = self.run::<false>(cycle_budget);
+        self.frame_overshoot = frame_cycle_overshoot(cycles_ran);
     }
 
     /// like frame() but stop if a breakpoint is reached
     fn frame_interruptible(&mut self) {
-        static mut OVERSHOOT: usize = 0;
-        unsafe {
-            OVERSHOOT = CYCLES_FULL_REFRESH
-                .saturating_sub(self.run::<true>(CYCLES_FULL_REFRESH - OVERSHOOT));
-        }
+        let cycle_budget = frame_cycle_budget(self.interruptible_frame_overshoot);
+        let cycles_ran = self.run::<true>(cycle_budget);
+        self.interruptible_frame_overshoot = frame_cycle_overshoot(cycles_ran);
     }
 
     pub fn start_gdbserver(&mut self, port: u16) {
@@ -446,3 +453,31 @@ impl GameBoyAdvance {
     }
 }
 
+#[inline]
+fn frame_cycle_budget(overshoot: usize) -> usize {
+    CYCLES_FULL_REFRESH.saturating_sub(overshoot)
+}
+
+#[inline]
+fn frame_cycle_overshoot(cycles_ran: usize) -> usize {
+    CYCLES_FULL_REFRESH.saturating_sub(cycles_ran)
+}
+
+#[cfg(test)]
+mod frame_timing_tests {
+    use super::{frame_cycle_budget, frame_cycle_overshoot};
+    use crate::gpu::CYCLES_FULL_REFRESH;
+
+    #[test]
+    fn frame_budget_carries_previous_overshoot() {
+        assert_eq!(frame_cycle_budget(0), CYCLES_FULL_REFRESH);
+        assert_eq!(frame_cycle_budget(12), CYCLES_FULL_REFRESH - 12);
+    }
+
+    #[test]
+    fn frame_overshoot_never_underflows() {
+        assert_eq!(frame_cycle_overshoot(CYCLES_FULL_REFRESH - 8), 8);
+        assert_eq!(frame_cycle_overshoot(CYCLES_FULL_REFRESH), 0);
+        assert_eq!(frame_cycle_overshoot(CYCLES_FULL_REFRESH + 1), 0);
+    }
+}

@@ -17,13 +17,13 @@ This is an estimate against the goal of a reliable, integrated, release-ready Pe
 | Upstream GBA code imported | 100% | RustBoyAdvance-NG CPU, GBA core, GPU/PPU, audio, cartridge and utility crates are present. |
 | Repository cleanup and workspace layout | 90% | Root workspace and build configuration exist; CI and dependency/lockfile policy still need final hardening. |
 | Source attribution and license separation | 85% | PeaceEmu license and upstream MIT license are separate; dependency license audit remains. |
-| Backend build validation | 70% | Workspace check has passed in the latest CI attempt; the full test and debugger-feature jobs still need a clean run. |
+| Backend build validation | 85% | The main-branch baseline passed workspace checks, tests and the optional debugger-feature check on Ubuntu (run 46928297998); this phase branch still needs its own CI run, and cross-platform CI remains outstanding. |
 | Hardware accuracy and compatibility validation | 10% | Imported tests exist, but no complete verified ROM compatibility matrix or hardware-accuracy audit is recorded. |
-| PeaceEmu-owned backend API | 0% | No stable PeaceEmu API/adapter has been implemented yet. |
+| PeaceEmu internal core integration | 0% | Internal handoff and lifecycle still need to be stabilized for PeaceEmu. |
 | GhostEngine integration | 0% | No production integration has been completed. |
 | Release packaging and user-facing delivery | 0% | No release-ready package or validated end-to-end flow exists. |
 
-**Why only 15% overall?** The repository already contains a substantial emulator implementation, but it is upstream code. The key PeaceEmu work—auditing and validating it, defining a stable API, connecting GhostEngine, testing real games and preparing a release—has barely started. The percentage is deliberately conservative.
+**Why only 15% overall?** The repository already contains a substantial emulator implementation, but it is upstream code. The key PeaceEmu work—auditing and validating it, stabilizing the internal integration boundary, connecting GhostEngine, testing real games and preparing a release—has barely started. The percentage is deliberately conservative.
 
 ## 2. What the code currently does
 
@@ -61,7 +61,7 @@ The `rustboyadvance-utils` crate provides shared helpers and data structures use
 ## 3. What is not complete
 
 1. Audit the imported implementation for correctness, safety, panic paths, performance and compatibility.
-2. Establish and document a PeaceEmu-owned public API for ROM loading, input, stepping, frame retrieval, audio, save data and lifecycle management.
+2. Audit and stabilize the internal interfaces PeaceEmu needs for ROM loading, input, stepping, frame retrieval, audio, save data and lifecycle management. This is an internal integration boundary, not a public developer API.
 3. Integrate that API with GhostEngine without importing an upstream frontend.
 4. Define BIOS handling and a legally safe user-supplied BIOS workflow where required.
 5. Build a lawful, reproducible test-ROM and homebrew test suite.
@@ -167,7 +167,7 @@ The inventory below lists every tracked file in the repository at the status sna
 | `PeaceEmu-GB/core/src/interrupt.rs` | Interrupt flags, controller and interrupt signalling. |
 | `PeaceEmu-GB/core/src/iodev.rs` | GBA I/O registers and integration of hardware devices. |
 | `PeaceEmu-GB/core/src/keypad.rs` | Keypad input register and button-state handling. |
-| `PeaceEmu-GB/core/src/lib.rs` | GBA-core public API, module wiring, error types and prelude exports. |
+| `PeaceEmu-GB/core/src/lib.rs` | GBA-core crate exports, module wiring, error types and prelude definitions used by the internal emulator integration. |
 | `PeaceEmu-GB/core/src/mgba_debug.rs` | mGBA-compatible debug output support. |
 | `PeaceEmu-GB/core/src/overrides.rs` | Parsing and applying per-game compatibility overrides. |
 | `PeaceEmu-GB/core/src/sched.rs` | Cycle/event scheduler coordinating CPU, GPU, DMA, timers and audio. |
@@ -204,7 +204,7 @@ Workflow: https://github.com/Likounsee/PeaceEmu-GB/actions
 
 1. Get a clean CI run and stabilize the root workspace/lockfile.
 2. Audit the upstream core and document known limitations without rewriting it unnecessarily.
-3. Define the PeaceEmu backend API and lifecycle.
+3. Stabilize the internal core lifecycle and data handoff used by PeaceEmu.
 4. Add legal test ROM/homebrew fixtures and automated regression coverage.
 5. Integrate the backend with GhostEngine's frame, input and audio interfaces.
 6. Verify save/load, timing, audio and video against real test cases.

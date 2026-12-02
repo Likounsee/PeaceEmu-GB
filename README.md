@@ -65,7 +65,7 @@ GitHub Actions runs these checks automatically.
 
 ## GhostEngine integration
 
-GhostEngine is the intended production frontend. This repository provides the emulation backend and its frame data; it does not include the upstream user interfaces. A PeaceEmu-owned API/adapter will expose ROM loading, emulation stepping, audio, input, save data, and frames to GhostEngine.
+GhostEngine is the intended production frontend. This repository provides the emulation backend and its frame data; it does not include the upstream user interfaces. PeaceEmu will use an internal integration layer to pass ROM data, emulation steps, audio, input, save data, and frames between the core and GhostEngine. This is an internal project boundary, not a developer-facing public API.
 
 ## Licensing
 
