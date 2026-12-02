@@ -696,6 +696,29 @@ mod tests {
     }
 
     #[test]
+    fn rtc_datetime_write_applies_documented_end_of_month_correction() {
+        let mut rtc = Rtc::new();
+        rtc.status.set_mode_24h(true);
+        rtc.internal_buffer = [0x24, 0x02, 0x30, 0x05, 0x00, 0x00, 0x00, 0];
+        rtc.store_register(RegisterKind::DateTime);
+
+        rtc.load_register(RegisterKind::DateTime);
+        assert_eq!(&rtc.internal_buffer[..3], &[0x24, 0x03, 0x01]);
+        assert_eq!(rtc.internal_buffer[3], 0x05);
+    }
+
+    #[test]
+    fn rtc_datetime_write_normalizes_invalid_bcd_fields() {
+        let mut rtc = Rtc::new();
+        rtc.status.set_mode_24h(true);
+        rtc.internal_buffer = [0xfa, 0x00, 0x32, 0x07, 0x99, 0x99, 0x99, 0];
+        rtc.store_register(RegisterKind::DateTime);
+
+        rtc.load_register(RegisterKind::DateTime);
+        assert_eq!(&rtc.internal_buffer[..7], &[0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00]);
+    }
+
+    #[test]
     fn rtc_time_write_preserves_date_and_honors_twelve_hour_pm() {
         let mut rtc = Rtc::new();
         rtc.status.set_mode_24h(false);
