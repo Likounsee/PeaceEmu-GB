@@ -91,6 +91,15 @@ enum DmaIoRegisterRead {
 /// SAD/DAD are write-only (open bus), CNT_L reads as zero, and CNT_H
 /// remains readable when accessed as a DMA source.
 #[inline]
+#[inline]
+fn dma_control_read_mask(channel_id: usize) -> u16 {
+    if channel_id == 3 {
+        0xffe0
+    } else {
+        0xf7e0
+    }
+}
+
 fn dma_io_register_read(addr: Addr) -> Option<DmaIoRegisterRead> {
     const DMA_REG_BASE: Addr = 0x0400_00b0;
     const DMA_REG_END: Addr = 0x0400_00df;
@@ -273,7 +282,7 @@ impl SysBus {
             DmaIoRegisterRead::OpenBus => Some(self.dma_bus_value as u16),
             DmaIoRegisterRead::Zero => Some(0),
             DmaIoRegisterRead::Control { channel_id } => {
-                Some(self.io.dmac.read_16(channel_id, 10))
+                Some(self.io.dmac.read_16(channel_id, 10) & dma_control_read_mask(channel_id))
             }
         }
     }
@@ -801,6 +810,17 @@ mod tests {
                 Some(Control { channel_id })
             );
         }
+    }
+
+    #[test]
+    fn dma_control_read_masks_reserved_bits_per_channel() {
+        assert_eq!(dma_control_read_mask(0), 0xf7e0);
+        assert_eq!(dma_control_read_mask(1), 0xf7e0);
+        assert_eq!(dma_control_read_mask(2), 0xf7e0);
+        assert_eq!(dma_control_read_mask(3), 0xffe0);
+        assert_eq!(dma_control_read_mask(0) & 0x000f, 0);
+        assert_eq!(dma_control_read_mask(0) & 0x0800, 0);
+        assert_ne!(dma_control_read_mask(3) & 0x0800, 0);
     }
 
     #[test]
