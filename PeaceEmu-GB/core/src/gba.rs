@@ -662,7 +662,11 @@ mod dma_execution_tests {
         gba.sysbus.store_16(source_a + 2, 0x4321, MemoryAccess::NonSeq);
         gba.sysbus.store_16(source_b, 0x5678, MemoryAccess::NonSeq);
         gba.sysbus.store_16(destination_a, sentinel, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(destination_a + 2, sentinel, MemoryAccess::NonSeq);
         gba.sysbus.store_16(destination_b, sentinel, MemoryAccess::NonSeq);
+
+        assert_eq!(gba.sysbus.load_16(source_a + 2, MemoryAccess::NonSeq), 0x4321);
+        assert_eq!(gba.sysbus.load_16(destination_a + 2, MemoryAccess::NonSeq), sentinel);
 
         for (channel, source, destination) in [
             (0, source_a, destination_a),
