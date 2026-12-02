@@ -662,7 +662,7 @@ mod haltcnt_tests {
     }
 
     #[test]
-    fn byte_write_to_hal tc nt_without_stop_bit_enters_halt_mode() {
+    fn byte_write_to_haltcnt_without_stop_bit_enters_halt_mode() {
         let mut io = test_io_devices();
         io.write_8(0x0301, 0x00);
         assert_eq!(io.haltcnt, HaltState::Halt);
