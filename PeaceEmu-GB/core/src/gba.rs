@@ -190,6 +190,10 @@ impl GameBoyAdvance {
             bincode::serde::borrow_decode_from_slice(bytes, CONFIG)?;
 
         self.cpu.restore_state(decoded.cpu_state);
+        // The serialized format does not yet carry host frame-phase bookkeeping.
+        // Reset it rather than leaking timing from the state that was just replaced.
+        self.frame_overshoot = 0;
+        self.interruptible_frame_overshoot = 0;
         self.scheduler = Scheduler::make_shared(decoded.scheduler);
         self.interrupt_flags = Rc::new(Cell::new(IrqBitmask(decoded.interrupt_flags)));
         self.io_devs = Shared::new(decoded.io_devs);
