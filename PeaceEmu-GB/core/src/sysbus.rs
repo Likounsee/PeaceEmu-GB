@@ -1070,9 +1070,18 @@ mod tests {
     #[test]
     fn sram_access_width_scales_with_its_eight_bit_bus() {
         let byte_cycles = 5; // WAITCNT SRAM setting 0
-        assert_eq!(sram_access_cycles(byte_cycles, MemoryAccess8), 5);
-        assert_eq!(sram_access_cycles(byte_cycles, MemoryAccess16), 10);
-        assert_eq!(sram_access_cycles(byte_cycles, MemoryAccess32), 20);
+        assert_eq!(
+            sram_access_cycles(byte_cycles, MemoryAccessWidth::MemoryAccess8),
+            5
+        );
+        assert_eq!(
+            sram_access_cycles(byte_cycles, MemoryAccessWidth::MemoryAccess16),
+            10
+        );
+        assert_eq!(
+            sram_access_cycles(byte_cycles, MemoryAccessWidth::MemoryAccess32),
+            20
+        );
     }
 
     #[test]
