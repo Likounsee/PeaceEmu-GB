@@ -343,14 +343,20 @@ impl GpioDevice for Rtc {
 
                 let lsb_first = command.bit_range(0..4) == 0b0110;
                 if !lsb_first && command.bit_range(4..8) != 0b0110 {
-                    panic!("RTC bad command format");
+                    warn!("RTC ignored command with an invalid header: {command:#04x}");
+                    self.state = Idle;
+                    return;
                 }
 
                 if !lsb_first {
                     command = command.swap_bits();
                 }
 
-                let reg = RegisterKind::from_u8(command.bit_range(4..7)).expect("RTC bad register");
+                let Some(reg) = RegisterKind::from_u8(command.bit_range(4..7)) else {
+                    warn!("RTC ignored command with an invalid register: {command:#04x}");
+                    self.state = Idle;
+                    return;
+                };
                 let byte_count = reg.param_count();
 
                 let is_read_operation = command.bit(7);
@@ -527,6 +533,25 @@ mod tests {
         // set CS high, SCK rising edge
         rtc.write(gpio_state, 0b0101);
         assert_eq!(rtc.state, RtcState::GetCommandByte);
+    }
+
+    #[test]
+    fn invalid_command_header_resets_rtc_protocol_without_panicking() {
+        setup_rtc!(rtc, gpio_state);
+        start_serial_transfer(&mut rtc, &gpio_state);
+        transmit_bits(&mut rtc, &gpio_state, &[0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(rtc.state, RtcState::Idle);
+        assert!(rtc.serial_buffer.is_empty());
+    }
+
+    #[test]
+    fn invalid_register_command_resets_rtc_protocol_without_panicking() {
+        setup_rtc!(rtc, gpio_state);
+        start_serial_transfer(&mut rtc, &gpio_state);
+        // Valid 0b0110 command header, followed by unsupported register 1.
+        transmit_bits(&mut rtc, &gpio_state, &[0, 1, 1, 0, 1, 0, 0, 0]);
+        assert_eq!(rtc.state, RtcState::Idle);
+        assert!(rtc.serial_buffer.is_empty());
     }
 
     #[test]
