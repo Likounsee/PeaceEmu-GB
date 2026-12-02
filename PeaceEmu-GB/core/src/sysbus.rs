@@ -108,14 +108,12 @@ impl CycleLookupTables {
 
         // update SRAM access
         let sram_wait_cycles = 1 + S_GAMEPAK_NSEQ_CYCLES[waitcnt.sram_wait_control() as usize];
-        self.n_cycles32[PAGE_SRAM_LO] = sram_wait_cycles;
-        self.n_cycles32[PAGE_SRAM_LO] = sram_wait_cycles;
-        self.n_cycles16[PAGE_SRAM_HI] = sram_wait_cycles;
-        self.n_cycles16[PAGE_SRAM_HI] = sram_wait_cycles;
-        self.s_cycles32[PAGE_SRAM_LO] = sram_wait_cycles;
-        self.s_cycles32[PAGE_SRAM_LO] = sram_wait_cycles;
-        self.s_cycles16[PAGE_SRAM_HI] = sram_wait_cycles;
-        self.s_cycles16[PAGE_SRAM_HI] = sram_wait_cycles;
+        for page in [PAGE_SRAM_LO, PAGE_SRAM_HI] {
+            self.n_cycles32[page] = sram_wait_cycles;
+            self.s_cycles32[page] = sram_wait_cycles;
+            self.n_cycles16[page] = sram_wait_cycles;
+            self.s_cycles16[page] = sram_wait_cycles;
+        }
 
         // update both pages of each waitstate
         for i in 0..2 {
@@ -548,5 +546,43 @@ impl MemoryInterface for SysBus {
 impl DmaNotifer for SysBus {
     fn notify(&mut self, timing: u16) {
         self.io.dmac.notify_from_gpu(timing);
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sram_waitstates_are_applied_to_both_mirrored_pages_and_all_widths() {
+        let mut tables = CycleLookupTables::default();
+        tables.init();
+        let waitcnt = WaitControl(0);
+        tables.update_gamepak_waitstates(waitcnt);
+
+        let expected = 1 + 4; // WAITCNT SRAM setting 0
+        for page in [PAGE_SRAM_LO, PAGE_SRAM_HI] {
+            assert_eq!(tables.n_cycles16[page], expected);
+            assert_eq!(tables.s_cycles16[page], expected);
+            assert_eq!(tables.n_cycles32[page], expected);
+            assert_eq!(tables.s_cycles32[page], expected);
+        }
+    }
+
+    #[test]
+    fn gamepak_waitstate_tables_keep_halfword_and_word_widths_distinct() {
+        let mut tables = CycleLookupTables::default();
+        tables.init();
+        tables.update_gamepak_waitstates(WaitControl(0));
+
+        assert_eq!(
+            tables.n_cycles32[PAGE_GAMEPAK_WS0],
+            tables.n_cycles16[PAGE_GAMEPAK_WS0] + tables.s_cycles16[PAGE_GAMEPAK_WS0]
+        );
+        assert_eq!(
+            tables.s_cycles32[PAGE_GAMEPAK_WS0],
+            2 * tables.s_cycles16[PAGE_GAMEPAK_WS0]
+        );
     }
 }
