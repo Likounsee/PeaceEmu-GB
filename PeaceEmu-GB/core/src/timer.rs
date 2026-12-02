@@ -166,7 +166,10 @@ impl Timers {
         if id != 3 {
             let next_timer_id = id + 1;
             let next_timer = &mut self.timers[next_timer_id];
-            if next_timer.ctl.cascade() && next_timer.update(1) > 0 {
+            if next_timer.ctl.enabled()
+                && next_timer.ctl.cascade()
+                && next_timer.update(1) > 0
+            {
                 self.handle_timer_overflow(next_timer_id, apu, dmac);
             }
         }
@@ -339,6 +342,42 @@ mod tests {
         timers.write_timer_ctl(0, 1 << 7, &mut sched);
 
         assert_eq!(timers.handle_read(REG_TM0CNT_L, &sched), 0x4321);
+    }
+
+    #[test]
+    fn disabled_cascade_timer_does_not_increment_on_predecessor_overflow() {
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
+        let mut timers = Timers::new(flags.clone());
+        let mut dmac = DmaController::new(flags);
+        let mut sched = Scheduler::new();
+        let mut apu = SoundController::new(&mut sched, 44_100.0);
+
+        timers[0].data = 0xffff;
+        timers[1].data = 0xffff;
+        timers[1].initial_data = 0x1234;
+        timers[1].ctl = TimerCtl(1 << 2); // Cascade selected, timer disabled.
+
+        timers.handle_timer_overflow(0, &mut apu, &mut dmac);
+
+        assert_eq!(timers[1].data, 0xffff);
+    }
+
+    #[test]
+    fn enabled_cascade_timer_increments_on_predecessor_overflow() {
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
+        let mut timers = Timers::new(flags.clone());
+        let mut dmac = DmaController::new(flags);
+        let mut sched = Scheduler::new();
+        let mut apu = SoundController::new(&mut sched, 44_100.0);
+
+        timers[0].data = 0xffff;
+        timers[1].data = 0xffff;
+        timers[1].initial_data = 0x1234;
+        timers[1].ctl = TimerCtl((1 << 7) | (1 << 2));
+
+        timers.handle_timer_overflow(0, &mut apu, &mut dmac);
+
+        assert_eq!(timers[1].data, 0x1234);
     }
 
     #[test]
