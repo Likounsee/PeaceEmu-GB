@@ -1,4 +1,3 @@
-// TODO write tests or replace with a crate
 const SOUND_FIFO_CAPACITY: usize = 32;
 
 use serde::{Deserialize, Serialize};
