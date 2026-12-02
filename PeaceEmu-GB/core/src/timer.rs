@@ -191,17 +191,36 @@ impl Timers {
         let new_ctl = TimerCtl(value);
         #[cfg(feature = "debugger")]
         let old_enabled = timer.ctl.enabled();
+        let was_enabled = timer.ctl.enabled();
         let new_enabled = new_ctl.enabled();
-        let cascade = new_ctl.cascade();
+
+        // Preserve elapsed ticks before changing the clock source or stopping
+        // a running timer. Cascade timers are advanced only by their predecessor.
+        if was_enabled && timer.is_scheduled {
+            timer.sync_timer_data(sched.timestamp());
+        }
+
+        // Timer 0 has no preceding timer and therefore cannot use cascade mode.
+        let cascade = id != 0 && new_ctl.cascade();
         timer.prescalar_shift = SHIFT_LUT[new_ctl.prescalar() as usize];
         timer.ctl = new_ctl;
-        if new_enabled && !cascade {
-            self.running_timers |= 1 << id;
-            self.cancel_timer_event(id, sched);
-            sched.schedule(self.prepare_next_overflow_event(id, sched.timestamp()));
+
+        self.cancel_timer_event(id, sched);
+        if new_enabled {
+            if !was_enabled {
+                // TMxCNT_L writes update the reload register, not the live counter.
+                // The counter is loaded only on the disabled -> enabled transition.
+                timer.data = timer.initial_data;
+            }
+
+            if cascade {
+                self.running_timers &= !(1 << id);
+            } else {
+                self.running_timers |= 1 << id;
+                sched.schedule(self.prepare_next_overflow_event(id, sched.timestamp()));
+            }
         } else {
             self.running_timers &= !(1 << id);
-            self.cancel_timer_event(id, sched);
         }
 
         #[cfg(feature = "debugger")]
@@ -244,28 +263,16 @@ impl Timers {
 
     pub fn handle_write(&mut self, io_addr: u32, value: u16, sched: &mut Scheduler) {
         match io_addr {
-            REG_TM0CNT_L => {
-                self.timers[0].data = value;
-                self.timers[0].initial_data = value;
-            }
+            REG_TM0CNT_L => self.timers[0].initial_data = value
             REG_TM0CNT_H => self.write_timer_ctl(0, value, sched),
 
-            REG_TM1CNT_L => {
-                self.timers[1].data = value;
-                self.timers[1].initial_data = value;
-            }
+            REG_TM1CNT_L => self.timers[1].initial_data = value
             REG_TM1CNT_H => self.write_timer_ctl(1, value, sched),
 
-            REG_TM2CNT_L => {
-                self.timers[2].data = value;
-                self.timers[2].initial_data = value;
-            }
+            REG_TM2CNT_L => self.timers[2].initial_data = value
             REG_TM2CNT_H => self.write_timer_ctl(2, value, sched),
 
-            REG_TM3CNT_L => {
-                self.timers[3].data = value;
-                self.timers[3].initial_data = value;
-            }
+            REG_TM3CNT_L => self.timers[3].initial_data = value
             REG_TM3CNT_H => self.write_timer_ctl(3, value, sched),
             _ => unreachable!(),
         }
@@ -297,6 +304,54 @@ mod tests {
         timer.start_time = start_time;
         timer.data = data;
         timer
+    }
+
+ 
+    #[test]
+    fn writing_reload_while_running_does_not_change_live_counter() {
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
+        let mut timers = Timers::new(flags);
+        let mut sched = Scheduler::new();
+
+        timers.handle_write(REG_TM0CNT_L, 0xfffc, &mut sched);
+        timers.write_timer_ctl(0, 1 << 7, &mut sched);
+        sched.update(2);
+
+        timers.handle_write(REG_TM0CNT_L, 0x1234, &mut sched);
+
+        assert_eq!(timers.handle_read(REG_TM0CNT_L, &sched), 0xfffe);
+        assert_eq!(timers[0].initial_data, 0x1234);
+    }
+
+    #[test]
+    fn re_enabling_timer_loads_latest_reload_value() {
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
+        let mut timers = Timers::new(flags);
+        let mut sched = Scheduler::new();
+
+        timers.handle_write(REG_TM0CNT_L, 0xfff0, &mut sched);
+        timers.write_timer_ctl(0, 1 << 7, &mut sched);
+        sched.update(5);
+        timers.write_timer_ctl(0, 0, &mut sched);
+
+        assert_eq!(timers.handle_read(REG_TM0CNT_L, &sched), 0xfff5);
+
+        timers.handle_write(REG_TM0CNT_L, 0x4321, &mut sched);
+        timers.write_timer_ctl(0, 1 << 7, &mut sched);
+
+        assert_eq!(timers.handle_read(REG_TM0CNT_L, &sched), 0x4321);
+    }
+
+    #[test]
+    fn timer_zero_ignores_cascade_mode_bit() {
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
+        let mut timers = Timers::new(flags);
+        let mut sched = Scheduler::new();
+
+        timers.write_timer_ctl(0, (1 << 7) | (1 << 2), &mut sched);
+
+        assert!(timers[0].is_scheduled);
+        assert_eq!(timers.running_timers & 1, 1);
     }
 
     #[test]
