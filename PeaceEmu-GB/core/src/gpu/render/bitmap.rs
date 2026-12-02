@@ -17,18 +17,11 @@ impl Gpu {
         let pc = self.bg_aff[bg - 2].pc as i32;
         let ref_point = self.get_ref_point(bg);
 
-        let wraparound = self.bgcnt[bg].affine_wraparound;
-
         for x in 0..DISPLAY_WIDTH {
-            let mut t = utils::transform_bg_point(ref_point, x as i32, pa, pc);
+            let t = utils::transform_bg_point(ref_point, x as i32, pa, pc);
             if !SCREEN_VIEWPORT.contains_point(t) {
-                if wraparound {
-                    t.0 = t.0.rem_euclid(SCREEN_VIEWPORT.w);
-                    t.1 = t.1.rem_euclid(SCREEN_VIEWPORT.h);
-                } else {
-                    self.bg_line[bg][x] = Rgb15::TRANSPARENT;
-                    continue;
-                }
+                self.bg_line[bg][x] = Rgb15::TRANSPARENT;
+                continue;
             }
             let pixel_index = index2d!(u32, t.0, t.1, DISPLAY_WIDTH);
             let pixel_ofs = 2 * pixel_index;
@@ -84,18 +77,11 @@ impl Gpu {
         let pc = self.bg_aff[bg - 2].pc as i32;
         let ref_point = self.get_ref_point(bg);
 
-        let wraparound = self.bgcnt[bg].affine_wraparound;
-
         for x in 0..DISPLAY_WIDTH {
-            let mut t = utils::transform_bg_point(ref_point, x as i32, pa, pc);
+            let t = utils::transform_bg_point(ref_point, x as i32, pa, pc);
             if !MODE5_VIEWPORT.contains_point(t) {
-                if wraparound {
-                    t.0 = t.0.rem_euclid(MODE5_VIEWPORT.w);
-                    t.1 = t.1.rem_euclid(MODE5_VIEWPORT.h);
-                } else {
-                    self.bg_line[bg][x] = Rgb15::TRANSPARENT;
-                    continue;
-                }
+                self.bg_line[bg][x] = Rgb15::TRANSPARENT;
+                continue;
             }
             let pixel_ofs = page_ofs + 2 * index2d!(u32, t.0, t.1, MODE5_VIEWPORT.w);
             let color = Rgb15(self.vram.read_16(pixel_ofs));
@@ -103,3 +89,32 @@ impl Gpu {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::Cell, rc::Rc};
+
+    #[test]
+    fn bitmap_modes_ignore_affine_area_overflow_and_leave_outside_pixels_transparent() {
+        let mut scheduler = Scheduler::new();
+        let mut gpu = Gpu::new(&mut scheduler, Rc::new(Cell::new(Default::default())));
+        gpu.bgcnt[2].affine_wraparound = true;
+        gpu.bg_aff[0].pa = 256;
+        gpu.bg_aff[0].pc = 0;
+        gpu.bg_aff[0].internal_y = 0;
+
+        gpu.bg_aff[0].internal_x = (DISPLAY_WIDTH as i32) << 8;
+        gpu.render_mode3(2);
+        assert!(gpu.bg_line[2][0].is_transparent());
+
+        gpu.bg_aff[0].internal_x = (DISPLAY_WIDTH as i32) << 8;
+        gpu.render_mode4(2);
+        assert!(gpu.bg_line[2][0].is_transparent());
+
+        gpu.bg_aff[0].internal_x = (MODE5_VIEWPORT.w as i32) << 8;
+        gpu.render_mode5(2);
+        assert!(gpu.bg_line[2][0].is_transparent());
+    }
+}
+
