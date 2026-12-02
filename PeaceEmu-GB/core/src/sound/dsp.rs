@@ -29,7 +29,7 @@ pub struct CosineResampler {
 
 fn cosine_interpolation(y1: f32, y2: f32, phase: f32) -> f32 {
     let mu2 = (1.0 - (PI * phase).cos()) / 2.0;
-    y2 * (1.0 - mu2) + y1 * mu2
+    y1 * (1.0 - mu2) + y2 * mu2
 }
 
 impl Resampler for CosineResampler {
@@ -71,6 +71,13 @@ impl CosineResampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cosine_interpolation_starts_at_previous_sample_and_ends_at_current_sample() {
+        assert_eq!(cosine_interpolation(0.0, 1.0, 0.0), 0.0);
+        assert_eq!(cosine_interpolation(0.0, 1.0, 0.5), 0.5);
+        assert_eq!(cosine_interpolation(0.0, 1.0, 1.0), 1.0);
+    }
 
     #[test]
     fn resampler_produces_expected_output_rate_over_many_input_samples() {
