@@ -321,7 +321,16 @@ impl Gpu {
                 self.render_mode5(2);
                 self.finalize_scanline(2, 2);
             }
-            _ => panic!("{:?} not supported", self.dispcnt.mode),
+            // Display modes 6 and 7 are reserved on GBA hardware. Their
+            // pixel output is undefined, but malformed software must not be
+            // able to terminate the emulator process. Keep the scanline stable
+            // by displaying the backdrop color until a supported mode is set.
+            mode => {
+                log::warn!("unsupported GBA display mode {}; rendering backdrop", mode);
+                let backdrop = Rgb15(self.palette_ram.read_16(0) & 0x7fff).to_rgb24();
+                let start = self.vcount * DISPLAY_WIDTH;
+                self.frame_buffer[start..start + DISPLAY_WIDTH].fill(backdrop);
+            }
         }
         // self.mosaic_sfx();
     }
@@ -522,6 +531,22 @@ mod tests {
     struct NopDmaNotifer;
     impl DmaNotifer for NopDmaNotifer {
         fn notify(&mut self, _timing: u16) {}
+    }
+
+    #[test]
+    fn reserved_display_modes_do_not_panic_or_leave_stale_scanlines() {
+        let mut sched = Scheduler::new();
+        let mut gpu = Gpu::new(&mut sched, Rc::new(Cell::new(Default::default())));
+        let backdrop = Rgb15(gpu.palette_ram.read_16(0) & 0x7fff).to_rgb24();
+
+        for mode in [6, 7] {
+            gpu.dispcnt.mode = mode;
+            gpu.frame_buffer[..DISPLAY_WIDTH].fill(0xdeadbe);
+            gpu.render_scanline();
+            assert!(gpu.frame_buffer[..DISPLAY_WIDTH]
+                .iter()
+                .all(|&pixel| pixel == backdrop));
+        }
     }
 
     #[test]
