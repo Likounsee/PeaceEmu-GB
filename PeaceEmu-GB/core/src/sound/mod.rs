@@ -444,7 +444,7 @@ impl SoundController {
                 }
             }
 
-            REG_WAVE_RAM..=REG_WAVE_RAM + 14 => {
+            REG_WAVE_RAM..=REG_WAVE_RAM_END => {
                 let offset = (io_addr - REG_WAVE_RAM) as usize;
                 let start = self.wave_bank * 16 + offset;
                 self.wave_ram[start..start + 2].copy_from_slice(&value.to_le_bytes());
