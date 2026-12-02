@@ -386,10 +386,10 @@ mod dma_fifo_trigger_tests {
         let flags: SharedInterruptFlags = Rc::new(Cell::new(Default::default()));
         let mut dmac = DmaController::new(flags);
         let mut scheduler = Scheduler::new();
+        dmac.channels[1].dst = REG_FIFO_A;
 
         // DMA1: enabled, repeat, special timing (sound FIFO).
         dmac.write_16(1, 10, (1 << 15) | (1 << 9) | (3 << 12), &mut scheduler);
-        dmac.channels[1].dst = REG_FIFO_A;
         dmac
     }
 
