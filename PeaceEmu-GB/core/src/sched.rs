@@ -57,41 +57,33 @@ impl Event {
 /// Future event is an event to be scheduled in x cycles from now
 pub type FutureEvent = (EventType, usize);
 
-impl Ord for Event {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.time.cmp(&other.time).reverse()
+impl Event {
+    #[inline]
+    fn is_run_limit(&self) -> bool {
+        self.typ == EventType::RunLimitReached
     }
 }
 
-/// Implement custom reverse ordering
-#[allow(clippy::non_canonical_partial_ord_impl)]
+impl Ord for Event {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.time
+            .cmp(&other.time)
+            .reverse()
+            // Run limits must be handled after every hardware event at the same timestamp.
+            .then_with(|| other.is_run_limit().cmp(&self.is_run_limit()))
+    }
+}
+
 impl PartialOrd for Event {
     #[inline]
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        other.time.partial_cmp(&self.time)
-    }
-
-    #[inline]
-    fn lt(&self, other: &Self) -> bool {
-        other.time < self.time
-    }
-    #[inline]
-    fn le(&self, other: &Self) -> bool {
-        other.time <= self.time
-    }
-    #[inline]
-    fn gt(&self, other: &Self) -> bool {
-        other.time > self.time
-    }
-    #[inline]
-    fn ge(&self, other: &Self) -> bool {
-        other.time >= self.time
+        Some(self.cmp(other))
     }
 }
 
 impl PartialEq for Event {
     fn eq(&self, other: &Self) -> bool {
-        self.time == other.time
+        self.time == other.time && self.is_run_limit() == other.is_run_limit()
     }
 }
 
@@ -390,6 +382,24 @@ mod test {
             let typ = e.get_type();
             println!("{:?}", typ);
         }
+    }
+
+    #[test]
+    fn run_limit_is_processed_after_hardware_events_at_same_timestamp() {
+        let mut sched = Scheduler::new();
+        let hardware_event = EventType::TimerOverflow(0);
+
+        // Insert the run limit first to ensure ordering does not depend on insertion order.
+        sched.schedule_at(EventType::RunLimitReached, 10);
+        sched.schedule_at(hardware_event, 10);
+        sched.update(10);
+
+        assert_eq!(sched.pop_pending_event(), Some((hardware_event, 10)));
+        assert_eq!(
+            sched.pop_pending_event(),
+            Some((EventType::RunLimitReached, 10))
+        );
+        assert_eq!(sched.pop_pending_event(), None);
     }
 
     #[test]
