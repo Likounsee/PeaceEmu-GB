@@ -457,7 +457,7 @@ impl GameBoyAdvance {
                     Some(timers.handle_overflow_event(channel_id, event_time, apu, dmac))
                 }
                 EventType::Gpu(gpu_event) => Some(io.gpu.on_event(gpu_event, &mut *self.sysbus)),
-                EventType::Apu(event) => Some(io.sound.on_event(event, &mut self.audio_interface)),
+                EventType::Apu(event) => io.sound.on_event(event, &mut self.audio_interface),
             };
             if let Some((new_event, when)) = new_event {
                 // We schedule events added by event handlers relative to the handled event time
