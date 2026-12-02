@@ -95,6 +95,7 @@ fn dma_io_register_read(addr: Addr) -> Option<DmaIoRegisterRead> {
     const DMA_REG_BASE: Addr = 0x0400_00b0;
     const DMA_REG_END: Addr = 0x0400_00df;
 
+    let addr = addr & !1;
     if !(DMA_REG_BASE..=DMA_REG_END).contains(&addr) {
         return None;
     }
@@ -306,7 +307,9 @@ impl SysBus {
             return self.dma_bus_value as u16;
         }
 
-        let value = self.dma_read_io_16(addr).unwrap_or_else(|| self.read_16(addr));
+        let value = self
+            .dma_read_io_16(addr)
+            .unwrap_or_else(|| self.read_16(addr));
         self.dma_bus_value = (value as u32) | ((value as u32) << 16);
         value
     }
@@ -332,7 +335,9 @@ impl SysBus {
             return self.dma_bus_value;
         }
 
-        let value = self.dma_read_io_32(addr).unwrap_or_else(|| self.read_32(addr));
+        let value = self
+            .dma_read_io_32(addr)
+            .unwrap_or_else(|| self.read_32(addr));
         self.dma_bus_value = value;
         value
     }
@@ -786,6 +791,7 @@ mod tests {
         for channel_id in 0..4 {
             let base = 0x0400_00b0 + channel_id as u32 * 12;
             assert_eq!(dma_io_register_read(base), Some(OpenBus));
+            assert_eq!(dma_io_register_read(base + 1), Some(OpenBus));
             assert_eq!(dma_io_register_read(base + 2), Some(OpenBus));
             assert_eq!(dma_io_register_read(base + 4), Some(OpenBus));
             assert_eq!(dma_io_register_read(base + 6), Some(OpenBus));
