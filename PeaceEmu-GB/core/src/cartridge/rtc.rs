@@ -712,7 +712,7 @@ mod tests {
     fn rtc_datetime_write_normalizes_invalid_bcd_fields() {
         let mut rtc = Rtc::new();
         rtc.status.set_mode_24h(true);
-        rtc.internal_buffer = [0xfa, 0x00, 0x32, 0x07, 0x99, 0x99, 0x99, 0];
+        rtc.internal_buffer = [0xfa, 0x00, 0x32, 0x07, 0x30, 0x99, 0x60, 0];
         rtc.store_register(RegisterKind::DateTime);
 
         rtc.load_register(RegisterKind::DateTime);
