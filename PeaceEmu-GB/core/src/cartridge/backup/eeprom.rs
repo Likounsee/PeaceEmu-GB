@@ -145,9 +145,14 @@ impl EepromChip {
             RxInstruction => {
                 // If instruction was recvd, proceed to recv the address
                 if self.rx_count >= 2 {
-                    let insn = SpiInstruction::from_u64(self.rx_buffer).unwrap_or_else(|| {
-                        panic!("invalid spi command {:#010b}", self.rx_buffer as u8)
-                    });
+                    let Some(insn) = SpiInstruction::from_u64(self.rx_buffer) else {
+                        // Invalid serial commands must not crash the emulator. Reset
+                        // the protocol to its command boundary so the game can retry.
+                        log::warn!("EEPROM ignored invalid SPI command {:#04b}", self.rx_buffer);
+                        self.state = RxInstruction;
+                        self.reset_rx_buffer();
+                        return;
+                    };
                     next_state = Some(RxAddress(insn));
                     self.reset_rx_buffer();
                 }
@@ -442,6 +447,27 @@ mod tests {
         bit_stream[2 + 6 + 64] = 0;
 
         bit_stream
+    }
+
+    #[test]
+    fn invalid_spi_commands_reset_protocol_without_panicking() {
+        let memory = BackupFile::new(EepromType::Eeprom512.size(), None);
+        let mut chip = EepromChip::new(EepromType::Eeprom512, memory);
+
+        // 00 is not a supported EEPROM instruction.
+        chip.clock_data_in(EEPROM_BASE_ADDR, 0);
+        chip.clock_data_in(EEPROM_BASE_ADDR, 0);
+        assert!(matches!(chip.state, SpiState::RxInstruction));
+        assert_eq!(chip.rx_count, 0);
+        assert_eq!(chip.rx_buffer, 0);
+
+        // A valid READ command can immediately begin after the invalid one.
+        chip.clock_data_in(EEPROM_BASE_ADDR, 1);
+        chip.clock_data_in(EEPROM_BASE_ADDR, 1);
+        assert!(matches!(
+            chip.state,
+            SpiState::RxAddress(SpiInstruction::Read)
+        ));
     }
 
     #[test]
