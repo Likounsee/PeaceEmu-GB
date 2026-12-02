@@ -21,8 +21,8 @@ use self::consts::*;
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HaltState {
     Running,
-    Halt, // In Halt mode, the CPU is paused as long as (IE AND IF)=0,
-          // Stop, // In Stop mode, most of the hardware including sound and video are paused TODO: handle
+    Halt, // In Halt mode, the CPU is paused as long as (IE AND IF)=0.
+    Stop(u16), // Last KEYINPUT sample, used to detect a new keypad interrupt while clocks are stopped.
 }
 
 #[derive(Clone, Serialize, Deserialize)]
