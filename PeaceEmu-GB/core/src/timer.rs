@@ -266,6 +266,14 @@ impl Timers {
         dmac: &mut DmaController,
         sched: &mut Scheduler,
     ) {
+        // Cascade counters only advance when their predecessor overflows.
+        // Synchronize that predecessor first so a read/write of a cascade
+        // timer cannot observe or preserve a stale count.
+        if id > 0 && self.timers[id].ctl.enabled() && self.timers[id].ctl.cascade() {
+            self.sync_timer_for_access(id - 1, timestamp, apu, dmac, sched);
+            return;
+        }
+
         let timer = &self.timers[id];
         if !timer.is_scheduled || timestamp <= timer.start_time {
             return;
