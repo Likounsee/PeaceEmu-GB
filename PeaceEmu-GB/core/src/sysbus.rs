@@ -81,6 +81,33 @@ fn dma_source_uses_open_bus(channel_id: usize, addr: Addr) -> bool {
     !(internal_memory_or_io || accessible_gamepak_rom)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DmaIoRegisterRead {
+    OpenBus,
+    Zero,
+    Control { channel_id: usize },
+}
+
+/// SAD/DAD are write-only (open bus), CNT_L reads as zero, and CNT_H
+/// remains readable when accessed as a DMA source.
+#[inline]
+fn dma_io_register_read(addr: Addr) -> Option<DmaIoRegisterRead> {
+    const DMA_REG_BASE: Addr = 0x0400_00b0;
+    const DMA_REG_END: Addr = 0x0400_00df;
+
+    if !(DMA_REG_BASE..=DMA_REG_END).contains(&addr) {
+        return None;
+    }
+
+    let offset = addr - DMA_REG_BASE;
+    let channel_id = (offset / 12) as usize;
+    Some(match offset % 12 {
+        0 | 2 | 4 | 6 => DmaIoRegisterRead::OpenBus,
+        8 => DmaIoRegisterRead::Zero,
+        10 => DmaIoRegisterRead::Control { channel_id },
+        _ => DmaIoRegisterRead::Zero,
+    })
+}
 #[inline]
 fn dma_channel_can_write_gamepak(channel_id: usize) -> bool {
     channel_id == 3
@@ -240,6 +267,25 @@ impl SysBus {
     /// DMA source reads that are electrically unavailable return the previous
     /// DMA bus value instead of reading the backing cartridge/backup device.
     #[inline]
+    fn dma_read_io_16(&self, addr: Addr) -> Option<u16> {
+        match dma_io_register_read(addr & !1)? {
+            DmaIoRegisterRead::OpenBus => Some(self.dma_bus_value as u16),
+            DmaIoRegisterRead::Zero => Some(0),
+            DmaIoRegisterRead::Control { channel_id } => {
+                Some(self.io.dmac.read_16(channel_id, 10))
+            }
+        }
+    }
+
+    #[inline]
+    fn dma_read_io_32(&self, addr: Addr) -> Option<u32> {
+        let addr = addr & !3;
+        let low = self.dma_read_io_16(addr)?;
+        let high = self.dma_read_io_16(addr + 2)?;
+        Some((low as u32) | ((high as u32) << 16))
+    }
+
+    #[inline]
     pub(crate) fn dma_load_16(
         &mut self,
         channel_id: usize,
@@ -260,7 +306,7 @@ impl SysBus {
             return self.dma_bus_value as u16;
         }
 
-        let value = self.read_16(addr);
+        let value = self.dma_read_io_16(addr).unwrap_or_else(|| self.read_16(addr));
         self.dma_bus_value = (value as u32) | ((value as u32) << 16);
         value
     }
@@ -286,7 +332,7 @@ impl SysBus {
             return self.dma_bus_value;
         }
 
-        let value = self.read_32(addr);
+        let value = self.dma_read_io_32(addr).unwrap_or_else(|| self.read_32(addr));
         self.dma_bus_value = value;
         value
     }
@@ -732,6 +778,31 @@ impl DmaNotifer for SysBus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dma_register_readback_matches_hardware_access_modes() {
+        use DmaIoRegisterRead::{Control, OpenBus, Zero};
+
+        for channel_id in 0..4 {
+            let base = 0x0400_00b0 + channel_id as u32 * 12;
+            assert_eq!(dma_io_register_read(base), Some(OpenBus));
+            assert_eq!(dma_io_register_read(base + 2), Some(OpenBus));
+            assert_eq!(dma_io_register_read(base + 4), Some(OpenBus));
+            assert_eq!(dma_io_register_read(base + 6), Some(OpenBus));
+            assert_eq!(dma_io_register_read(base + 8), Some(Zero));
+            assert_eq!(
+                dma_io_register_read(base + 10),
+                Some(Control { channel_id })
+            );
+        }
+    }
+
+    #[test]
+    fn dma_register_read_decoder_rejects_addresses_outside_block() {
+        assert_eq!(dma_io_register_read(0x0400_00af), None);
+        assert_eq!(dma_io_register_read(0x0400_00e0), None);
+        assert_eq!(dma_io_register_read(0x0400_0100), None);
+    }
 
     #[test]
     fn dma_video_access_requires_blank_periods() {
