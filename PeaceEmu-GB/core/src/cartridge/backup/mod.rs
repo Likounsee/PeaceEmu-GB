@@ -17,6 +17,8 @@ pub enum BackupType {
     Flash512 = 3,
     Flash1M = 4,
     AutoDetect = 5,
+    /// Explicitly disable cartridge-backed save memory and external save files.
+    None = 6,
 }
 
 impl From<String> for BackupType {  
@@ -24,6 +26,7 @@ impl From<String> for BackupType {
         use BackupType::*;
         match value.as_str() {
             "autodetect" => AutoDetect,
+            "none" | "no-save" | "nosave" => None,
             "sram" => Sram,
             "flash128k" => Flash1M,
             "flash64k" => Flash512,
