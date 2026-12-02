@@ -94,7 +94,7 @@ impl DmaChannel {
         let timing = ctrl.timing();
         let mut start_immediately = false;
         if ctrl.is_enabled() && ctrl.src_adj() == 3 {
-            warn!(
+            log::warn!(
                 "DMA{} uses prohibited source-address mode 3; applying increment fallback",
                 self.id
             );
