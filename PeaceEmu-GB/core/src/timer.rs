@@ -459,6 +459,35 @@ mod tests {
     }
 
     #[test]
+    fn delayed_scheduler_overflows_do_not_double_count_after_counter_sync() {
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
+        let mut timers = Timers::new(flags.clone());
+        let mut dmac = DmaController::new(flags);
+        let mut sched = Scheduler::new();
+        let mut apu = SoundController::new(&mut sched, 44_100.0);
+
+        timers.handle_write(REG_TM0CNT_L, 0xfffe, &mut sched);
+        timers.write_timer_ctl(0, 1 << 7, &mut sched);
+        sched.update(5);
+
+        // A register read can happen before the main loop drains overdue events.
+        assert_eq!(timers.handle_read(REG_TM0CNT_L, &sched), 0xffff);
+
+        while let Some((event, event_time)) = sched.pop_pending_event() {
+            if let EventType::TimerOverflow(0) = event {
+                let (next_event, when) =
+                    timers.handle_overflow_event(0, event_time, &mut apu, &mut dmac);
+                sched.schedule_at(next_event, event_time + when);
+            }
+        }
+
+        // Two overflows occurred at cycles 2 and 4; one more tick elapsed.
+        assert_eq!(timers.handle_read(REG_TM0CNT_L, &sched), 0xffff);
+        assert_eq!(sched.peek_next(), Some(EventType::TimerOverflow(0)));
+        assert_eq!(sched.get_cycles_to_next_event(), 1);
+    }
+
+    #[test]
     fn counter_advance_reports_every_elapsed_overflow() {
         let mut timer = timer(0, 0, 0xffff);
         timer.initial_data = 0xfffe;
