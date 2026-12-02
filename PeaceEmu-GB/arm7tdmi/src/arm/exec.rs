@@ -215,7 +215,7 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
             self.register_shift(&shifted_reg, &mut carry)
         };
 
-        if rd == REG_PC && s_flag {
+        if rd == REG_PC && s_flag && !opcode.is_setting_flags() {
             self.transfer_spsr_mode();
             s_flag = false;
         }
@@ -753,6 +753,27 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
     pub fn exec_arm_swi(&mut self, insn: u32) -> CpuAction {
         self.software_interrupt(self.pc - 4, insn.swi_comment()); // Implies 2S + 1N
         CpuAction::PipelineFlushed
+    }
+}
+
+#[cfg(test)]
+mod data_processing_tests {
+    use super::*;
+    use crate::{Arm7tdmiCore, CpuMode, SimpleMemory};
+    use rustboyadvance_utils::Shared;
+
+    #[test]
+    fn test_opcode_with_rd_pc_does_not_restore_spsr() {
+        let memory = Shared::new(SimpleMemory::new(0x1000));
+        let mut cpu = Arm7tdmiCore::new(memory);
+        cpu.spsr.set_mode(CpuMode::User);
+
+        // TST r0, r0 with the ignored Rd field set to PC.
+        let insn = 0x0000_f000;
+        let action = cpu.exec_arm_data_processing::<false, true, 8, false>(insn);
+
+        assert!(matches!(action, CpuAction::AdvancePC(_)));
+        assert_eq!(cpu.cpsr.mode(), CpuMode::Supervisor);
     }
 }
 
