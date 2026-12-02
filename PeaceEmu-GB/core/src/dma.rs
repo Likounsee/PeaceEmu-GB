@@ -93,6 +93,12 @@ impl DmaChannel {
         let ctrl = DmaChannelCtrl(value);
         let timing = ctrl.timing();
         let mut start_immediately = false;
+        if ctrl.is_enabled() && ctrl.src_adj() == 3 {
+            warn!(
+                "DMA{} uses prohibited source-address mode 3; applying increment fallback",
+                self.id
+            );
+        }
         if ctrl.is_enabled() && !self.ctrl.is_enabled() {
             #[cfg(feature = "debugger")]
             {
@@ -211,7 +217,10 @@ fn dma_address_delta(adjustment: u32, word_size: u32, is_destination: bool) -> u
         0 => word_size,
         1 => word_size.wrapping_neg(),
         2 => 0,
-        _ => panic!("forbidden DMA source address adjustment"),
+        // Source mode 3 is prohibited by hardware documentation. Use a
+        // deterministic increment fallback rather than crashing the emulator.
+        3 => word_size,
+        _ => word_size,
     }
 }
 
@@ -469,9 +478,8 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "forbidden DMA source address adjustment")]
-    fn reserved_dma_source_adjustment_is_rejected() {
-        dma_address_delta(3, 4, false);
+    fn prohibited_dma_source_adjustment_uses_increment_fallback() {
+        assert_eq!(dma_address_delta(3, 4, false), 4);
     }
 
     #[test]
