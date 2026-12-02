@@ -798,7 +798,6 @@ mod dma_execution_tests {
         assert!(!gba.io_devs.dmac.is_active());
     }
 
-}
 
     #[test]
     fn timer_overflow_refills_both_direct_sound_fifos_through_real_dma_bursts() {
@@ -874,5 +873,4 @@ mod dma_execution_tests {
         assert_eq!(gba.io_devs.sound.fifo_sample_count(1), 32);
         assert!(!gba.io_devs.dmac.is_active());
     }
-
-
+}
