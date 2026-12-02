@@ -394,3 +394,67 @@ mod tests {
         }
     }
 }
+
+    #[test]
+    fn gpu_notification_only_queues_enabled_channels_with_matching_timing() {
+        let mut dmac = DmaController::new(interrupt_flags());
+
+        dmac.channels[0].ctrl = DmaChannelCtrl((1 << 15) | (1 << 12));
+        dmac.channels[1].ctrl = DmaChannelCtrl((1 << 15) | (2 << 12));
+        dmac.channels[2].ctrl = DmaChannelCtrl(1 << 12);
+        dmac.channels[3].ctrl = DmaChannelCtrl((1 << 15) | (1 << 12));
+
+        dmac.notify_from_gpu(TIMING_VBLANK);
+
+        assert_eq!(dmac.pending_set, (1 << 0) | (1 << 3));
+    }
+
+    #[test]
+    fn sound_fifo_notification_only_queues_matching_running_sound_dma() {
+        let mut dmac = DmaController::new(interrupt_flags());
+
+        for channel_id in 0..4 {
+            dmac.channels[channel_id].ctrl = DmaChannelCtrl((1 << 15) | (3 << 12) | (1 << 9));
+            dmac.channels[channel_id].running = true;
+        }
+
+        dmac.channels[1].dst = REG_FIFO_A;
+        dmac.channels[2].dst = REG_FIFO_B;
+        dmac.channels[0].dst = REG_FIFO_A;
+        dmac.channels[3].dst = REG_FIFO_A;
+
+        dmac.notify_sound_fifo(REG_FIFO_A);
+        assert_eq!(dmac.pending_set, 1 << 1);
+
+        dmac.pending_set = 0;
+        dmac.notify_sound_fifo(REG_FIFO_B);
+        assert_eq!(dmac.pending_set, 1 << 2);
+    }
+
+    #[test]
+    fn sound_fifo_notification_ignores_disabled_or_stopped_channels() {
+        let mut dmac = DmaController::new(interrupt_flags());
+
+        dmac.channels[1].ctrl = DmaChannelCtrl((3 << 12) | (1 << 9));
+        dmac.channels[1].running = true;
+        dmac.channels[1].dst = REG_FIFO_A;
+
+        dmac.channels[2].ctrl = DmaChannelCtrl((1 << 15) | (3 << 12) | (1 << 9));
+        dmac.channels[2].running = false;
+        dmac.channels[2].dst = REG_FIFO_A;
+
+        dmac.notify_sound_fifo(REG_FIFO_A);
+
+        assert_eq!(dmac.pending_set, 0);
+    }
+
+    #[test]
+    fn deactivating_one_dma_channel_preserves_other_pending_requests() {
+        let mut dmac = DmaController::new(interrupt_flags());
+
+        dmac.activate_channel(1);
+        dmac.activate_channel(3);
+        dmac.deactivate_channel(1);
+
+        assert_eq!(dmac.pending_set, 1 << 3);
+    }
