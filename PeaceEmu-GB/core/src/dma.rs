@@ -138,18 +138,8 @@ impl DmaChannel {
 
         let fifo_mode = self.fifo_mode;
 
-        let src_adj = match self.ctrl.src_adj() {
-            /* Increment */ 0 => word_size,
-            /* Decrement */ 1 => 0 - word_size,
-            /* Fixed */ 2 => 0,
-            _ => panic!("forbidden DMA source address adjustment"),
-        };
-        let dst_adj = match self.ctrl.dst_adj() {
-            /* Increment[+Reload] */ 0 | 3 => word_size,
-            /* Decrement */ 1 => 0 - word_size,
-            /* Fixed */ 2 => 0,
-            _ => panic!("forbidden DMA dest address adjustment"),
-        };
+        let src_adj = dma_address_delta(self.ctrl.src_adj(), word_size, false);
+        let dst_adj = dma_address_delta(self.ctrl.dst_adj(), word_size, true);
 
         let mut access = MemoryAccess::NonSeq;
         if fifo_mode {
@@ -157,15 +147,15 @@ impl DmaChannel {
                 let v = sb.load_32(self.internal.src_addr & !3, access);
                 sb.store_32(self.internal.dst_addr & !3, v, access);
                 access = MemoryAccess::Seq;
-                self.internal.src_addr += 4;
+                self.internal.src_addr = self.internal.src_addr.wrapping_add(4);
             }
         } else if word_size == 4 {
             for _ in 0..count {
                 let w = sb.load_32(self.internal.src_addr & !3, access);
                 sb.store_32(self.internal.dst_addr & !3, w, access);
                 access = MemoryAccess::Seq;
-                self.internal.src_addr += src_adj;
-                self.internal.dst_addr += dst_adj;
+                self.internal.src_addr = self.internal.src_addr.wrapping_add(src_adj);
+                self.internal.dst_addr = self.internal.dst_addr.wrapping_add(dst_adj);
             }
         } else {
             for _ in 0..count {
@@ -188,6 +178,19 @@ impl DmaChannel {
             self.running = false;
             self.ctrl.set_enabled(false);
         }
+    }
+}
+
+
+/// Compute a DMA address delta using the GBA's 32-bit address arithmetic.
+#[inline]
+fn dma_address_delta(adjustment: u32, word_size: u32, is_destination: bool) -> u32 {
+    match adjustment {
+        0 | 3 if is_destination => word_size,
+        0 => word_size,
+        1 => word_size.wrapping_neg(),
+        2 => 0,
+        _ => panic!("forbidden DMA source address adjustment"),
     }
 }
 
@@ -330,6 +333,37 @@ mod tests {
 
     fn interrupt_flags() -> SharedInterruptFlags {
         Rc::new(Cell::new(Default::default()))
+    }
+
+
+    #[test]
+    fn dma_address_increment_wraps_at_u32_boundary() {
+        assert_eq!(dma_address_delta(0, 4, false), 4);
+        assert_eq!(u32::MAX.wrapping_add(dma_address_delta(0, 4, false)), 3);
+    }
+
+    #[test]
+    fn dma_address_decrement_wraps_at_u32_boundary() {
+        let delta = dma_address_delta(1, 2, false);
+        assert_eq!(delta, u32::MAX - 1);
+        assert_eq!(1u32.wrapping_add(delta), u32::MAX);
+    }
+
+    #[test]
+    fn dma_fixed_address_does_not_move() {
+        assert_eq!(dma_address_delta(2, 4, false), 0);
+        assert_eq!(0x1234_5678u32.wrapping_add(dma_address_delta(2, 4, false)), 0x1234_5678);
+    }
+
+    #[test]
+    fn dma_destination_increment_reload_uses_increment_delta() {
+        assert_eq!(dma_address_delta(3, 4, true), 4);
+    }
+
+    #[test]
+    #[should_panic(expected = "forbidden DMA source address adjustment")]
+    fn reserved_dma_source_adjustment_is_rejected() {
+        dma_address_delta(3, 4, false);
     }
 
     #[test]
