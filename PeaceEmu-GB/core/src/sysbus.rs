@@ -527,13 +527,13 @@ impl MemoryInterface for SysBus {
 
     #[inline]
     fn store_16(&mut self, addr: u32, value: u16, access: MemoryAccess) {
-        self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess8);
+        self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
         self.write_16(addr, value);
     }
 
     #[inline]
     fn store_32(&mut self, addr: u32, value: u32, access: MemoryAccess) {
-        self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess8);
+        self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
         self.write_32(addr, value);
     }
 
