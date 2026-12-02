@@ -384,3 +384,50 @@ bitfield! {
     priority, _: 11, 10;
     into u32, palette, _: 15, 12;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::Cell, rc::Rc};
+
+    #[test]
+    fn normal_obj_mosaic_repeats_horizontal_and_vertical_source_pixels() {
+        let mut scheduler = Scheduler::new();
+        let mut gpu = Gpu::new(&mut scheduler, Rc::new(Cell::new(Default::default())));
+        gpu.dispcnt.enable_obj = true;
+        gpu.mosaic = RegMosaic((1 << 8) | (1 << 12)); // 2x2 OBJ mosaic.
+
+        // Sprite 0: 8x8, normal 4bpp, mosaic enabled, at (0, 0).
+        gpu.oam[0..6].copy_from_slice(&[0x00, 0x10, 0x00, 0x00, 0x00, 0x00]);
+        // Hide every other sprite.
+        for sprite in 1..128 {
+            let offset = sprite * ATTRS_SIZE as usize;
+            gpu.oam[offset..offset + 2].copy_from_slice(&0x0200u16.to_le_bytes());
+        }
+
+        // First row contains palette indices 1..8; second row is index 9.
+        gpu.vram[0x1_0000..0x1_0004]
+            .copy_from_slice(&[0x21, 0x43, 0x65, 0x87]);
+        gpu.vram[0x1_0004..0x1_0008].fill(0x99);
+        for index in 1..=9usize {
+            let color = (index as u16) | ((index as u16) << 5);
+            let offset = 0x200 + index * 2;
+            gpu.palette_ram[offset..offset + 2].copy_from_slice(&color.to_le_bytes());
+        }
+
+        gpu.vcount = 0;
+        gpu.render_objs();
+        let row_zero_left = gpu.obj_buffer_get(0, 0).color;
+        let row_zero_right = gpu.obj_buffer_get(2, 0).color;
+        assert_eq!(gpu.obj_buffer_get(1, 0).color, row_zero_left);
+        assert_eq!(gpu.obj_buffer_get(3, 0).color, row_zero_right);
+        assert_ne!(row_zero_left, row_zero_right);
+
+        gpu.obj_buffer_reset();
+        gpu.vcount = 1;
+        gpu.render_objs();
+        assert_eq!(gpu.obj_buffer_get(0, 1).color, row_zero_left);
+        assert_eq!(gpu.obj_buffer_get(2, 1).color, row_zero_right);
+    }
+}
+
