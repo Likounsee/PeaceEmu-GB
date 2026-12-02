@@ -60,7 +60,7 @@ pub enum MemoryAccessWidth {
 /// let cpu = arm7tdmi::Arm7tdmiCore::new(mem.clone())
 /// ```
 ///
-/// pub trait MemoryInterface {
+pub trait MemoryInterface {
     /// Read a byte
     fn load_8(&mut self, addr: u32, access: MemoryAccess) -> u8;
     /// Read a halfword
