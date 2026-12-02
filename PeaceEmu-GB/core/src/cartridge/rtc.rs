@@ -562,12 +562,12 @@ mod tests {
         let noon = Local.with_ymd_and_hms(2024, 1, 1, 12, 0, 0).single().unwrap();
         let afternoon = Local.with_ymd_and_hms(2024, 1, 1, 13, 0, 0).single().unwrap();
 
-        assert_eq!(encode_hour(midnight, false), 0x00);
-        assert_eq!(encode_hour(midnight, true), 0x00);
-        assert_eq!(encode_hour(noon, false), 0x40);
-        assert_eq!(encode_hour(noon, true), 0x52);
-        assert_eq!(encode_hour(afternoon, false), 0x41);
-        assert_eq!(encode_hour(afternoon, true), 0x53);
+        assert_eq!(encode_hour(&midnight, false), 0x00);
+        assert_eq!(encode_hour(&midnight, true), 0x00);
+        assert_eq!(encode_hour(&noon, false), 0x40);
+        assert_eq!(encode_hour(&noon, true), 0x52);
+        assert_eq!(encode_hour(&afternoon, false), 0x41);
+        assert_eq!(encode_hour(&afternoon, true), 0x53);
     }
 
     #[test]
