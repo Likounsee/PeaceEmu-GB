@@ -109,6 +109,31 @@ pub struct SoundController {
     sqr1_initial_vol: usize,
     sqr1_cur_vol: usize,
 
+    #[serde(default)]
+    wave_ram: [u8; 32],
+    #[serde(default)]
+    wave_bank: usize,
+    #[serde(default)]
+    wave_dimension_64: bool,
+    #[serde(default)]
+    wave_enabled: bool,
+    #[serde(default)]
+    wave_active: bool,
+    #[serde(default)]
+    wave_rate: usize,
+    #[serde(default)]
+    wave_phase_cycles: usize,
+    #[serde(default)]
+    wave_timed: bool,
+    #[serde(default)]
+    wave_length_reg: usize,
+    #[serde(default)]
+    wave_length: f32,
+    #[serde(default)]
+    wave_volume: usize,
+    #[serde(default)]
+    wave_force_volume: bool,
+
     sound_bias: u16,
 
     sample_rate: f32,
@@ -158,6 +183,18 @@ impl SoundController {
             sqr1_step_increase: false,
             sqr1_initial_vol: 0,
             sqr1_cur_vol: 16,
+            wave_ram: [0; 32],
+            wave_bank: 0,
+            wave_dimension_64: false,
+            wave_enabled: false,
+            wave_active: false,
+            wave_rate: 0,
+            wave_phase_cycles: 0,
+            wave_timed: false,
+            wave_length_reg: 0,
+            wave_length: 0.0,
+            wave_volume: 0,
+            wave_force_volume: false,
             sound_bias: 0x200,
             sample_rate: 32_768f32,
             dma_sound: [Default::default(), Default::default()],
@@ -179,6 +216,26 @@ impl SoundController {
                 cbit(7, self.mse)
                     | cbit(0, self.sqr1_cur_vol <= 15)
                     | cbit(1, self.sqr2_cur_vol <= 15)
+                    | cbit(2, self.wave_active)
+            },
+            REG_SOUND3CNT_L => {
+                cbit(7, self.wave_enabled)
+                    | cbit(6, self.wave_bank != 0)
+                    | cbit(5, self.wave_dimension_64)
+            }
+            REG_SOUND3CNT_H => {
+                self.wave_length_reg as u16 | ((self.wave_volume as u16) << 13)
+                    | cbit(15, self.wave_force_volume)
+            }
+            REG_SOUND3CNT_X => {
+                self.wave_rate as u16
+                    | cbit(14, self.wave_timed)
+                    | cbit(15, self.wave_active)
+            }
+            REG_WAVE_RAM..=REG_WAVE_RAM + 14 => {
+                let offset = (io_addr - REG_WAVE_RAM) as usize;
+                let start = self.wave_bank * 16 + offset;
+                u16::from_le_bytes([self.wave_ram[start], self.wave_ram[start + 1]])
             },
             REG_SOUNDCNT_L => {
                 self.left_volume as u16
@@ -261,6 +318,15 @@ impl SoundController {
                 self.sqr1_step_increase = false;
                 self.sqr1_initial_vol = 0;
                 self.sqr1_cur_vol = 16;
+                self.wave_enabled = false;
+                self.wave_active = false;
+                self.wave_rate = 0;
+                self.wave_phase_cycles = 0;
+                self.wave_timed = false;
+                self.wave_length_reg = 0;
+                self.wave_length = 0.0;
+                self.wave_volume = 0;
+                self.wave_force_volume = false;
                 self.dma_sound = [Default::default(), Default::default()];
             }
 
@@ -347,6 +413,41 @@ impl SoundController {
                 }
             }
 
+            REG_SOUND3CNT_L => {
+                self.wave_enabled = value.bit(7);
+                self.wave_bank = value.bit(6) as usize;
+                self.wave_dimension_64 = value.bit(5);
+                if !self.wave_enabled {
+                    self.wave_active = false;
+                    self.wave_phase_cycles = 0;
+                }
+            }
+
+            REG_SOUND3CNT_H => {
+                self.wave_length_reg = value.bit_range(0..8) as usize;
+                self.wave_length = (256 - self.wave_length_reg) as f32 / 256.0;
+                self.wave_volume = value.bit_range(13..15) as usize;
+                self.wave_force_volume = value.bit(15);
+            }
+
+            REG_SOUND3CNT_X => {
+                self.wave_rate = value.bit_range(0..11) as usize;
+                self.wave_timed = value.bit(14);
+                if value.bit(15) {
+                    self.wave_phase_cycles = 0;
+                    self.wave_active = self.wave_enabled;
+                    if self.wave_timed && self.wave_length <= 0.0 {
+                        self.wave_length = 1.0;
+                    }
+                }
+            }
+
+            REG_WAVE_RAM..=REG_WAVE_RAM + 14 => {
+                let offset = (io_addr - REG_WAVE_RAM) as usize;
+                let start = self.wave_bank * 16 + offset;
+                self.wave_ram[start..start + 2].copy_from_slice(&value.to_le_bytes());
+            }
+
             REG_FIFO_A_L | REG_FIFO_A_H => {
                 self.dma_sound[0].fifo.write((value & 0xff) as i8);
                 self.dma_sound[0].fifo.write(((value >> 8) & 0xff) as i8);
@@ -399,6 +500,39 @@ impl SoundController {
         }
     }
 
+    fn wave3_sample(&self) -> i16 {
+        if !self.mse || !self.wave_active || self.wave_volume == 0 || self.wave_rate >= 2048 {
+            return 0;
+        }
+
+        let step_period = (2048 - self.wave_rate) * 8;
+        let sample_count = if self.wave_dimension_64 { 64 } else { 32 };
+        let sample_index = (self.wave_phase_cycles / step_period) % sample_count;
+        let (bank, index) = if self.wave_dimension_64 {
+            (sample_index / 32, sample_index % 32)
+        } else {
+            (self.wave_bank, sample_index)
+        };
+        let packed = self.wave_ram[bank * 16 + index / 2];
+        let nibble = if index & 1 == 0 {
+            packed >> 4
+        } else {
+            packed & 0x0f
+        };
+        let level = if self.wave_force_volume {
+            0.75
+        } else {
+            match self.wave_volume {
+                1 => 1.0,
+                2 => 0.5,
+                3 => 0.25,
+                _ => 0.0,
+            }
+        };
+
+        (((nibble as i16 - 8) * 16) as f32 * level).round() as i16
+    }
+
     fn square2_sample(&self) -> i16 {
         if !self.mse || self.sqr2_cur_vol > 15 || self.sqr2_rate >= 2048 {
             return 0;
@@ -429,6 +563,16 @@ impl SoundController {
         self.cycles = self.cycles.wrapping_add(self.cycles_per_sample);
         self.sqr1_phase_cycles = self.sqr1_phase_cycles.wrapping_add(self.cycles_per_sample);
         self.sqr2_phase_cycles = self.sqr2_phase_cycles.wrapping_add(self.cycles_per_sample);
+        if self.wave_active {
+            self.wave_phase_cycles = self.wave_phase_cycles.wrapping_add(self.cycles_per_sample);
+            if self.wave_timed {
+                self.wave_length -= self.cycles_per_sample as f32 / 16_777_216.0;
+                if self.wave_length <= 0.0 {
+                    self.wave_length = 0.0;
+                    self.wave_active = false;
+                }
+            }
+        }
 
         if self.sqr1_timed && self.sqr1_cur_vol <= 15 {
             self.sqr1_length -= self.cycles_per_sample as f32 / 16_777_216.0;
@@ -528,6 +672,22 @@ impl SoundController {
                     };
                     let channel_sample =
                         (self.square1_sample() as f32 * self.dmg_volume_ratio).round() as i16;
+                    dma_sample += channel_sample * (master_volume as i16 + 1) / 8;
+                }
+
+                let wave_routed = if channel == 0 {
+                    self.left_wave
+                } else {
+                    self.right_wave
+                };
+                if wave_routed {
+                    let master_volume = if channel == 0 {
+                        self.left_volume
+                    } else {
+                        self.right_volume
+                    };
+                    let channel_sample =
+                        (self.wave3_sample() as f32 * self.dmg_volume_ratio).round() as i16;
                     dma_sample += channel_sample * (master_volume as i16 + 1) / 8;
                 }
 
@@ -634,6 +794,25 @@ mod dma_fifo_trigger_tests {
 
         sound.handle_write(REG_SOUNDCNT_X, 0);
         assert_eq!(sound.handle_read(REG_SOUNDCNT_X) & 0x81, 0);
+    }
+
+    #[test]
+    fn wave3_reads_wave_ram_and_generates_signed_samples() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+        sound.handle_write(REG_SOUND3CNT_L, 1 << 7);
+        sound.handle_write(REG_WAVE_RAM, 0x00f0);
+        sound.handle_write(REG_SOUND3CNT_H, 1 << 13);
+        sound.handle_write(REG_SOUND3CNT_X, 2047 | (1 << 15));
+
+        assert!(sound.wave_active);
+        assert_eq!(sound.handle_read(REG_WAVE_RAM), 0x00f0);
+        assert_eq!(sound.handle_read(REG_SOUNDCNT_X) & 0x04, 0x04);
+        assert_eq!(sound.wave3_sample(), 112);
+
+        sound.wave_phase_cycles = 8;
+        assert_eq!(sound.wave3_sample(), -128);
     }
 
     #[test]
