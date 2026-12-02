@@ -639,16 +639,10 @@ impl SoundController {
                 }
                 self.cycles_per_sample = 512 >> resolution;
                 info!("bias - setting sample frequency to {}hz", self.sample_rate);
-                // TODO this will not affect the currently scheduled sample event
+                // IoDevices reschedules the pending sample event when this period changes.
             }
 
-            _ => {
-                // println!(
-                //     "Unimplemented write to {:x} {}",
-                //     io_addr,
-                //     io_reg_string(io_addr)
-                // );
-            }
+            _ => {}
         }
     }
 
@@ -791,8 +785,8 @@ impl SoundController {
         }
     }
 
-    /// Advance channel-1 length and envelope counters by one output sample.
-    fn advance_square1(&mut self) {
+    /// Advance PSG oscillator phases, length counters, and envelopes by one output sample.
+    fn advance_channels(&mut self) {
         if !self.mse {
             self.cycles = 0;
             self.sqr1_phase_cycles = 0;
@@ -1059,12 +1053,10 @@ fn apply_bias(sample: &mut i16, level: i16) {
     *sample = s;
 }
 
-// TODO move
 fn cbit(idx: u8, value: bool) -> u16 {
     if value { 1 << idx } else { 0 }
 }
 
-// TODO mvoe
 fn bit(idx: u8) -> u16 {
     1 << idx
 }
