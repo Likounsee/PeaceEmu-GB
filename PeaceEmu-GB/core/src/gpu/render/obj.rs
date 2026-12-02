@@ -128,6 +128,14 @@ impl Gpu {
         let half_height = bbox_h / 2;
         let screen_width = DISPLAY_WIDTH as i32;
         let iy = screen_y - (ref_y + half_height);
+        let mosaic_enabled = attrs.0.mosaic();
+        let mosaic_width = self.mosaic.obj_hsize() as i32 + 1;
+        let mosaic_height = self.mosaic.obj_vsize() as i32 + 1;
+        let sample_iy = if mosaic_enabled {
+            ((iy + half_height) / mosaic_height) * mosaic_height - half_height
+        } else {
+            iy
+        };
 
         macro_rules! render_loop {
             ($read_pixel_index_fn:ident) => {
@@ -148,8 +156,15 @@ impl Gpu {
                         continue;
                     }
 
-                    let transformed_x = (affine_matrix.pa * ix + affine_matrix.pb * iy) >> 8;
-                    let transformed_y = (affine_matrix.pc * ix + affine_matrix.pd * iy) >> 8;
+                    let sample_ix = if mosaic_enabled {
+                        ((ix + half_width) / mosaic_width) * mosaic_width - half_width
+                    } else {
+                        ix
+                    };
+                    let transformed_x =
+                        (affine_matrix.pa * sample_ix + affine_matrix.pb * sample_iy) >> 8;
+                    let transformed_y =
+                        (affine_matrix.pc * sample_ix + affine_matrix.pd * sample_iy) >> 8;
                     let texture_x = transformed_x + obj_w / 2;
                     let texture_y = transformed_y + obj_h / 2;
                     if texture_x >= 0 && texture_x < obj_w && texture_y >= 0 && texture_y < obj_h {
@@ -217,6 +232,9 @@ impl Gpu {
                 }
             }
         };
+        let mosaic_enabled = attrs.0.mosaic();
+        let mosaic_width = self.mosaic.obj_hsize() as i32 + 1;
+        let mosaic_height = self.mosaic.obj_vsize() as i32 + 1;
 
         // render the pixels
         let screen_width = DISPLAY_WIDTH as i32;
@@ -241,6 +259,10 @@ impl Gpu {
                     }
                     let mut sprite_y = screen_y - ref_y;
                     let mut sprite_x = screen_x - ref_x;
+                    if mosaic_enabled {
+                        sprite_x = (sprite_x / mosaic_width) * mosaic_width;
+                        sprite_y = (sprite_y / mosaic_height) * mosaic_height;
+                    }
                     sprite_y = if attrs.1.v_flip() {
                         obj_h - sprite_y - 1
                     } else {
