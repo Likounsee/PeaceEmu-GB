@@ -257,6 +257,42 @@ mod tests {
     }
 
     #[test]
+    fn sector_erase_only_erases_the_selected_sector() {
+        let mut flash = Flash::new(None, FlashSize::Flash64k);
+
+        unlock_and_command(&mut flash, 0xA0);
+        flash.write(0x0E00_5ABC, 0x00);
+        unlock_and_command(&mut flash, 0xA0);
+        flash.write(0x0E00_3ABC, 0x12);
+
+        // Erase command unlock sequence, followed by the sector address.
+        flash.write(COMMAND_ADDR, 0xAA);
+        flash.write(MAGIC_ADDR, 0x55);
+        flash.write(COMMAND_ADDR, 0x80);
+        flash.write(COMMAND_ADDR, 0xAA);
+        flash.write(MAGIC_ADDR, 0x55);
+        flash.write(0x0E00_5ABC, 0x30);
+
+        assert_eq!(flash.read(0x0E00_5ABC), 0xff);
+        assert_eq!(flash.read(0x0E00_3ABC), 0x12);
+    }
+
+    #[test]
+    fn chip_erase_clears_programmed_bytes() {
+        let mut flash = Flash::new(None, FlashSize::Flash64k);
+        unlock_and_command(&mut flash, 0xA0);
+        flash.write(0x0E00_0010, 0x12);
+        unlock_and_command(&mut flash, 0xA0);
+        flash.write(0x0E00_FFF0, 0x34);
+
+        unlock_and_command(&mut flash, 0x80);
+        unlock_and_command(&mut flash, 0x10);
+
+        assert_eq!(flash.read(0x0E00_0010), 0xff);
+        assert_eq!(flash.read(0x0E00_FFF0), 0xff);
+    }
+
+    #[test]
     fn invalid_commands_and_chip_id_offsets_do_not_panic() {
         let mut flash = Flash::new(None, FlashSize::Flash64k);
         unlock_and_command(&mut flash, 0x7F);
