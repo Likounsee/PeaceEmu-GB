@@ -660,6 +660,17 @@ mod haltcnt_tests {
     }
 
     #[test]
+    fn sound_bias_write_reschedules_the_next_audio_sample() {
+        let mut io = test_io_devices();
+        assert_eq!(io.scheduler.get_cycles_to_next_event(), 512);
+
+        io.write_16(0x0088, 0xc200);
+
+        assert_eq!(io.sound.sample_period(), 64);
+        assert_eq!(io.scheduler.get_cycles_to_next_event(), 64);
+    }
+
+    #[test]
     fn keycnt_readback_masks_reserved_bits() {
         let mut io = test_io_devices();
         io.write_16(0x0132, 0xffff);
