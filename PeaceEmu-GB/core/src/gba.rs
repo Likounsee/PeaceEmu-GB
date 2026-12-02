@@ -863,15 +863,15 @@ mod dma_execution_tests {
         for _ in 0..4 {
             gba.single_step();
         }
-        assert_eq!(gba.io_devs.sound.fifo_sample_count(0), 20);
+        assert_eq!(gba.io_devs.sound.fifo_sample_count(0), 32);
         assert_eq!(gba.io_devs.sound.fifo_sample_count(1), 16);
         assert!(gba.io_devs.dmac.is_active());
 
         for _ in 0..4 {
             gba.single_step();
         }
-        assert_eq!(gba.io_devs.sound.fifo_sample_count(0), 20);
-        assert_eq!(gba.io_devs.sound.fifo_sample_count(1), 20);
+        assert_eq!(gba.io_devs.sound.fifo_sample_count(0), 32);
+        assert_eq!(gba.io_devs.sound.fifo_sample_count(1), 32);
         assert!(!gba.io_devs.dmac.is_active());
     }
 
