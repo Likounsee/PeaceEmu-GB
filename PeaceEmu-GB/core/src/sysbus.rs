@@ -64,6 +64,11 @@ fn is_gamepak_rom_address(addr: Addr) -> bool {
 }
 
 #[inline]
+fn dma_channel_can_access_gamepak(channel_id: usize) -> bool {
+    channel_id == 3
+}
+
+#[inline]
 fn sram_access_cycles(byte_cycles: usize, width: MemoryAccessWidth) -> usize {
     byte_cycles
         * match width {
@@ -206,7 +211,7 @@ impl SysBus {
         access: MemoryAccess,
     ) -> u16 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
-        if is_sram_address(addr) || (channel_id != 3 && is_gamepak_rom_address(addr)) {
+        if is_sram_address(addr) || (!dma_channel_can_access_gamepak(channel_id) && is_gamepak_rom_address(addr)) {
             return self.dma_bus_value as u16;
         }
 
@@ -239,7 +244,7 @@ impl SysBus {
     #[inline]
     pub(crate) fn dma_store_16(&mut self, channel_id: usize, addr: Addr, value: u16, access: MemoryAccess) {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
-        if !is_sram_address(addr) && (channel_id == 3 || !is_gamepak_rom_address(addr)) {
+        if !is_sram_address(addr) && (dma_channel_can_access_gamepak(channel_id) || !is_gamepak_rom_address(addr)) {
             self.write_16(addr, value);
         }
     }
@@ -651,6 +656,14 @@ impl DmaNotifer for SysBus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_dma3_can_access_gamepak_rom_and_flash_windows() {
+        for channel_id in 0..3 {
+            assert!(!dma_channel_can_access_gamepak(channel_id));
+        }
+        assert!(dma_channel_can_access_gamepak(3));
+    }
 
     #[test]
     fn dma_gamepak_source_detection_covers_rom_waitstates_only() {
