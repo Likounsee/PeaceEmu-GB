@@ -680,7 +680,10 @@ mod dma_execution_tests {
         assert!(gba.io_devs.dmac.is_active());
 
         // DMA0 has priority over DMA1 when both activation events coincide.
+        // The CPU must remain stalled while either DMA request is pending.
+        let cpu_pc_before_dma = gba.cpu.pc;
         gba.single_step();
+        assert_eq!(gba.cpu.pc, cpu_pc_before_dma);
         assert_eq!(
             gba.sysbus.load_16(destination_a, MemoryAccess::NonSeq),
             0x1234
@@ -692,6 +695,7 @@ mod dma_execution_tests {
         assert!(gba.io_devs.dmac.is_active());
 
         gba.single_step();
+        assert_eq!(gba.cpu.pc, cpu_pc_before_dma);
         assert_eq!(
             gba.sysbus.load_16(destination_b, MemoryAccess::NonSeq),
             0x5678
