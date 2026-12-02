@@ -563,6 +563,12 @@ mod tests {
         dmac.channels[0].dst = REG_FIFO_A;
         dmac.channels[3].dst = REG_FIFO_A;
 
+        // FIFO notifications are matched against the destination latched on
+        // the DMA enable edge, not the software-visible destination register.
+        for channel in &mut dmac.channels {
+            channel.internal.dst_addr = channel.dst;
+        }
+
         dmac.notify_sound_fifo(REG_FIFO_A);
         assert_eq!(dmac.pending_set, 1 << 1);
 
