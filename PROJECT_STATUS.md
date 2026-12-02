@@ -1,0 +1,212 @@
+# Project Status and Complete File Inventory
+
+**Status snapshot:** 2026-12-02  
+**Repository:** https://github.com/Likounsee/PeaceEmu-GB  
+**Current direction:** GBA emulation backend for PeaceEmu, with GhostEngine as the production presentation frontend.
+
+> This document describes the repository as it exists today. Most of the emulator implementation is imported from RustBoyAdvance-NG; it must not be counted as code newly written by PeaceEmu. Presence of an implementation is not proof of full hardware accuracy or release readiness.
+
+## 1. Overall progress
+
+### Estimated project completion: 15%
+
+This is an estimate against the goal of a reliable, integrated, release-ready PeaceEmu GBA backend—not a measure of how much upstream source code already exists.
+
+| Area | Estimate | Current state |
+|---|---:|---|
+| Upstream GBA code imported | 100% | RustBoyAdvance-NG CPU, GBA core, GPU/PPU, audio, cartridge and utility crates are present. |
+| Repository cleanup and workspace layout | 90% | Root workspace and build configuration exist; CI and dependency/lockfile policy still need final hardening. |
+| Source attribution and license separation | 85% | PeaceEmu license and upstream MIT license are separate; dependency license audit remains. |
+| Backend build validation | 70% | Workspace check has passed in the latest CI attempt; the full test and debugger-feature jobs still need a clean run. |
+| Hardware accuracy and compatibility validation | 10% | Imported tests exist, but no complete verified ROM compatibility matrix or hardware-accuracy audit is recorded. |
+| PeaceEmu-owned backend API | 0% | No stable PeaceEmu API/adapter has been implemented yet. |
+| GhostEngine integration | 0% | No production integration has been completed. |
+| Release packaging and user-facing delivery | 0% | No release-ready package or validated end-to-end flow exists. |
+
+**Why only 15% overall?** The repository already contains a substantial emulator implementation, but it is upstream code. The key PeaceEmu work—auditing and validating it, defining a stable API, connecting GhostEngine, testing real games and preparing a release—has barely started. The percentage is deliberately conservative.
+
+## 2. What the code currently does
+
+### ARM7TDMI CPU crate
+
+The `arm7tdmi` crate provides the GBA's ARM7TDMI processor implementation:
+
+- ARM and Thumb instruction decoding and execution.
+- CPU registers, banked registers, CPSR/SPSR and processor modes.
+- ALU operations, barrel shifter and exception handling.
+- Memory interface and CPU bus-access abstractions.
+- Generated ARM and Thumb opcode lookup tables.
+- Optional debugger/disassembler and GDB support.
+
+### GBA system core
+
+The `rustboyadvance-core` crate assembles the machine:
+
+- Main GBA state and execution loop.
+- System bus and memory map.
+- BIOS interface, cartridge loading and save hardware.
+- DMA, interrupts, timers, keypad and I/O registers.
+- GPU/PPU emulation, video modes, backgrounds, objects, windows and blending.
+- Audio controller and audio output interface.
+- Event scheduler and cycle timing.
+- Save-state serialization and restore.
+- Optional debugger and GDB server support.
+
+The internal GPU/PPU is **emulated console hardware**, not the final desktop renderer. It must remain in this backend. GhostEngine will handle presentation of the generated frame data.
+
+### Shared utilities
+
+The `rustboyadvance-utils` crate provides shared helpers and data structures used by the CPU and GBA core.
+
+## 3. What is not complete
+
+1. Audit the imported implementation for correctness, safety, panic paths, performance and compatibility.
+2. Establish and document a PeaceEmu-owned public API for ROM loading, input, stepping, frame retrieval, audio, save data and lifecycle management.
+3. Integrate that API with GhostEngine without importing an upstream frontend.
+4. Define BIOS handling and a legally safe user-supplied BIOS workflow where required.
+5. Build a lawful, reproducible test-ROM and homebrew test suite.
+6. Verify CPU, memory, cartridge/save, GPU/PPU, audio, DMA, timer and interrupt behaviour.
+7. Test a representative set of homebrew and legally obtained games; record compatibility and known issues.
+8. Add automated regression tests and stable CI across supported platforms.
+9. Audit direct and transitive dependency licenses.
+10. Establish release packaging, documentation, versioning and support policy.
+
+## 4. Architecture decisions to preserve
+
+- RustBoyAdvance-NG is the technical base. Do not rewrite its working components without a concrete technical reason.
+- Keep the CPU, bus, memory, cartridge, GPU/PPU, audio and timing implementation in the backend.
+- GhostEngine is the production presentation frontend. Do not reintroduce SDL2, minifb, WASM, Libretro, terminal or Android frontends into this repository.
+- Do not distribute proprietary BIOS images, commercial ROMs, or assets with unclear redistribution rights.
+- Keep the upstream MIT copyright and license intact. The upstream author is credited; no official partnership or endorsement is implied.
+- The root `LICENSE` applies to original PeaceEmu material. `LICENSE-RUSTBOYADVANCE-NG` applies to the imported upstream code. Third-party dependencies retain their own licenses.
+
+## 5. Complete tracked-file inventory
+
+The inventory below lists every tracked file in the repository at the status snapshot, grouped by responsibility. Directories are not counted as files. The dependency lockfile is listed as one file; its generated package entries are not individual source files.
+
+### Repository root and automation (10 files)
+
+| File | Purpose |
+|---|---|
+| `.github/workflows/rust-ci.yml` | GitHub Actions workflow for workspace compilation, tests and debugger-feature compilation. |
+| `.gitignore` | Excludes generated build output and local files from Git. |
+| `Cargo.lock` | Pins the resolved versions of Rust dependencies for reproducible builds. |
+| `Cargo.toml` | Root Cargo workspace, crate membership and compilation profiles. |
+| `LICENSE` | License text for original PeaceEmu project material. |
+| `LICENSE-RUSTBOYADVANCE-NG` | Preserved MIT license and copyright notice for imported RustBoyAdvance-NG code. |
+| `README.md` | Main project overview, architecture, build instructions and license summary. |
+| `THIRD_PARTY_NOTICES.md` | Third-party attribution and dependency-license notes. |
+| `UPSTREAM.md` | Exact upstream source, imported scope, excluded components and adaptation history. |
+| `rust-toolchain.toml` | Selects the stable Rust toolchain. |
+
+### ARM7TDMI CPU crate (23 files)
+
+| File | Purpose |
+|---|---|
+| `PeaceEmu-GB/arm7tdmi/Cargo.toml` | Package metadata, CPU-crate dependencies and optional debugger feature. |
+| `PeaceEmu-GB/arm7tdmi/build.rs` | Generates ARM and Thumb instruction lookup tables at build time. |
+| `PeaceEmu-GB/arm7tdmi/src/alu.rs` | ALU opcodes, operand decoding, barrel shifting and arithmetic/logical helpers. |
+| `PeaceEmu-GB/arm7tdmi/src/arm/disass.rs` | ARM instruction disassembly support for debugging. |
+| `PeaceEmu-GB/arm7tdmi/src/arm/exec.rs` | Execution handlers for ARM instructions. |
+| `PeaceEmu-GB/arm7tdmi/src/arm/mod.rs` | ARM instruction formats, decoding and instruction representation. |
+| `PeaceEmu-GB/arm7tdmi/src/cpu.rs` | Main ARM7TDMI CPU state, registers, pipeline, stepping and instruction dispatch. |
+| `PeaceEmu-GB/arm7tdmi/src/disass.rs` | Shared CPU disassembly support. |
+| `PeaceEmu-GB/arm7tdmi/src/exception.rs` | CPU exception vectors, mode changes and IRQ/FIQ handling. |
+| `PeaceEmu-GB/arm7tdmi/src/gdb/breakpoints.rs` | GDB breakpoint support. |
+| `PeaceEmu-GB/arm7tdmi/src/gdb/mod.rs` | GDB stub integration for the CPU crate. |
+| `PeaceEmu-GB/arm7tdmi/src/gdb/target.rs` | GDB target implementation and CPU register/memory access. |
+| `PeaceEmu-GB/arm7tdmi/src/lib.rs` | CPU crate module exports, shared types, instruction decoder trait and CPU modes. |
+| `PeaceEmu-GB/arm7tdmi/src/memory.rs` | CPU memory interface, bus access types and memory access abstractions. |
+| `PeaceEmu-GB/arm7tdmi/src/psr.rs` | Program Status Register (CPSR/SPSR) representation and flag/mode accessors. |
+| `PeaceEmu-GB/arm7tdmi/src/simple_memory.rs` | Simple byte-array memory implementation used by tests and examples. |
+| `PeaceEmu-GB/arm7tdmi/src/thumb/disass.rs` | Thumb instruction disassembly support. |
+| `PeaceEmu-GB/arm7tdmi/src/thumb/exec.rs` | Execution handlers for Thumb instructions. |
+| `PeaceEmu-GB/arm7tdmi/src/thumb/mod.rs` | Thumb instruction formats, decoding and instruction representation. |
+
+### GBA system core crate (43 files)
+
+| File | Purpose |
+|---|---|
+| `PeaceEmu-GB/core/Cargo.toml` | GBA-core package metadata, dependencies and optional debugger feature. |
+| `PeaceEmu-GB/core/overrides.yaml` | Per-game compatibility override configuration. |
+| `PeaceEmu-GB/core/src/bios.rs` | GBA BIOS abstraction and BIOS memory access. |
+| `PeaceEmu-GB/core/src/cartridge/backup/backup_file.rs` | Persistence and file handling for cartridge backup/save data. |
+| `PeaceEmu-GB/core/src/cartridge/backup/eeprom.rs` | EEPROM save-device emulation. |
+| `PeaceEmu-GB/core/src/cartridge/backup/flash.rs` | Flash save-device emulation. |
+| `PeaceEmu-GB/core/src/cartridge/backup/mod.rs` | Shared backup-memory/save-device definitions. |
+| `PeaceEmu-GB/core/src/cartridge/builder.rs` | Cartridge construction and Game Pak configuration. |
+| `PeaceEmu-GB/core/src/cartridge/gpio.rs` | Cartridge GPIO interface and peripheral signals. |
+| `PeaceEmu-GB/core/src/cartridge/header.rs` | GBA ROM header parsing and metadata. |
+| `PeaceEmu-GB/core/src/cartridge/loader.rs` | ROM input loading and cartridge initialization. |
+| `PeaceEmu-GB/core/src/cartridge/mod.rs` | Cartridge model, Game Pak interfaces and module exports. |
+| `PeaceEmu-GB/core/src/cartridge/rtc.rs` | Cartridge real-time clock emulation. |
+| `PeaceEmu-GB/core/src/debugger/command.rs` | Debugger command definitions and command execution. |
+| `PeaceEmu-GB/core/src/debugger/mod.rs` | Interactive debugger implementation and public debugger API. |
+| `PeaceEmu-GB/core/src/debugger/palette_view.rs` | Debugger palette inspection view. |
+| `PeaceEmu-GB/core/src/debugger/parser.rs` | Debugger command parsing. |
+| `PeaceEmu-GB/core/src/debugger/tile_view.rs` | Debugger tile inspection view. |
+| `PeaceEmu-GB/core/src/dma.rs` | DMA channels, transfer scheduling and DMA notifications. |
+| `PeaceEmu-GB/core/src/gba.rs` | Top-level Game Boy Advance machine, execution loop, save states, frame stepping and debugger hooks. |
+| `PeaceEmu-GB/core/src/gdb_support.rs` | GDB server integration for the complete GBA machine. |
+| `PeaceEmu-GB/core/src/gdb_support/event_loop.rs` | GDB server event-loop handling. |
+| `PeaceEmu-GB/core/src/gdb_support/gdb_thread.rs` | GDB server thread lifecycle and request handling. |
+| `PeaceEmu-GB/core/src/gdb_support/memory_map.rs` | GDB-visible memory map description. |
+| `PeaceEmu-GB/core/src/gdb_support/target.rs` | GDB target interface for the emulated GBA. |
+| `PeaceEmu-GB/core/src/gpu/layer.rs` | Background/object layer pixel composition helpers. |
+| `PeaceEmu-GB/core/src/gpu/mod.rs` | GPU/PPU state, video timing, registers, VRAM/palette/OAM access and frame generation. |
+| `PeaceEmu-GB/core/src/gpu/mosaic.rs` | Mosaic effect register and pixel-processing support. |
+| `PeaceEmu-GB/core/src/gpu/regs.rs` | Display, background, window and blending register definitions. |
+| `PeaceEmu-GB/core/src/gpu/render.rs` | Internal GPU renderer module declarations and viewport helpers. |
+| `PeaceEmu-GB/core/src/gpu/render/bitmap.rs` | Bitmap video mode rendering. |
+| `PeaceEmu-GB/core/src/gpu/render/obj.rs` | Sprite/object rendering. |
+| `PeaceEmu-GB/core/src/gpu/render/text.rs` | Tile-based text background rendering. |
+| `PeaceEmu-GB/core/src/gpu/rgb15.rs` | GBA 15-bit color representation and conversion helpers. |
+| `PeaceEmu-GB/core/src/gpu/sfx.rs` | GPU pixel effects, blending and related special effects. |
+| `PeaceEmu-GB/core/src/gpu/window.rs` | Window regions and layer visibility flags. |
+| `PeaceEmu-GB/core/src/interrupt.rs` | Interrupt flags, controller and interrupt signalling. |
+| `PeaceEmu-GB/core/src/iodev.rs` | GBA I/O registers and integration of hardware devices. |
+| `PeaceEmu-GB/core/src/keypad.rs` | Keypad input register and button-state handling. |
+| `PeaceEmu-GB/core/src/lib.rs` | GBA-core public API, module wiring, error types and prelude exports. |
+| `PeaceEmu-GB/core/src/mgba_debug.rs` | mGBA-compatible debug output support. |
+| `PeaceEmu-GB/core/src/overrides.rs` | Parsing and applying per-game compatibility overrides. |
+| `PeaceEmu-GB/core/src/sched.rs` | Cycle/event scheduler coordinating CPU, GPU, DMA, timers and audio. |
+| `PeaceEmu-GB/core/src/sound/dsp.rs` | Audio digital signal processing helpers. |
+| `PeaceEmu-GB/core/src/sound/fifo.rs` | Audio FIFO buffers used by GBA sound channels. |
+| `PeaceEmu-GB/core/src/sound/interface.rs` | Audio output interfaces and null/simple audio backends. |
+| `PeaceEmu-GB/core/src/sound/mod.rs` | GBA audio processing unit and sound-channel controller. |
+| `PeaceEmu-GB/core/src/sysbus.rs` | System memory map, bus routing, wait states and memory access timing. |
+| `PeaceEmu-GB/core/src/timer.rs` | Hardware timers, prescalers, overflow and timer interrupts. |
+
+### Shared utilities crate (4 files)
+
+| File | Purpose |
+|---|---|
+| `PeaceEmu-GB/utils/Cargo.toml` | Shared utilities package metadata and dependencies. |
+| `PeaceEmu-GB/utils/src/elf.rs` | ELF parsing/loading helpers used by debugging support. |
+| `PeaceEmu-GB/utils/src/lib.rs` | Shared utility types, pointer wrappers, file helpers and common macros. |
+
+**Inventory total: 80 files.** This count is the number of tracked files described in the tables above; directories are not included.
+
+## 6. Build and CI status
+
+The CI workflow runs:
+
+1. `cargo check --workspace`
+2. `cargo test --workspace`
+3. `cargo check -p rustboyadvance-core --features debugger`
+
+The previous CI attempt exposed a malformed Rust documentation fence in `arm7tdmi/src/memory.rs`. That documentation example was restored and fenced as ignored code. A new CI run was triggered for the fix; its final result must be checked before claiming the repository is green.
+
+Workflow: https://github.com/Likounsee/PeaceEmu-GB/actions
+
+## 7. Recommended development order
+
+1. Get a clean CI run and stabilize the root workspace/lockfile.
+2. Audit the upstream core and document known limitations without rewriting it unnecessarily.
+3. Define the PeaceEmu backend API and lifecycle.
+4. Add legal test ROM/homebrew fixtures and automated regression coverage.
+5. Integrate the backend with GhostEngine's frame, input and audio interfaces.
+6. Verify save/load, timing, audio and video against real test cases.
+7. Complete dependency-license review and release packaging.
+
+Update this document whenever repository structure, implementation status or integration progress materially changes.
