@@ -68,7 +68,7 @@ impl DmaChannel {
 
     pub fn write_src_high(&mut self, high: u16) {
         let src = self.src;
-        let high = ((high as u32) << 16) & dma_address_mask(self.id);
+        let high = ((high as u32) << 16) & dma_source_address_mask(self.id);
         self.src = (src & 0xffff) | high;
     }
 
@@ -79,7 +79,7 @@ impl DmaChannel {
 
     pub fn write_dst_high(&mut self, high: u16) {
         let dst = self.dst;
-        let high = ((high as u32) << 16) & dma_address_mask(self.id);
+        let high = ((high as u32) << 16) & dma_destination_address_mask(self.id);
         self.dst = (dst & 0xffff) | high;
     }
 
@@ -105,8 +105,8 @@ impl DmaChannel {
             }
             self.running = true;
             start_immediately = timing == 0;
-            self.internal.src_addr = self.src & dma_address_mask(self.id);
-            self.internal.dst_addr = self.dst & dma_address_mask(self.id);
+            self.internal.src_addr = self.src & dma_source_address_mask(self.id);
+            self.internal.dst_addr = self.dst & dma_destination_address_mask(self.id);
             self.internal.count = self.wc;
             self.fifo_mode = timing == 3
                 && ctrl.repeat()
@@ -146,7 +146,7 @@ impl DmaChannel {
         if self.fifo_mode {
             let value = sb.dma_load_32(self.id, self.internal.src_addr & !3, access);
             sb.dma_store_32(self.id, self.internal.dst_addr & !3, value, access);
-            self.internal.src_addr = self.internal.src_addr.wrapping_add(4) & dma_address_mask(self.id);
+            self.internal.src_addr = self.internal.src_addr.wrapping_add(4) & dma_source_address_mask(self.id);
         } else {
             let src_adj = dma_address_delta(self.ctrl.src_adj(), word_size, false);
             let dst_adj = dma_address_delta(self.ctrl.dst_adj(), word_size, true);
@@ -157,8 +157,8 @@ impl DmaChannel {
                 let value = sb.dma_load_16(self.id, self.internal.src_addr & !1, access);
                 sb.dma_store_16(self.id, self.internal.dst_addr & !1, value, access);
             }
-            self.internal.src_addr = self.internal.src_addr.wrapping_add(src_adj) & dma_address_mask(self.id);
-            self.internal.dst_addr = self.internal.dst_addr.wrapping_add(dst_adj) & dma_address_mask(self.id);
+            self.internal.src_addr = self.internal.src_addr.wrapping_add(src_adj) & dma_source_address_mask(self.id);
+            self.internal.dst_addr = self.internal.dst_addr.wrapping_add(dst_adj) & dma_destination_address_mask(self.id);
         }
 
         self.internal.sequential = true;
@@ -183,13 +183,23 @@ impl DmaChannel {
 }
 
 
-/// DMA0 exposes a 27-bit address bus; DMA1-3 expose 28 address bits.
+/// DMA0 source addresses and DMA0-2 destinations use the 27-bit internal bus.
 #[inline]
-fn dma_address_mask(channel_id: usize) -> u32 {
+fn dma_source_address_mask(channel_id: usize) -> u32 {
     if channel_id == 0 {
         0x07ff_ffff
     } else {
         0x0fff_ffff
+    }
+}
+
+/// DMA3 alone has a 28-bit destination path into the Game Pak address space.
+#[inline]
+fn dma_destination_address_mask(channel_id: usize) -> u32 {
+    if channel_id == 3 {
+        0x0fff_ffff
+    } else {
+        0x07ff_ffff
     }
 }
 
@@ -399,25 +409,39 @@ mod tests {
     }
 
     #[test]
-    fn dma1_to_dma3_source_and_destination_registers_are_limited_to_28_bits() {
-        for channel_id in 1..4 {
+    fn dma1_and_dma2_have_28_bit_sources_and_27_bit_destinations() {
+        for channel_id in 1..3 {
             let mut channel = DmaChannel::new(channel_id, interrupt_flags());
             channel.write_src_high(0xffff);
             channel.write_dst_high(0xffff);
 
             assert_eq!(channel.src, 0x0fff_0000);
-            assert_eq!(channel.dst, 0x0fff_0000);
+            assert_eq!(channel.dst, 0x07ff_0000);
         }
     }
 
     #[test]
-    fn dma_address_mask_matches_each_channel_bus_width() {
-        assert_eq!(dma_address_mask(0), 0x07ff_ffff);
-        for channel_id in 1..4 {
-            assert_eq!(dma_address_mask(channel_id), 0x0fff_ffff);
+    fn dma3_source_and_destination_registers_are_limited_to_28_bits() {
+        let mut channel = DmaChannel::new(3, interrupt_flags());
+        channel.write_src_high(0xffff);
+        channel.write_dst_high(0xffff);
+
+        assert_eq!(channel.src, 0x0fff_0000);
+        assert_eq!(channel.dst, 0x0fff_0000);
+    }
+
+    #[test]
+    fn dma_address_masks_match_each_channel_bus_width() {
+        for channel_id in 0..4 {
+            let source_mask = if channel_id == 0 { 0x07ff_ffff } else { 0x0fff_ffff };
+            let destination_mask = if channel_id == 3 { 0x0fff_ffff } else { 0x07ff_ffff };
+            assert_eq!(dma_source_address_mask(channel_id), source_mask);
+            assert_eq!(dma_destination_address_mask(channel_id), destination_mask);
         }
-        assert_eq!(0x07ff_fffeu32.wrapping_add(4) & dma_address_mask(0), 2);
-        assert_eq!(0x0fff_fffeu32.wrapping_add(4) & dma_address_mask(3), 2);
+        assert_eq!(0x07ff_fffeu32.wrapping_add(4) & dma_source_address_mask(0), 2);
+        assert_eq!(0x07ff_fffeu32.wrapping_add(4) & dma_destination_address_mask(2), 2);
+        assert_eq!(0x0fff_fffeu32.wrapping_add(4) & dma_source_address_mask(1), 2);
+        assert_eq!(0x0fff_fffeu32.wrapping_add(4) & dma_destination_address_mask(3), 2);
     }
 
     #[test]
