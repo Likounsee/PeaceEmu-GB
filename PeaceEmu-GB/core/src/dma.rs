@@ -360,7 +360,7 @@ impl DmaController {
         for i in 1..=2 {
             if self.channels[i].ctrl.is_enabled()
                 && self.channels[i].running
-                && self.channels[i].ctrl.timing() == 3
+                && self.channels[i].fifo_mode
                 && self.channels[i].dst & !3 == fifo_addr
             {
                 self.queue_channel(i);
@@ -557,6 +557,8 @@ mod tests {
 
         dmac.channels[1].dst = REG_FIFO_A;
         dmac.channels[2].dst = REG_FIFO_B;
+        dmac.channels[1].fifo_mode = true;
+        dmac.channels[2].fifo_mode = true;
         dmac.channels[0].dst = REG_FIFO_A;
         dmac.channels[3].dst = REG_FIFO_A;
 
@@ -582,6 +584,21 @@ mod tests {
             assert_eq!(dmac.pending_set, 1 << 1, "low address bits {low_bits}");
             assert_eq!(dmac.channels[1].internal.remaining, 4);
         }
+    }
+
+    #[test]
+    fn sound_fifo_notification_rejects_non_repeating_special_dma() {
+        let mut dmac = DmaController::new(interrupt_flags());
+        let mut sched = Scheduler::new();
+
+        dmac.channels[1].dst = REG_FIFO_A;
+        // Special timing and FIFO destination are insufficient: sound DMA
+        // requires repeat mode to remain armed for subsequent FIFO requests.
+        dmac.write_16(1, 10, (1 << 15) | (3 << 12), &mut sched);
+
+        assert!(!dmac.channels[1].fifo_mode);
+        dmac.notify_sound_fifo(REG_FIFO_A);
+        assert_eq!(dmac.pending_set, 0);
     }
 
     #[test]
