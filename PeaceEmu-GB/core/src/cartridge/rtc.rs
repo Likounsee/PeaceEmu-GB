@@ -10,7 +10,7 @@ use std::cmp;
 
 use super::gpio::{GpioDevice, GpioDirection, GpioState};
 
-fn encode_hour(local: DateTime<Local>, mode_24h: bool) -> u8 {
+fn encode_hour(local: &DateTime<Local>, mode_24h: bool) -> u8 {
     let (is_pm, hour12) = local.hour12();
     let hour = if mode_24h {
         local.hour()
@@ -255,7 +255,7 @@ impl Rtc {
                 self.internal_buffer[1] = num2bcd(local.month() as u8);
                 self.internal_buffer[2] = num2bcd(local.day() as u8);
                 self.internal_buffer[3] = encode_weekday(local.weekday());
-                self.internal_buffer[4] = encode_hour(local, self.status.mode_24h());
+                self.internal_buffer[4] = encode_hour(&local, self.status.mode_24h());
                 self.internal_buffer[5] = num2bcd(local.minute() as u8);
                 self.internal_buffer[6] = num2bcd(local.second() as u8);
             }
