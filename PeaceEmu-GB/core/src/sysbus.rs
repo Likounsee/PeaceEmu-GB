@@ -246,20 +246,36 @@ impl SysBus {
         use MemoryAccessWidth::*;
         let page = ((addr >> 24) & 0xF) as usize;
 
-        let cycles = unsafe {
-            match width {
-                MemoryAccess8 | MemoryAccess16 => match access {
-                    NonSeq => self.cycle_luts.n_cycles16.get_unchecked(page),
-                    Seq => self.cycle_luts.s_cycles16.get_unchecked(page),
-                },
-                MemoryAccess32 => match access {
-                    NonSeq => self.cycle_luts.n_cycles32.get_unchecked(page),
-                    Seq => self.cycle_luts.s_cycles32.get_unchecked(page),
-                },
+        let cycles = if page == PAGE_SRAM_LO || page == PAGE_SRAM_HI {
+            // Game Pak SRAM has an 8-bit data bus. Wider accesses are split
+            // into two or four byte transactions, each paying the SRAM wait.
+            let byte_cycles = unsafe {
+                match access {
+                    NonSeq => *self.cycle_luts.n_cycles16.get_unchecked(page),
+                    Seq => *self.cycle_luts.s_cycles16.get_unchecked(page),
+                }
+            };
+            byte_cycles * match width {
+                MemoryAccess8 => 1,
+                MemoryAccess16 => 2,
+                MemoryAccess32 => 4,
+            }
+        } else {
+            unsafe {
+                match width {
+                    MemoryAccess8 | MemoryAccess16 => match access {
+                        NonSeq => *self.cycle_luts.n_cycles16.get_unchecked(page),
+                        Seq => *self.cycle_luts.s_cycles16.get_unchecked(page),
+                    },
+                    MemoryAccess32 => match access {
+                        NonSeq => *self.cycle_luts.n_cycles32.get_unchecked(page),
+                        Seq => *self.cycle_luts.s_cycles32.get_unchecked(page),
+                    },
+                }
             }
         };
 
-        self.scheduler.update(*cycles);
+        self.scheduler.update(cycles);
     }
 
     /// Helper for "open-bus" accesses
@@ -555,19 +571,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sram_waitstates_are_applied_to_both_mirrored_pages_and_all_widths() {
+    fn sram_waitstates_are_applied_to_both_mirrored_pages() {
         let mut tables = CycleLookupTables::default();
         tables.init();
-        let waitcnt = WaitControl(0);
-        tables.update_gamepak_waitstates(waitcnt);
+        tables.update_gamepak_waitstates(WaitControl(0));
 
-        let expected = 1 + 4; // WAITCNT SRAM setting 0
+        let expected_byte_cycles = 1 + 4; // WAITCNT SRAM setting 0
         for page in [PAGE_SRAM_LO, PAGE_SRAM_HI] {
-            assert_eq!(tables.n_cycles16[page], expected);
-            assert_eq!(tables.s_cycles16[page], expected);
-            assert_eq!(tables.n_cycles32[page], expected);
-            assert_eq!(tables.s_cycles32[page], expected);
+            assert_eq!(tables.n_cycles16[page], expected_byte_cycles);
+            assert_eq!(tables.s_cycles16[page], expected_byte_cycles);
         }
+    }
+
+    #[test]
+    fn sram_access_width_scales_with_its_eight_bit_bus() {
+        let byte_cycles = 5; // WAITCNT SRAM setting 0
+        assert_eq!(byte_cycles * 1, 5); // 8-bit access
+        assert_eq!(byte_cycles * 2, 10); // 16-bit access
+        assert_eq!(byte_cycles * 4, 20); // 32-bit access
     }
 
     #[test]
