@@ -10,7 +10,7 @@ The project will use [RustBoyAdvance-NG](https://github.com/michelhe/rustboyadva
 
 We are not claiming authorship of the upstream emulator. PeaceEmu-GB will be a maintained integration and improvement of that codebase, with clear attribution and a record of upstream-derived components.
 
-**Migration status:** this repository has been cleaned to establish the new direction. The upstream emulator code has not yet been imported into this clean baseline.
+**Migration status:** the upstream RustBoyAdvance-NG core has been imported under [`PCMUGB/`](PCMUGB/). The imported upstream revision and the exact scope of the cleanup are documented in [`PCMUGB/UPSTREAM.md`](PCMUGB/UPSTREAM.md).
 
 ## Project approach
 
@@ -45,12 +45,11 @@ The emulator core must remain independent of GhostEngine's rendering and UI impl
 
 ## Development priorities
 
-1. Import the upstream core and ARM7TDMI implementation as a coherent, traceable baseline.
-2. Remove frontend-only dependencies and isolate the backend API.
-3. Build and test the imported baseline on the selected Rust toolchain.
-4. Establish regression tests and compare behavior against upstream.
-5. Integrate GhostEngine through the backend API.
-6. Improve hardware accuracy, compatibility, performance and diagnostics without regressing upstream behavior.
+1. Build and test the imported core in isolation.
+2. Audit dependency licenses and the upstream test-suite assets.
+3. Create a PeaceEmu-owned adapter/API for GhostEngine.
+4. Integrate GhostEngine without importing upstream frontends.
+5. Improve hardware accuracy, compatibility, performance and diagnostics without regressing upstream behavior.
 
 The Rust edition and minimum supported Rust version will follow the requirements of the selected upstream revision. The project is not constrained to its former Rust 1.78 / Edition 2021 setup.
 
