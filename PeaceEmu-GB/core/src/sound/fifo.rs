@@ -50,3 +50,71 @@ impl SoundFifo {
         self.count = 0;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fifo_preserves_order_across_ring_buffer_wraparound() {
+        let mut fifo = SoundFifo::new();
+
+        for value in 0..SOUND_FIFO_CAPACITY as i8 {
+            fifo.write(value);
+        }
+        for expected in 0..16i8 {
+            assert_eq!(fifo.read(), expected);
+        }
+        for value in 32..48i8 {
+            fifo.write(value);
+        }
+
+        assert_eq!(fifo.count(), SOUND_FIFO_CAPACITY);
+        for expected in 16..32i8 {
+            assert_eq!(fifo.read(), expected);
+        }
+        for expected in 32..48i8 {
+            assert_eq!(fifo.read(), expected);
+        }
+        assert_eq!(fifo.count(), 0);
+    }
+
+    #[test]
+    fn fifo_drops_writes_when_full_without_corrupting_existing_data() {
+        let mut fifo = SoundFifo::new();
+
+        for value in 0..SOUND_FIFO_CAPACITY as i8 {
+            fifo.write(value);
+        }
+        fifo.write(99);
+
+        assert_eq!(fifo.count(), SOUND_FIFO_CAPACITY);
+        for expected in 0..SOUND_FIFO_CAPACITY as i8 {
+            assert_eq!(fifo.read(), expected);
+        }
+        assert_eq!(fifo.read(), 0);
+    }
+
+    #[test]
+    fn fifo_reset_discards_queued_samples_and_restarts_indices() {
+        let mut fifo = SoundFifo::new();
+        fifo.write(10);
+        fifo.write(11);
+        fifo.reset();
+
+        assert_eq!(fifo.count(), 0);
+        assert_eq!(fifo.read(), 0);
+
+        fifo.write(42);
+        assert_eq!(fifo.read(), 42);
+        assert_eq!(fifo.count(), 0);
+    }
+
+    #[test]
+    fn empty_fifo_reads_silence() {
+        let mut fifo = SoundFifo::new();
+
+        assert_eq!(fifo.read(), 0);
+        assert_eq!(fifo.count(), 0);
+    }
+}
