@@ -12,6 +12,7 @@ use super::dma::DmaController;
 use super::gpu::*;
 use super::interrupt::*;
 use super::iodev::*;
+use super::keypad;
 use super::sched::{EventType, Scheduler, SchedulerConnect, SharedScheduler};
 use super::sound::SoundController;
 use super::sysbus::SysBus;
@@ -303,10 +304,34 @@ impl GameBoyAdvance {
 
     #[inline]
     fn get_bus_master(&mut self) -> Option<BusMaster> {
+        if matches!(self.io_devs.haltcnt, HaltState::Stop(_)) {
+            return None;
+        }
         match (self.io_devs.dmac.is_active(), self.io_devs.haltcnt) {
             (true, _) => Some(BusMaster::Dma),
             (false, HaltState::Running) => Some(BusMaster::Cpu),
-            (false, HaltState::Halt) => None,
+            (false, HaltState::Halt | HaltState::Stop(_)) => None,
+        }
+    }
+
+    /// Check whether a new KEYCNT condition cancels STOP mode. The system
+    /// scheduler is deliberately left untouched while STOP is active, so LCD,
+    /// timers, DMA and audio clocks remain frozen.
+    fn check_stop_wakeup(&mut self, previous_keyinput: u16) -> bool {
+        let current_keyinput = self.io_devs.keyinput & 0x03ff;
+        let keycnt = self.io_devs.keycnt;
+        let keypad_irq_enabled = keycnt & (1 << 14) != 0
+            && self.io_devs.intc.interrupt_enable.0 & (1 << Interrupt::Keypad as u16) != 0;
+        let condition_rose = !keypad::irq_condition(previous_keyinput, keycnt)
+            && keypad::irq_condition(current_keyinput, keycnt);
+
+        if keypad_irq_enabled && condition_rose {
+            signal_irq(&self.io_devs.intc.interrupt_flags, Interrupt::Keypad);
+            self.io_devs.haltcnt = HaltState::Running;
+            true
+        } else {
+            self.io_devs.haltcnt = HaltState::Stop(current_keyinput);
+            false
         }
     }
 
@@ -319,15 +344,20 @@ impl GameBoyAdvance {
         match self.get_bus_master() {
             Some(BusMaster::Dma) => self.dma_step(),
             Some(BusMaster::Cpu) => self.cpu_step(),
-            None => {
-                // Halt mode - system is in a low-power mode, only (IE and IF) can release CPU from this state.
-                if self.io_devs.intc.irq_pending() {
-                    self.cpu_interrupt();
-                } else {
-                    // Fast-forward to next pending HW event so we don't waste time idle-looping when we know the only way
-                    // To get out of Halt mode is through an interrupt.
-                    self.scheduler.fast_forward_to_next();
+            None => match self.io_devs.haltcnt {
+                HaltState::Halt => {
+                    // Halt mode keeps hardware clocks running; only a pending enabled IRQ
+                    // releases the CPU.
+                    if self.io_devs.intc.irq_pending() {
+                        self.cpu_interrupt();
+                    } else {
+                        self.scheduler.fast_forward_to_next();
+                    }
                 }
+                HaltState::Stop(_) => {
+                    // STOP is handled at frame boundaries and freezes every hardware clock.
+                }
+                HaltState::Running => unreachable!("running CPU must have a bus master"),
             }
         }
     }
@@ -336,6 +366,12 @@ impl GameBoyAdvance {
     /// @return number of cycle actually ran
     #[inline]
     pub(super) fn run<const CHECK_BREAKPOINTS: bool>(&mut self, cycles_to_run: usize) -> usize {
+        if let HaltState::Stop(previous_keyinput) = self.io_devs.haltcnt
+            && !self.check_stop_wakeup(previous_keyinput)
+        {
+            return cycles_to_run;
+        }
+
         let start_time = self.scheduler.timestamp();
         let end_time = start_time + cycles_to_run;
 
@@ -351,6 +387,12 @@ impl GameBoyAdvance {
                 < unsafe { self.scheduler.timestamp_of_next_event_unchecked() }
             {
                 self.single_step();
+                if let HaltState::Stop(previous_keyinput) = self.io_devs.haltcnt {
+                    self.scheduler.cancel_pending(EventType::RunLimitReached);
+                    if !self.check_stop_wakeup(previous_keyinput) {
+                        return cycles_to_run;
+                    }
+                }
                 if CHECK_BREAKPOINTS
                     && let Some(bp) = self.cpu.check_breakpoint()
                 {
