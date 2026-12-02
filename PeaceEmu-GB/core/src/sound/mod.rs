@@ -141,7 +141,7 @@ impl SoundController {
         //     value
         // );
         match io_addr {
-            REG_SOUNDCNT_X => cbit(7, self.mse),
+            REG_SOUNDCNT_X => cbit(7, self.mse) | cbit(0, self.sqr1_cur_vol <= 15),
             REG_SOUNDCNT_L => {
                 self.left_volume as u16
                     | (self.right_volume as u16) << 4
@@ -489,6 +489,21 @@ mod dma_fifo_trigger_tests {
         // DMA1: enabled, repeat, special timing (sound FIFO).
         dmac.write_16(1, 10, (1 << 15) | (1 << 9) | (3 << 12), &mut scheduler);
         dmac
+    }
+
+    #[test]
+    fn sound_status_reports_channel1_trigger_and_master_enable() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+
+        assert_eq!(sound.handle_read(REG_SOUNDCNT_X) & 0x81, 0);
+        sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+        sound.handle_write(REG_SOUND1CNT_H, 0); // Initial volume zero is still a valid trigger.
+        sound.handle_write(REG_SOUND1CNT_X, 1 << 15);
+        assert_eq!(sound.handle_read(REG_SOUNDCNT_X) & 0x81, 0x81);
+
+        sound.handle_write(REG_SOUNDCNT_X, 0);
+        assert_eq!(sound.handle_read(REG_SOUNDCNT_X) & 0x81, 0);
     }
 
     #[test]
