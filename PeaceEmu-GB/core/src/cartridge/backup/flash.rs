@@ -124,9 +124,8 @@ impl Flash {
             }
             (COMMAND_ADDR, FlashCommand::EraseEntireChip) => {
                 if self.mode == FlashMode::Erase {
-                    for i in 0..self.size {
-                        self.memory.write(i, 0xff);
-                    }
+                    self.memory.bytes_mut().fill(0xff);
+                    self.memory.flush();
                 } else {
                     log::warn!("[FLASH] ignored chip erase outside erase mode");
                 }
@@ -135,9 +134,9 @@ impl Flash {
             (address, FlashCommand::EraseSector) if (0x0E00_0000..=0x0E00_FFFF).contains(&address) => {
                 if self.mode == FlashMode::Erase {
                     let sector_offset = self.flash_offset((address & 0xf000) as usize);
-                    for i in 0..SECTOR_SIZE {
-                        self.memory.write(sector_offset + i, 0xff);
-                    }
+                    let sector_end = (sector_offset + SECTOR_SIZE).min(self.size);
+                    self.memory.bytes_mut()[sector_offset..sector_end].fill(0xff);
+                    self.memory.flush();
                 } else {
                     log::warn!("[FLASH] ignored sector erase outside erase mode");
                 }
