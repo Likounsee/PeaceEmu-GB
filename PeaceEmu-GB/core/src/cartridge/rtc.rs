@@ -261,7 +261,7 @@ impl Rtc {
             }
             RegisterKind::Time => {
                 let local: DateTime<Local> = Local::now();
-                self.internal_buffer[0] = encode_hour(local, self.status.mode_24h());
+                self.internal_buffer[0] = encode_hour(&local, self.status.mode_24h());
                 self.internal_buffer[1] = num2bcd(local.minute() as u8);
                 self.internal_buffer[2] = num2bcd(local.second() as u8);
             }
