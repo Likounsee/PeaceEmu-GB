@@ -487,7 +487,7 @@ impl SoundController {
                 self.sqr1_sweep_negate = negate;
                 self.sqr1_sweep_time = value.bit_range(4..7) as usize;
                 self.sqr1_sweep_enabled =
-                    self.sqr1_sweep_time != 0 || self.sqr1_sweep_shift != 0;
+                    self.sqr1_sweep_time != 0;
             }
 
             REG_SOUND1CNT_H => {
@@ -509,7 +509,8 @@ impl SoundController {
                     self.sqr1_sweep_enabled =
                         self.sqr1_sweep_time != 0 || self.sqr1_sweep_shift != 0;
                     self.sqr1_cur_vol = self.sqr1_initial_vol;
-                    if self.sqr1_sweep_shift != 0
+                    if self.sqr1_sweep_enabled
+                        && self.sqr1_sweep_shift != 0
                         && self.calculate_sweep_frequency(self.sqr1_sweep_shadow).is_none()
                     {
                         self.sqr1_cur_vol = 16;
@@ -830,11 +831,7 @@ impl SoundController {
         }
 
         if self.sqr1_sweep_enabled && self.sqr1_cur_vol <= 15 {
-            let sweep_period = (if self.sqr1_sweep_time == 0 {
-                8
-            } else {
-                self.sqr1_sweep_time
-            }) * 131_072;
+            let sweep_period = self.sqr1_sweep_time * 131_072;
             self.sqr1_sweep_cycles =
                 self.sqr1_sweep_cycles.wrapping_add(self.cycles_per_sample);
             while self.sqr1_sweep_cycles >= sweep_period {
@@ -1254,6 +1251,25 @@ mod dma_fifo_trigger_tests {
         sound.advance_square1();
         assert_eq!(sound.sqr1_rate, 500);
         assert!(sound.sqr1_sweep_negate_used);
+    }
+
+    #[test]
+    fn square1_sweep_time_zero_disables_frequency_updates() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.sqr1_cur_vol = 15;
+        sound.sqr1_rate = 800;
+        sound.sqr1_sweep_shadow = 800;
+        sound.sqr1_sweep_time = 0;
+        sound.sqr1_sweep_shift = 1;
+        sound.sqr1_sweep_enabled = false;
+        sound.cycles_per_sample = 131_072;
+
+        sound.advance_square1();
+
+        assert_eq!(sound.sqr1_rate, 800);
+        assert_eq!(sound.sqr1_cur_vol, 15);
     }
 
     #[test]
