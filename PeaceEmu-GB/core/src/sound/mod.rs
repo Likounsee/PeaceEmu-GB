@@ -123,7 +123,7 @@ impl SoundController {
             sqr1_step_time: 0,
             sqr1_step_increase: false,
             sqr1_initial_vol: 0,
-            sqr1_cur_vol: 0,
+            sqr1_cur_vol: 16,
             sound_bias: 0x200,
             sample_rate: 32_768f32,
             dma_sound: [Default::default(), Default::default()],
@@ -212,7 +212,7 @@ impl SoundController {
                 self.sqr1_step_time = 0;
                 self.sqr1_step_increase = false;
                 self.sqr1_initial_vol = 0;
-                self.sqr1_cur_vol = 0;
+                self.sqr1_cur_vol = 16;
                 self.dma_sound = [Default::default(), Default::default()];
             }
 
@@ -314,7 +314,7 @@ impl SoundController {
     /// The hardware timer advances through eight duty steps at 16 CPU cycles
     /// per (2048 - frequency) unit.
     fn square1_sample(&self) -> i16 {
-        if !self.mse || self.sqr1_cur_vol == 0 || self.sqr1_rate >= 2048 {
+        if !self.mse || self.sqr1_cur_vol > 15 || self.sqr1_rate >= 2048 {
             return 0;
         }
 
@@ -340,7 +340,7 @@ impl SoundController {
         let previous_cycles = self.cycles;
         self.cycles = self.cycles.wrapping_add(self.cycles_per_sample);
 
-        if self.sqr1_timed {
+        if self.sqr1_timed && self.sqr1_cur_vol <= 15 {
             self.sqr1_length -= self.cycles_per_sample as f32 / 16_777_216.0;
             if self.sqr1_length <= 0.0 {
                 self.sqr1_length = 0.0;
@@ -348,7 +348,10 @@ impl SoundController {
             }
         }
 
-        if self.sqr1_step_time != 0 && (!self.sqr1_timed || self.sqr1_length > 0.0) {
+        if self.sqr1_step_time != 0
+            && self.sqr1_cur_vol <= 15
+            && (!self.sqr1_timed || self.sqr1_length > 0.0)
+        {
             // The envelope sequencer clocks at 64 Hz on the 16.78 MHz GBA clock.
             let envelope_period = self.sqr1_step_time * 262_144;
             let previous_steps = previous_cycles / envelope_period;
@@ -486,6 +489,24 @@ mod dma_fifo_trigger_tests {
         // DMA1: enabled, repeat, special timing (sound FIFO).
         dmac.write_16(1, 10, (1 << 15) | (1 << 9) | (3 << 12), &mut scheduler);
         dmac
+    }
+
+    #[test]
+    fn square1_envelope_does_not_run_before_a_trigger() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.sqr1_step_time = 1;
+        sound.sqr1_step_increase = true;
+        sound.cycles_per_sample = 262_144;
+
+        assert_eq!(sound.sqr1_cur_vol, 16);
+        sound.advance_square1();
+        assert_eq!(sound.sqr1_cur_vol, 16);
+
+        sound.sqr1_cur_vol = 0;
+        sound.advance_square1();
+        assert_eq!(sound.sqr1_cur_vol, 1);
     }
 
     #[test]
