@@ -506,8 +506,7 @@ impl SoundController {
                     self.sqr1_sweep_shadow = self.sqr1_rate;
                     self.sqr1_sweep_cycles = 0;
                     self.sqr1_sweep_negate_used = false;
-                    self.sqr1_sweep_enabled =
-                        self.sqr1_sweep_time != 0 || self.sqr1_sweep_shift != 0;
+                    self.sqr1_sweep_enabled = self.sqr1_sweep_time != 0;
                     self.sqr1_cur_vol = self.sqr1_initial_vol;
                     if self.sqr1_sweep_enabled
                         && self.sqr1_sweep_shift != 0
