@@ -31,6 +31,9 @@ struct DmaInternalRegs {
     src_addr: u32,
     dst_addr: u32,
     count: u32,
+    remaining: u32,
+    sequential: bool,
+    eeprom_notified: bool,
 }
 
 impl DmaChannel {
@@ -116,61 +119,53 @@ impl DmaChannel {
         start_immediately
     }
 
-    fn transfer(&mut self, sb: &mut SysBus) {
-        let word_size = if self.ctrl.is_32bit() { 4 } else { 2 };
-        let count = match self.internal.count {
-            0 => match self.id {
-                3 => 0x1_0000,
-                _ => 0x0_4000,
-            },
-            _ => self.internal.count,
-        };
+    /// Execute one DMA transfer unit. Returns true when the current request is complete.
+    fn transfer_unit(&mut self, sb: &mut SysBus) -> bool {
+        debug_assert!(self.internal.remaining > 0);
 
-        if self.id == 3 && word_size == 2
-            && let BackupMedia::Eeprom(eeprom) = &mut sb.cartridge.backup
-        {
-            eeprom.on_dma3_transfer(
-                self.internal.src_addr,
-                self.internal.dst_addr,
-                count as usize,
-            )
+        let word_size = if self.fifo_mode || self.ctrl.is_32bit() { 4 } else { 2 };
+        let access = if self.internal.sequential { MemoryAccess::Seq } else { MemoryAccess::NonSeq };
+
+        // EEPROM identifies its transfer protocol from the complete DMA3 request.
+        if !self.internal.eeprom_notified && self.id == 3 && word_size == 2 {
+            if let BackupMedia::Eeprom(eeprom) = &mut sb.cartridge.backup {
+                eeprom.on_dma3_transfer(
+                    self.internal.src_addr,
+                    self.internal.dst_addr,
+                    self.internal.remaining as usize,
+                );
+            }
+            self.internal.eeprom_notified = true;
         }
 
-        let fifo_mode = self.fifo_mode;
-
-        let src_adj = dma_address_delta(self.ctrl.src_adj(), word_size, false);
-        let dst_adj = dma_address_delta(self.ctrl.dst_adj(), word_size, true);
-
-        let mut access = MemoryAccess::NonSeq;
-        if fifo_mode {
-            for _ in 0..4 {
-                let v = sb.load_32(self.internal.src_addr & !3, access);
-                sb.store_32(self.internal.dst_addr & !3, v, access);
-                access = MemoryAccess::Seq;
-                self.internal.src_addr = self.internal.src_addr.wrapping_add(4);
-            }
-        } else if word_size == 4 {
-            for _ in 0..count {
-                let w = sb.load_32(self.internal.src_addr & !3, access);
-                sb.store_32(self.internal.dst_addr & !3, w, access);
-                access = MemoryAccess::Seq;
-                self.internal.src_addr = self.internal.src_addr.wrapping_add(src_adj);
-                self.internal.dst_addr = self.internal.dst_addr.wrapping_add(dst_adj);
-            }
+        if self.fifo_mode {
+            let value = sb.load_32(self.internal.src_addr & !3, access);
+            sb.store_32(self.internal.dst_addr & !3, value, access);
+            self.internal.src_addr = self.internal.src_addr.wrapping_add(4);
         } else {
-            for _ in 0..count {
-                let hw = sb.load_16(self.internal.src_addr & !1, access);
-                sb.store_16(self.internal.dst_addr & !1, hw, access);
-                access = MemoryAccess::Seq;
-                self.internal.src_addr = self.internal.src_addr.wrapping_add(src_adj);
-                self.internal.dst_addr = self.internal.dst_addr.wrapping_add(dst_adj);
+            let src_adj = dma_address_delta(self.ctrl.src_adj(), word_size, false);
+            let dst_adj = dma_address_delta(self.ctrl.dst_adj(), word_size, true);
+            if word_size == 4 {
+                let value = sb.load_32(self.internal.src_addr & !3, access);
+                sb.store_32(self.internal.dst_addr & !3, value, access);
+            } else {
+                let value = sb.load_16(self.internal.src_addr & !1, access);
+                sb.store_16(self.internal.dst_addr & !1, value, access);
             }
+            self.internal.src_addr = self.internal.src_addr.wrapping_add(src_adj);
+            self.internal.dst_addr = self.internal.dst_addr.wrapping_add(dst_adj);
         }
+
+        self.internal.sequential = true;
+        self.internal.remaining -= 1;
+        if self.internal.remaining != 0 {
+            return false;
+        }
+
         if self.ctrl.is_triggering_irq() {
             interrupt::signal_irq(&self.interrupt_flags, self.irq);
         }
         if self.ctrl.repeat() {
-            /* reload */
             if 3 == self.ctrl.dst_adj() {
                 self.internal.dst_addr = self.dst;
             }
@@ -178,6 +173,7 @@ impl DmaChannel {
             self.running = false;
             self.ctrl.set_enabled(false);
         }
+        true
     }
 }
 
@@ -229,13 +225,35 @@ impl DmaController {
         self.pending_set != 0
     }
 
+    /// Perform one unit from the highest-priority pending channel.
+    /// The main scheduler can dispatch hardware events between bus accesses.
     pub fn perform_work(&mut self, sb: &mut SysBus) {
-        for id in 0..4 {
-            if self.pending_set & (1 << id) != 0 {
-                self.channels[id].transfer(sb);
-            }
+        let Some(id) = (0..4).find(|id| self.pending_set & (1 << id) != 0) else {
+            return;
+        };
+
+        if self.channels[id].transfer_unit(sb) {
+            self.pending_set &= !(1 << id);
         }
-        self.pending_set = 0;
+    }
+
+    fn queue_channel(&mut self, channel_id: usize) {
+        let bit = 1 << channel_id;
+        if self.pending_set & bit != 0 {
+            return;
+        }
+
+        let channel = &mut self.channels[channel_id];
+        channel.internal.remaining = if channel.fifo_mode {
+            4
+        } else if channel.internal.count == 0 {
+            if channel.id == 3 { 0x1_0000 } else { 0x0_4000 }
+        } else {
+            channel.internal.count
+        };
+        channel.internal.sequential = false;
+        channel.internal.eeprom_notified = false;
+        self.pending_set |= bit;
     }
 
     pub fn read_16(&self, channel_id: usize, ofs: u32) -> u16 {
@@ -277,7 +295,7 @@ impl DmaController {
     pub fn notify_from_gpu(&mut self, timing: u16) {
         for i in 0..4 {
             if self.channels[i].ctrl.is_enabled() && self.channels[i].ctrl.timing() == timing {
-                self.pending_set |= 1 << i;
+                self.queue_channel(i);
             }
         }
     }
@@ -289,13 +307,13 @@ impl DmaController {
                 && self.channels[i].ctrl.timing() == 3
                 && self.channels[i].dst == fifo_addr
             {
-                self.pending_set |= 1 << i;
+                self.queue_channel(i);
             }
         }
     }
 
     pub fn activate_channel(&mut self, channel_id: usize) {
-        self.pending_set |= 1 << channel_id;
+        self.queue_channel(channel_id);
     }
 
     pub fn deactivate_channel(&mut self, channel_id: usize) {
