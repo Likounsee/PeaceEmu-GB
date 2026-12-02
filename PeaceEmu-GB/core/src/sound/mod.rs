@@ -919,6 +919,11 @@ impl SoundController {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn fifo_sample_count(&self, id: usize) -> usize {
+        self.dma_sound[id].fifo.count()
+    }
+
     pub fn write_fifo(&mut self, id: usize, val: i8) {
         assert!(id == 0 || id == 1);
         // Keep every bus access width consistent: the byte-write path in
