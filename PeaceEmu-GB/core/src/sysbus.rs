@@ -228,7 +228,7 @@ impl SysBus {
         access: MemoryAccess,
     ) -> u32 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
-        if is_sram_address(addr) || (channel_id == 0 && is_gamepak_rom_address(addr)) {
+        if is_sram_address(addr) || (!dma_channel_can_access_gamepak(channel_id) && is_gamepak_rom_address(addr)) {
             return self.dma_bus_value;
         }
 
@@ -252,7 +252,7 @@ impl SysBus {
     #[inline]
     pub(crate) fn dma_store_32(&mut self, channel_id: usize, addr: Addr, value: u32, access: MemoryAccess) {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
-        if !is_sram_address(addr) && (channel_id == 3 || !is_gamepak_rom_address(addr)) {
+        if !is_sram_address(addr) && (dma_channel_can_access_gamepak(channel_id) || !is_gamepak_rom_address(addr)) {
             self.write_32(addr, value);
         }
     }
