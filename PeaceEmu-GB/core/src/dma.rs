@@ -328,7 +328,12 @@ impl DmaController {
     }
 
     pub fn activate_channel(&mut self, channel_id: usize) {
-        self.queue_channel(channel_id);
+        // The delayed immediate-start event may outlive a control-register write.
+        // Never start a channel that software has disabled in the meantime.
+        let channel = &self.channels[channel_id];
+        if channel.ctrl.is_enabled() && channel.running {
+            self.queue_channel(channel_id);
+        }
     }
 
     pub fn deactivate_channel(&mut self, channel_id: usize) {
@@ -484,6 +489,10 @@ mod tests {
     fn deactivating_one_dma_channel_preserves_other_pending_requests() {
         let mut dmac = DmaController::new(interrupt_flags());
 
+        for id in [1, 3] {
+            dmac.channels[id].ctrl.set_enabled(true);
+            dmac.channels[id].running = true;
+        }
         dmac.activate_channel(1);
         dmac.activate_channel(3);
         dmac.deactivate_channel(1);
@@ -507,9 +516,26 @@ mod tests {
     }
 
     #[test]
+    fn delayed_activation_does_not_start_a_disabled_channel() {
+        let mut dmac = DmaController::new(interrupt_flags());
+
+        dmac.channels[0].ctrl.set_enabled(true);
+        dmac.channels[0].running = true;
+        dmac.channels[0].ctrl.set_enabled(false);
+        dmac.channels[0].running = false;
+
+        dmac.activate_channel(0);
+
+        assert!(!dmac.is_active());
+        assert_eq!(dmac.channels[0].internal.remaining, 0);
+    }
+
+    #[test]
     fn queued_dma_request_latches_effective_transfer_length() {
         let mut dmac = DmaController::new(interrupt_flags());
         dmac.channels[0].write_word_count(0);
+        dmac.channels[0].ctrl.set_enabled(true);
+        dmac.channels[0].running = true;
 
         dmac.activate_channel(0);
 
@@ -520,6 +546,8 @@ mod tests {
     #[test]
     fn dma3_zero_count_uses_full_16_bit_transfer_length() {
         let mut dmac = DmaController::new(interrupt_flags());
+        dmac.channels[3].ctrl.set_enabled(true);
+        dmac.channels[3].running = true;
 
         dmac.activate_channel(3);
 
@@ -530,6 +558,8 @@ mod tests {
     fn fifo_dma_request_uses_four_words_and_resets_bus_sequence() {
         let mut dmac = DmaController::new(interrupt_flags());
         dmac.channels[1].fifo_mode = true;
+        dmac.channels[1].ctrl.set_enabled(true);
+        dmac.channels[1].running = true;
         dmac.channels[1].internal.sequential = true;
 
         dmac.activate_channel(1);
@@ -541,6 +571,8 @@ mod tests {
     #[test]
     fn duplicate_dma_notification_does_not_restart_in_progress_request() {
         let mut dmac = DmaController::new(interrupt_flags());
+        dmac.channels[0].ctrl.set_enabled(true);
+        dmac.channels[0].running = true;
         dmac.activate_channel(0);
         dmac.channels[0].internal.remaining = 7;
         dmac.channels[0].internal.sequential = true;
