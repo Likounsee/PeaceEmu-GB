@@ -56,7 +56,6 @@ pub struct Flash {
     wrseq: FlashWriteSequence,
     mode: FlashMode,
     bank: usize,
-
     memory: BackupFile,
 }
 
@@ -65,6 +64,9 @@ const MACRONIX_128K_CHIP_ID: u16 = 0x09c2;
 
 const SECTOR_SIZE: usize = 0x1000;
 const BANK_SIZE: usize = 0x10000;
+const COMMAND_ADDR: u32 = 0x0E00_5555;
+const MAGIC_ADDR: u32 = 0x0E00_2AAA;
+const BANK_SELECT_ADDR: u32 = 0x0E00_0000;
 
 impl Flash {
     pub fn new(flash_path: Option<PathBuf>, flash_size: FlashSize) -> Flash {
@@ -90,62 +92,78 @@ impl Flash {
         self.wrseq = FlashWriteSequence::Initial;
     }
 
-    fn command(&mut self, addr: u32, value: u8) {
-        const COMMAND_ADDR: u32 = 0x0E00_5555;
-        if let Some(command) = FlashCommand::from_u8(value) {
-            match (addr, command) {
-                (COMMAND_ADDR, FlashCommand::EnterIdMode) => {
-                    self.mode = FlashMode::ChipId;
-                    self.reset_sequence();
-                }
-                (COMMAND_ADDR, FlashCommand::TerminateIdMode) => {
-                    self.mode = FlashMode::Initial;
-                    self.reset_sequence();
-                }
-                (COMMAND_ADDR, FlashCommand::Erase) => {
-                    self.mode = FlashMode::Erase;
-                    self.reset_sequence();
-                }
-                (COMMAND_ADDR, FlashCommand::EraseEntireChip) => {
-                    if self.mode == FlashMode::Erase {
-                        for i in 0..self.size {
-                            self.memory.write(i, 0xff);
-                        }
-                    }
-                    self.reset_sequence();
-                    self.mode = FlashMode::Initial;
-                }
-                (sector_n, FlashCommand::EraseSector) => {
-                    let sector_offset = self.flash_offset((sector_n & 0xf000) as usize);
-
-                    for i in 0..SECTOR_SIZE {
-                        self.memory.write(sector_offset + i, 0xff);
-                    }
-                    self.reset_sequence();
-                    self.mode = FlashMode::Initial;
-                }
-                (COMMAND_ADDR, FlashCommand::WriteByte) => {
-                    self.mode = FlashMode::Write;
-                    self.wrseq = FlashWriteSequence::Argument;
-                }
-                (COMMAND_ADDR, FlashCommand::SelectBank) => {
-                    self.mode = FlashMode::Select;
-                    self.wrseq = FlashWriteSequence::Argument;
-                }
-                (addr, command) => {
-                    panic!("[FLASH] Invalid command {:?} addr {:#x}", command, addr);
-                }
-            };
-        } else {
-            panic!("[FLASH] unknown command {:x}", value);
+    fn reset_command_state(&mut self) {
+        self.reset_sequence();
+        if self.mode == FlashMode::Erase
+            || self.mode == FlashMode::Write
+            || self.mode == FlashMode::Select
+        {
+            self.mode = FlashMode::Initial;
         }
     }
 
-    /// Returns the phyiscal offset inside the flash file according to the selected bank
+    fn command(&mut self, addr: u32, value: u8) {
+        let Some(command) = FlashCommand::from_u8(value) else {
+            log::warn!("[FLASH] ignored unknown command {value:#04x}");
+            self.reset_command_state();
+            return;
+        };
+
+        match (addr, command) {
+            (COMMAND_ADDR, FlashCommand::EnterIdMode) => {
+                self.mode = FlashMode::ChipId;
+                self.reset_sequence();
+            }
+            (COMMAND_ADDR, FlashCommand::TerminateIdMode) => {
+                self.mode = FlashMode::Initial;
+                self.reset_sequence();
+            }
+            (COMMAND_ADDR, FlashCommand::Erase) => {
+                self.mode = FlashMode::Erase;
+                self.reset_sequence();
+            }
+            (COMMAND_ADDR, FlashCommand::EraseEntireChip) => {
+                if self.mode == FlashMode::Erase {
+                    for i in 0..self.size {
+                        self.memory.write(i, 0xff);
+                    }
+                } else {
+                    log::warn!("[FLASH] ignored chip erase outside erase mode");
+                }
+                self.reset_command_state();
+            }
+            (address, FlashCommand::EraseSector) if (0x0E00_0000..=0x0E00_FFFF).contains(&address) => {
+                if self.mode == FlashMode::Erase {
+                    let sector_offset = self.flash_offset((address & 0xf000) as usize);
+                    for i in 0..SECTOR_SIZE {
+                        self.memory.write(sector_offset + i, 0xff);
+                    }
+                } else {
+                    log::warn!("[FLASH] ignored sector erase outside erase mode");
+                }
+                self.reset_command_state();
+            }
+            (COMMAND_ADDR, FlashCommand::WriteByte) => {
+                self.mode = FlashMode::Write;
+                self.wrseq = FlashWriteSequence::Argument;
+            }
+            (COMMAND_ADDR, FlashCommand::SelectBank) if self.size > BANK_SIZE => {
+                self.mode = FlashMode::Select;
+                self.wrseq = FlashWriteSequence::Argument;
+            }
+            (addr, command) => {
+                log::warn!("[FLASH] ignored invalid command {command:?} at {addr:#x}");
+                self.reset_command_state();
+            }
+        }
+    }
+
+    /// Returns the physical offset inside flash according to the selected bank.
     #[inline]
     fn flash_offset(&self, offset: usize) -> usize {
-        let offset = offset & 0xffff;
-        self.bank * BANK_SIZE + offset
+        let bank_count = (self.size / BANK_SIZE).max(1);
+        let bank = self.bank % bank_count;
+        bank * BANK_SIZE + (offset & 0xffff)
     }
 
     pub fn read(&self, addr: u32) -> u8 {
@@ -155,7 +173,10 @@ impl Flash {
             match offset {
                 0 => (self.chip_id & 0xff) as u8,
                 1 => (self.chip_id >> 8) as u8,
-                _ => panic!("Tried to read invalid flash offset while reading chip ID"),
+                _ => {
+                    log::warn!("[FLASH] invalid chip-ID read at offset {offset:#x}");
+                    0xff
+                }
             }
         } else {
             self.memory.read(self.flash_offset(offset))
@@ -166,34 +187,74 @@ impl Flash {
         trace!("[FLASH] write {:#x}={:#x}", addr, value);
         match self.wrseq {
             FlashWriteSequence::Initial => {
-                if addr == 0x0E00_5555 && value == 0xAA {
+                if addr == COMMAND_ADDR && value == 0xAA {
                     self.wrseq = FlashWriteSequence::Magic;
                 }
             }
             FlashWriteSequence::Magic => {
-                if addr == 0xE00_2AAA && value == 0x55 {
+                if addr == MAGIC_ADDR && value == 0x55 {
                     self.wrseq = FlashWriteSequence::Command;
+                } else {
+                    self.reset_sequence();
                 }
             }
-            FlashWriteSequence::Command => {
-                self.command(addr, value);
-            }
+            FlashWriteSequence::Command => self.command(addr, value),
             FlashWriteSequence::Argument => {
                 match self.mode {
                     FlashMode::Write => {
-                        self.memory
-                            .write(self.flash_offset((addr & 0xffff) as usize), value);
+                        self.memory.write(self.flash_offset((addr & 0xffff) as usize), value);
                     }
                     FlashMode::Select => {
-                        if addr == 0x0E00_0000 {
-                            self.bank = value as usize;
+                        if addr == BANK_SELECT_ADDR {
+                            let bank_count = (self.size / BANK_SIZE).max(1);
+                            self.bank = (value as usize) % bank_count;
+                        } else {
+                            log::warn!("[FLASH] ignored invalid bank-select address {addr:#x}");
                         }
                     }
-                    _ => panic!("Flash sequence is invalid"),
-                };
+                    _ => {
+                        log::warn!("[FLASH] discarded argument in invalid command state");
+                    }
+                }
                 self.mode = FlashMode::Initial;
                 self.reset_sequence();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unlock_and_command(flash: &mut Flash, value: u8) {
+        flash.write(COMMAND_ADDR, 0xAA);
+        flash.write(MAGIC_ADDR, 0x55);
+        flash.write(COMMAND_ADDR, value);
+    }
+
+    #[test]
+    fn flash_byte_programming_round_trips() {
+        let mut flash = Flash::new(None, FlashSize::Flash64k);
+        unlock_and_command(&mut flash, 0xA0);
+        flash.write(0x0E00_0123, 0x5A);
+        assert_eq!(flash.read(0x0E00_0123), 0x5A);
+    }
+
+    #[test]
+    fn invalid_commands_and_chip_id_offsets_do_not_panic() {
+        let mut flash = Flash::new(None, FlashSize::Flash64k);
+        unlock_and_command(&mut flash, 0x7F);
+        assert_eq!(flash.read(0x0E00_0002), 0xff);
+    }
+
+    #[test]
+    fn bank_selection_is_limited_to_physical_flash_banks() {
+        let mut flash = Flash::new(None, FlashSize::Flash128k);
+        unlock_and_command(&mut flash, 0xB0);
+        flash.write(BANK_SELECT_ADDR, 0xFF);
+        unlock_and_command(&mut flash, 0xA0);
+        flash.write(0x0E00_0042, 0xA5);
+        assert_eq!(flash.read(0x0E00_0042), 0xA5);
     }
 }
