@@ -799,3 +799,80 @@ mod dma_execution_tests {
     }
 
 }
+
+    #[test]
+    fn timer_overflow_refills_both_direct_sound_fifos_through_real_dma_bursts() {
+        use crate::iodev::consts::{REG_FIFO_A, REG_FIFO_B, REG_TM0CNT_L};
+
+        let mut gba = test_gba();
+        let source_a = 0x0200_0000;
+        let source_b = 0x0200_0020;
+
+        // Enable Direct Sound and leave both FIFOs one sample above the DMA
+        // request threshold. Timer 0 clocks both channels by default.
+        gba.io_devs.sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+        for sample in 0..17 {
+            gba.io_devs.sound.write_fifo(0, sample);
+            gba.io_devs.sound.write_fifo(1, sample);
+        }
+
+        for index in 0..4 {
+            gba.sysbus.store_32(
+                source_a + index * 4,
+                0xa000_0000 | index,
+                MemoryAccess::NonSeq,
+            );
+            gba.sysbus.store_32(
+                source_b + index * 4,
+                0xb000_0000 | index,
+                MemoryAccess::NonSeq,
+            );
+        }
+
+        // DMA1 -> FIFO A and DMA2 -> FIFO B, four 32-bit words per
+        // special-timing request. FIFO mode forces word transfers.
+        for (channel, source, destination) in [
+            (1, source_a, REG_FIFO_A),
+            (2, source_b, REG_FIFO_B),
+        ] {
+            gba.io_devs.dmac.write_16(channel, 0, source as u16, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(channel, 2, (source >> 16) as u16, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(channel, 4, destination as u16, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(channel, 6, (destination >> 16) as u16, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(
+                channel,
+                10,
+                (1 << 15) | (1 << 9) | (3 << 12),
+                &mut gba.scheduler,
+            );
+        }
+
+        // Overflow Timer 0 after one cycle. The timer event consumes one
+        // sample from each FIFO and must queue both special DMA channels.
+        gba.io_devs.timers.handle_write(REG_TM0CNT_L, 0xffff, &mut gba.scheduler);
+        gba.io_devs.timers.write_timer_ctl(0, 1 << 7, &mut gba.scheduler);
+        gba.scheduler.update(1);
+        assert!(!gba.handle_events());
+
+        assert_eq!(gba.io_devs.sound.fifo_sample_count(0), 16);
+        assert_eq!(gba.io_devs.sound.fifo_sample_count(1), 16);
+        assert!(gba.io_devs.dmac.is_active());
+
+        // DMA1 has priority and completes its four-word FIFO burst before
+        // DMA2. Each step is a real SysBus transfer.
+        for _ in 0..4 {
+            gba.single_step();
+        }
+        assert_eq!(gba.io_devs.sound.fifo_sample_count(0), 20);
+        assert_eq!(gba.io_devs.sound.fifo_sample_count(1), 16);
+        assert!(gba.io_devs.dmac.is_active());
+
+        for _ in 0..4 {
+            gba.single_step();
+        }
+        assert_eq!(gba.io_devs.sound.fifo_sample_count(0), 20);
+        assert_eq!(gba.io_devs.sound.fifo_sample_count(1), 20);
+        assert!(!gba.io_devs.dmac.is_active());
+    }
+
+
