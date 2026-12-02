@@ -56,7 +56,10 @@ impl Timer {
         let ticks_passed = elapsed_cycles >> self.prescalar_shift;
         let accounted_cycles = ticks_passed << self.prescalar_shift;
 
-        self.data = self.data.wrapping_add(ticks_passed as u16);
+        // A scheduler event may be serviced a few cycles after its exact
+        // deadline. Keep the readable counter correct across one or more
+        // overflows; the queued event still performs IRQ/cascade/audio effects.
+        self.advance_counter(ticks_passed);
         self.start_time = self.start_time.saturating_add(accounted_cycles);
     }
 
@@ -69,31 +72,31 @@ impl Timer {
         }
     }
 
-    /// increments the timer with an amount of ticks
-    /// returns the number of times it overflowed
-    fn update(&mut self, ticks: usize) -> usize {
-        let mut ticks = ticks as u32;
-        let mut num_overflows = 0;
-
-        let ticks_remaining = self.ticks_to_overflow();
-
-        if ticks >= ticks_remaining {
-            num_overflows += 1;
-            ticks -= ticks_remaining;
-            self.data = self.initial_data;
-
-            let ticks_remaining = self.ticks_to_overflow();
-            num_overflows += ticks / ticks_remaining;
-            ticks %= ticks_remaining;
-
-            if self.ctl.irq_enabled() {
-                interrupt::signal_irq(&self.interrupt_flags, self.irq);
-            }
+    /// Advance the counter without producing interrupt side effects.
+    /// Scheduler events remain responsible for IRQ, cascade and audio handling.
+    fn advance_counter(&mut self, ticks: usize) -> usize {
+        let ticks_to_overflow = self.ticks_to_overflow() as usize;
+        if ticks < ticks_to_overflow {
+            self.data = self.data.wrapping_add(ticks as u16);
+            return 0;
         }
 
-        self.data += ticks as u16;
+        let ticks_after_first_overflow = ticks - ticks_to_overflow;
+        let reload_period = 0x1_0000usize - self.initial_data as usize;
+        let num_overflows = 1 + ticks_after_first_overflow / reload_period;
+        let remaining_ticks = ticks_after_first_overflow % reload_period;
 
-        num_overflows as usize
+        self.data = self.initial_data.wrapping_add(remaining_ticks as u16);
+        num_overflows
+    }
+
+    /// Increment the timer and request its IRQ when at least one overflow occurs.
+    fn update(&mut self, ticks: usize) -> usize {
+        let num_overflows = self.advance_counter(ticks);
+        if num_overflows > 0 && self.ctl.irq_enabled() {
+            interrupt::signal_irq(&self.interrupt_flags, self.irq);
+        }
+        num_overflows
     }
 }
 
@@ -431,6 +434,39 @@ mod tests {
         timer.sync_timer_data(1);
 
         assert_eq!(timer.data, 0);
+    }
+
+    #[test]
+    fn delayed_sync_uses_reload_value_after_overflow() {
+        let mut timer = timer(0, 0, 0xfffc);
+        timer.initial_data = 0xfff0;
+
+        timer.sync_timer_data(6);
+
+        assert_eq!(timer.data, 0xfff2);
+        assert_eq!(timer.start_time, 6);
+    }
+
+    #[test]
+    fn delayed_sync_handles_multiple_overflows() {
+        let mut timer = timer(0, 0, 0xffff);
+        timer.initial_data = 0xfffe;
+
+        timer.sync_timer_data(5);
+
+        assert_eq!(timer.data, 0xfffe);
+        assert_eq!(timer.start_time, 5);
+    }
+
+    #[test]
+    fn counter_advance_reports_every_elapsed_overflow() {
+        let mut timer = timer(0, 0, 0xffff);
+        timer.initial_data = 0xfffe;
+
+        let overflows = timer.advance_counter(5);
+
+        assert_eq!(overflows, 3);
+        assert_eq!(timer.data, 0xfffe);
     }
 
     #[test]
