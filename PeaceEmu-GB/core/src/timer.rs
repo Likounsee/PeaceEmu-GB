@@ -291,7 +291,7 @@ mod tests {
     use std::rc::Rc;
 
     fn timer(prescalar_shift: usize, start_time: usize, data: u16) -> Timer {
-        let flags = Rc::new(Cell::new(super::super::interrupt::IrqBitmask::default()));
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
         let mut timer = Timer::new(0, flags);
         timer.prescalar_shift = prescalar_shift;
         timer.start_time = start_time;
