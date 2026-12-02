@@ -324,13 +324,11 @@ impl GameBoyAdvance {
     fn check_keypad_irq(&mut self) {
         let current_keyinput = self.io_devs.keyinput & 0x03ff;
         let keycnt = self.io_devs.keycnt;
-        let condition_rose = !keypad::irq_condition(self.last_keyinput, keycnt)
-            && keypad::irq_condition(current_keyinput, keycnt);
-        let keypad_irq_enabled = keycnt & (1 << 14) != 0
-            && self.io_devs.intc.interrupt_enable.0 & (1 << Interrupt::Keypad as u16) != 0;
+        let interrupt_enabled =
+            self.io_devs.intc.interrupt_enable.0 & (1 << Interrupt::Keypad as u16) != 0;
 
         self.last_keyinput = current_keyinput;
-        if keypad_irq_enabled && condition_rose {
+        if keypad::irq_triggered(self.last_keyinput, current_keyinput, keycnt, interrupt_enabled) {
             signal_irq(&self.io_devs.intc.interrupt_flags, Interrupt::Keypad);
         }
     }
@@ -341,12 +339,10 @@ impl GameBoyAdvance {
     fn check_stop_wakeup(&mut self, previous_keyinput: u16) -> bool {
         let current_keyinput = self.io_devs.keyinput & 0x03ff;
         let keycnt = self.io_devs.keycnt;
-        let keypad_irq_enabled = keycnt & (1 << 14) != 0
-            && self.io_devs.intc.interrupt_enable.0 & (1 << Interrupt::Keypad as u16) != 0;
-        let condition_rose = !keypad::irq_condition(previous_keyinput, keycnt)
-            && keypad::irq_condition(current_keyinput, keycnt);
+        let interrupt_enabled =
+            self.io_devs.intc.interrupt_enable.0 & (1 << Interrupt::Keypad as u16) != 0;
 
-        if keypad_irq_enabled && condition_rose {
+        if keypad::irq_triggered(previous_keyinput, current_keyinput, keycnt, interrupt_enabled) {
             signal_irq(&self.io_devs.intc.interrupt_flags, Interrupt::Keypad);
             self.io_devs.haltcnt = HaltState::Running;
             true
