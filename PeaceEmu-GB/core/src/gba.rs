@@ -542,3 +542,56 @@ mod frame_timing_tests {
         assert_eq!(frame_cycle_overshoot(CYCLES_FULL_REFRESH + 1), 0);
     }
 }
+
+#[cfg(test)]
+mod dma_execution_tests {
+    use super::*;
+    use crate::cartridge::GamepakBuilder;
+    use crate::sound::interface::NullAudio;
+    use arm7tdmi::memory::{MemoryAccess, MemoryInterface};
+
+    fn test_gba() -> GameBoyAdvance {
+        let mut rom = vec![0; 0x200];
+        rom[0xa0..0xac].copy_from_slice(b"DMA TEST    ");
+        rom[0xac..0xb0].copy_from_slice(b"DMAT");
+        rom[0xb0..0xb2].copy_from_slice(b"01");
+        rom[0xb2] = 0x96;
+        let cartridge = GamepakBuilder::new()
+            .buffer(&rom)
+            .without_backup_to_file()
+            .build()
+            .expect("minimal test ROM should load");
+
+        GameBoyAdvance::new(vec![0; 0x4000].into_boxed_slice(), cartridge, NullAudio::new())
+    }
+
+    #[test]
+    fn immediate_dma_executes_a_real_bus_transfer_and_raises_completion_irq() {
+        let mut gba = test_gba();
+        let source = 0x0200_0000;
+        let destination = 0x0300_0000;
+        let expected = 0xa55a;
+
+        gba.sysbus.store_16(source, expected, MemoryAccess::NonSeq);
+        gba.io_devs.dmac.write_16(0, 0, source as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 2, (source >> 16) as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 4, destination as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 6, (destination >> 16) as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 8, 1, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 10, 0xc000, &mut gba.scheduler);
+
+        gba.scheduler.update(3);
+        assert!(!gba.handle_events());
+        assert!(gba.io_devs.dmac.is_active());
+
+        gba.single_step();
+
+        assert_eq!(
+            gba.sysbus.load_16(destination, MemoryAccess::NonSeq),
+            expected
+        );
+        assert!(!gba.io_devs.dmac.is_active());
+        assert!(!gba.io_devs.dmac.channels[0].ctrl.is_enabled());
+        assert_ne!(gba.interrupt_flags.get().value() & (1 << 8), 0);
+    }
+}
