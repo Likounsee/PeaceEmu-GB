@@ -345,6 +345,14 @@ impl BusIO for IoDevices {
 
     fn write_8(&mut self, addr: Addr, value: u8) {
         match addr + IO_BASE {
+            /* HALTCNT is the high byte at 04000301, not a 16-bit register. */
+            REG_HALTCNT => {
+                self.haltcnt = if value & 0x80 != 0 {
+                    HaltState::Stop(self.keyinput & 0x03ff)
+                } else {
+                    HaltState::Halt
+                };
+            }
             /* FIFO_A */
             0x0400_00A0..=0x0400_00A3 => self.sound.write_fifo(0, value as i8),
             /* FIFO_B */
@@ -622,3 +630,42 @@ fn sign_extend_i32(value: i32, size: u32) -> i32 {
     let shift = 32 - size;
     (value << shift) >> shift
 }
+
+#[cfg(test)]
+mod haltcnt_tests {
+    use super::*;
+    use std::{cell::Cell, rc::Rc};
+
+    fn test_io_devices() -> IoDevices {
+        let interrupt_flags = Rc::new(Cell::new(Default::default()));
+        let mut scheduler = Scheduler::new();
+        let gpu = Box::new(Gpu::new(&mut scheduler, interrupt_flags.clone()));
+        let sound = Box::new(SoundController::new(&mut scheduler, 32_768.0));
+        IoDevices::new(
+            InterruptController::new(interrupt_flags.clone()),
+            gpu,
+            DmaController::new(interrupt_flags.clone()),
+            Timers::new(interrupt_flags),
+            sound,
+            scheduler.make_shared(),
+        )
+    }
+
+    #[test]
+    fn byte_write_to_haltcnt_enters_stop_mode() {
+        let mut io = test_io_devices();
+        io.write_8(0x0301, 0x80);
+        assert_eq!(
+            io.haltcnt,
+            HaltState::Stop(keypad::KEYINPUT_ALL_RELEASED)
+        );
+    }
+
+    #[test]
+    fn byte_write_to_hal tc nt_without_stop_bit_enters_halt_mode() {
+        let mut io = test_io_devices();
+        io.write_8(0x0301, 0x00);
+        assert_eq!(io.haltcnt, HaltState::Halt);
+    }
+}
+
