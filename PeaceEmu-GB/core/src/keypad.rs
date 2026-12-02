@@ -33,3 +33,48 @@ impl From<KeyState> for bool {
         }
     }
 }
+
+/// Returns whether the currently pressed keys satisfy KEYCNT's selected-key
+/// condition. KEYINPUT is active-low; KEYCNT bit 15 selects OR (clear) or AND
+/// (set) semantics.
+pub fn irq_condition(keyinput: u16, keycnt: u16) -> bool {
+    let selected = keycnt & 0x03ff;
+    if selected == 0 {
+        return false;
+    }
+
+    let pressed = !keyinput & selected;
+    if keycnt & (1 << 15) != 0 {
+        pressed == selected
+    } else {
+        pressed != 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_irq_or_condition_matches_any_selected_pressed_key() {
+        let keycnt = (1 << 14) | (1 << Keys::ButtonA as u16) | (1 << Keys::ButtonB as u16);
+        assert!(!irq_condition(KEYINPUT_ALL_RELEASED, keycnt));
+        assert!(irq_condition(KEYINPUT_ALL_RELEASED & !(1 << Keys::ButtonA as u16), keycnt));
+        assert!(irq_condition(KEYINPUT_ALL_RELEASED & !(1 << Keys::ButtonB as u16), keycnt));
+    }
+
+    #[test]
+    fn key_irq_and_condition_requires_every_selected_key() {
+        let keycnt = (1 << 15) | (1 << Keys::ButtonA as u16) | (1 << Keys::ButtonB as u16);
+        let only_a = KEYINPUT_ALL_RELEASED & !(1 << Keys::ButtonA as u16);
+        let both = only_a & !(1 << Keys::ButtonB as u16);
+        assert!(!irq_condition(only_a, keycnt));
+        assert!(irq_condition(both, keycnt));
+    }
+
+    #[test]
+    fn key_irq_with_no_selected_keys_never_matches() {
+        assert!(!irq_condition(0, 1 << 14));
+        assert!(!irq_condition(KEYINPUT_ALL_RELEASED, 1 << 15));
+    }
+}
