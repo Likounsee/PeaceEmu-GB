@@ -27,6 +27,7 @@ pub struct DmaChannel {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
 struct DmaInternalRegs {
     src_addr: u32,
     dst_addr: u32,
@@ -124,7 +125,11 @@ impl DmaChannel {
         debug_assert!(self.internal.remaining > 0);
 
         let word_size = if self.fifo_mode || self.ctrl.is_32bit() { 4 } else { 2 };
-        let access = if self.internal.sequential { MemoryAccess::Seq } else { MemoryAccess::NonSeq };
+        let access = if self.internal.sequential {
+            MemoryAccess::Seq
+        } else {
+            MemoryAccess::NonSeq
+        };
 
         // EEPROM identifies its transfer protocol from the complete DMA3 request.
         if !self.internal.eeprom_notified && self.id == 3 && word_size == 2 {
@@ -247,7 +252,11 @@ impl DmaController {
         channel.internal.remaining = if channel.fifo_mode {
             4
         } else if channel.internal.count == 0 {
-            if channel.id == 3 { 0x1_0000 } else { 0x0_4000 }
+            if channel.id == 3 {
+                0x1_0000
+            } else {
+                0x0_4000
+            }
         } else {
             channel.internal.count
         };
