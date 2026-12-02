@@ -202,6 +202,7 @@ impl GameBoyAdvance {
         self.scheduler = Scheduler::make_shared(decoded.scheduler);
         self.interrupt_flags = Rc::new(Cell::new(IrqBitmask(decoded.interrupt_flags)));
         self.io_devs = Shared::new(decoded.io_devs);
+        self.last_keyinput = self.io_devs.keyinput & 0x03ff;
         // Restore memory state
         self.cpu.set_memory_interface(self.sysbus.clone());
         self.sysbus.set_iwram(decoded.iwram);
