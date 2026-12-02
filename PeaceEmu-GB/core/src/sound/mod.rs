@@ -271,6 +271,9 @@ impl SoundController {
                 self.sqr1_timed = value.bit(14);
                 if value.bit(15) {
                     self.sqr1_cur_vol = self.sqr1_initial_vol;
+                    if self.sqr1_timed && self.sqr1_length <= 0.0 {
+                        self.sqr1_length = 64.0 / 256.0;
+                    }
                 }
             }
 
@@ -302,6 +305,54 @@ impl SoundController {
                 //     io_addr,
                 //     io_reg_string(io_addr)
                 // );
+            }
+        }
+    }
+
+    /// Generate one sample for the implemented channel-1 square oscillator.
+    /// The hardware timer advances through eight duty steps at 16 CPU cycles
+    /// per (2048 - frequency) unit.
+    fn square1_sample(&self) -> i16 {
+        if !self.mse || self.sqr1_cur_vol == 0 || self.sqr1_rate >= 2048 {
+            return 0;
+        }
+
+        let step_period = (2048 - self.sqr1_rate) * 16;
+        let phase = (self.cycles / step_period) % 8;
+        let duty_steps = (self.sqr1_duty * 8.0) as usize;
+        let amplitude = self.sqr1_cur_vol as i16 * 16;
+
+        if phase < duty_steps {
+            amplitude
+        } else {
+            -amplitude
+        }
+    }
+
+    /// Advance channel-1 length and envelope counters by one output sample.
+    fn advance_square1(&mut self) {
+        let previous_cycles = self.cycles;
+        self.cycles = self.cycles.wrapping_add(self.cycles_per_sample);
+
+        if self.sqr1_timed {
+            self.sqr1_length -= self.cycles_per_sample as f32 / 16_777_216.0;
+            if self.sqr1_length <= 0.0 {
+                self.sqr1_length = 0.0;
+                self.sqr1_cur_vol = 0;
+            }
+        }
+
+        if self.sqr1_step_time != 0 && (!self.sqr1_timed || self.sqr1_length > 0.0) {
+            // The envelope sequencer clocks at 64 Hz on the 16.78 MHz GBA clock.
+            let envelope_period = self.sqr1_step_time * 262_144;
+            let previous_steps = previous_cycles / envelope_period;
+            let current_steps = self.cycles / envelope_period;
+            for _ in previous_steps..current_steps {
+                if self.sqr1_step_increase {
+                    self.sqr1_cur_vol = (self.sqr1_cur_vol + 1).min(15);
+                } else {
+                    self.sqr1_cur_vol = self.sqr1_cur_vol.saturating_sub(1);
+                }
             }
         }
     }
@@ -341,6 +392,20 @@ impl SoundController {
         for (channel, out_sample) in sample.iter_mut().enumerate() {
             let mut dma_sample = 0;
             if self.mse {
+                let psg1_routed = if channel == 0 {
+                    self.left_sqr1
+                } else {
+                    self.right_sqr1
+                };
+                if psg1_routed {
+                    let master_volume = if channel == 0 {
+                        self.left_volume
+                    } else {
+                        self.right_volume
+                    };
+                    dma_sample += self.square1_sample() * (master_volume as i16 + 1) / 8;
+                }
+
                 for dma in &mut self.dma_sound {
                     if dma.is_stereo_channel_enabled(channel) {
                         let value = dma.value as i16;
@@ -352,6 +417,7 @@ impl SoundController {
             *out_sample = dma_sample as i32 as f32;
         }
 
+        self.advance_square1();
         self.resampler.feed(&sample, &mut self.output_buffer);
 
         self.output_buffer.drain(..).for_each(|[left, right]| {
@@ -412,6 +478,20 @@ mod dma_fifo_trigger_tests {
         // DMA1: enabled, repeat, special timing (sound FIFO).
         dmac.write_16(1, 10, (1 << 15) | (1 << 9) | (3 << 12), &mut scheduler);
         dmac
+    }
+
+    #[test]
+    fn square1_generates_the_configured_duty_waveform() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.sqr1_rate = 2047;
+        sound.sqr1_duty = DUTY_RATIOS[2];
+        sound.sqr1_cur_vol = 8;
+
+        assert_eq!(sound.square1_sample(), 128);
+        sound.cycles = 64;
+        assert_eq!(sound.square1_sample(), -128);
     }
 
     #[test]
