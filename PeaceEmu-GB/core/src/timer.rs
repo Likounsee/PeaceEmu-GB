@@ -587,6 +587,58 @@ mod tests {
     }
 
     #[test]
+    fn disabling_timer_at_overflow_deadline_replays_irq_before_control_write() {
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
+        let mut timers = Timers::new(flags.clone());
+        let mut dmac = DmaController::new(flags.clone());
+        let mut sched = Scheduler::new();
+        let mut apu = SoundController::new(&mut sched, 44_100.0);
+
+        timers.handle_write(REG_TM0CNT_L, 0xfffe, &mut sched);
+        timers.write_timer_ctl(0b1100_0000, 0, &mut sched);
+        sched.update(2);
+
+        timers.handle_write_at_access(
+            REG_TM0CNT_H,
+            0,
+            &mut apu,
+            &mut dmac,
+            &mut sched,
+        );
+
+        assert_ne!(flags.get().value() & (1 << Interrupt::Timer0_Overflow as usize), 0);
+        assert_eq!(timers[0].data, 0xfffe);
+        assert!(!timers[0].ctl.enabled());
+        assert!(!timers[0].is_scheduled);
+    }
+
+    #[test]
+    fn reload_write_at_overflow_deadline_uses_old_reload_for_elapsed_overflow() {
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
+        let mut timers = Timers::new(flags.clone());
+        let mut dmac = DmaController::new(flags.clone());
+        let mut sched = Scheduler::new();
+        let mut apu = SoundController::new(&mut sched, 44_100.0);
+
+        timers.handle_write(REG_TM0CNT_L, 0xfffe, &mut sched);
+        timers.write_timer_ctl(0b1100_0000, 0, &mut sched);
+        sched.update(2);
+
+        timers.handle_write_at_access(
+            REG_TM0CNT_L,
+            0x1234,
+            &mut apu,
+            &mut dmac,
+            &mut sched,
+        );
+
+        assert_ne!(flags.get().value() & (1 << Interrupt::Timer0_Overflow as usize), 0);
+        assert_eq!(timers[0].initial_data, 0x1234);
+        assert_eq!(timers[0].data, 0xfffe);
+        assert!(timers[0].is_scheduled);
+    }
+
+    #[test]
     fn counter_advance_reports_every_elapsed_overflow() {
         let mut timer = timer(0, 0, 0xffff);
         timer.initial_data = 0xfffe;
