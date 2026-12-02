@@ -595,7 +595,7 @@ mod tests {
         let mut apu = SoundController::new(&mut sched, 44_100.0);
 
         timers.handle_write(REG_TM0CNT_L, 0xfffe, &mut sched);
-        timers.write_timer_ctl(0b1100_0000, 0, &mut sched);
+        timers.write_timer_ctl(0, 0b1100_0000, &mut sched);
         sched.update(2);
 
         timers.handle_write_at_access(
@@ -621,7 +621,7 @@ mod tests {
         let mut apu = SoundController::new(&mut sched, 44_100.0);
 
         timers.handle_write(REG_TM0CNT_L, 0xfffe, &mut sched);
-        timers.write_timer_ctl(0b1100_0000, 0, &mut sched);
+        timers.write_timer_ctl(0, 0b1100_0000, &mut sched);
         sched.update(2);
 
         timers.handle_write_at_access(
