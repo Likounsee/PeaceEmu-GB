@@ -278,8 +278,12 @@ mod tests {
     }
 
     #[test]
-    fn chip_erase_clears_programmed_bytes() {
-        let mut flash = Flash::new(None, FlashSize::Flash64k);
+    fn chip_erase_clears_programmed_bytes_and_persists_the_result() {
+        let path = std::env::temp_dir().join(format!(
+            "peaceemu-flash-chip-erase-{}.sav",
+            std::process::id()
+        ));
+        let mut flash = Flash::new(Some(path.clone()), FlashSize::Flash64k);
         unlock_and_command(&mut flash, 0xA0);
         flash.write(0x0E00_0010, 0x12);
         unlock_and_command(&mut flash, 0xA0);
@@ -290,6 +294,10 @@ mod tests {
 
         assert_eq!(flash.read(0x0E00_0010), 0xff);
         assert_eq!(flash.read(0x0E00_FFF0), 0xff);
+        let persisted = std::fs::read(&path).unwrap();
+        assert_eq!(persisted[0x10], 0xff);
+        assert_eq!(persisted[0xfff0], 0xff);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
