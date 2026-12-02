@@ -591,7 +591,7 @@ mod dma_execution_tests {
             expected
         );
         assert!(!gba.io_devs.dmac.is_active());
-        assert!(!gba.io_devs.dmac.channels[0].ctrl.is_enabled());
+        assert_eq!(gba.io_devs.dmac.channels[0].ctrl.0 & (1 << 15), 0);
         assert_ne!(gba.interrupt_flags.get().value() & (1 << 8), 0);
     }
 }
