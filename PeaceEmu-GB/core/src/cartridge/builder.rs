@@ -192,7 +192,11 @@ impl GamepakBuilder {
                 info!("Emulating RTC!");
                 Some(Gpio::new_rtc())
             }
-            _ => unimplemented!("Gpio device {:?} not implemented", gpio_device),
+            unsupported => {
+                return Err(GBAError::CartridgeLoadError(format!(
+                    "GPIO device {unsupported:?} is not implemented"
+                )));
+            }
         };
 
         let size = bytes.len();
