@@ -224,8 +224,8 @@ impl Gpu {
 
     #[inline]
     fn do_alpha(&self, upper: Rgb15, lower: Rgb15) -> Rgb15 {
-        let eva = self.bldalpha.eva;
-        let evb = self.bldalpha.evb;
+        let eva = self.bldalpha.eva.min(16);
+        let evb = self.bldalpha.evb.min(16);
         upper.blend_with(lower, eva, evb)
     }
 
@@ -246,6 +246,22 @@ impl Gpu {
 mod tests {
     use super::*;
     use std::{cell::Cell, rc::Rc};
+
+    #[test]
+    fn alpha_blend_coefficients_are_clamped_to_sixteen() {
+        let mut scheduler = Scheduler::new();
+        let mut gpu = Gpu::new(&mut scheduler, Rc::new(Cell::new(Default::default())));
+        gpu.bldalpha.eva = 31;
+        gpu.bldalpha.evb = 0;
+
+        let result = gpu.do_alpha(Rgb15::from_rgb(16, 0, 0), Rgb15::BLACK);
+        assert_eq!(result, Rgb15::from_rgb(16, 0, 0));
+
+        gpu.bldalpha.eva = 0;
+        gpu.bldalpha.evb = 31;
+        let result = gpu.do_alpha(Rgb15::BLACK, Rgb15::from_rgb(0, 16, 0));
+        assert_eq!(result, Rgb15::from_rgb(0, 16, 0));
+    }
 
     #[test]
     fn semi_transparent_obj_blending_respects_window_effect_enable() {
