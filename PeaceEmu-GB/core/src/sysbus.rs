@@ -49,6 +49,11 @@ pub mod consts {
 use consts::*;
 
 #[inline]
+fn is_sram_address(addr: Addr) -> bool {
+    matches!((addr >> 24) as usize, PAGE_SRAM_LO | PAGE_SRAM_HI)
+}
+
+#[inline]
 fn sram_access_cycles(byte_cycles: usize, width: MemoryAccessWidth) -> usize {
     byte_cycles
         * match width {
@@ -177,6 +182,26 @@ impl SchedulerConnect for SysBus {
 }
 
 impl SysBus {
+    /// Perform a DMA write while applying restrictions specific to the DMA bus.
+    ///
+    /// Game Pak SRAM is not a valid DMA destination. Keep the normal bus timing,
+    /// but suppress the write so DMA cannot modify SRAM/Flash backup media.
+    #[inline]
+    pub(crate) fn dma_store_16(&mut self, addr: Addr, value: u16, access: MemoryAccess) {
+        self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
+        if !is_sram_address(addr) {
+            self.write_16(addr, value);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn dma_store_32(&mut self, addr: Addr, value: u32, access: MemoryAccess) {
+        self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
+        if !is_sram_address(addr) {
+            self.write_32(addr, value);
+        }
+    }
+
     pub fn new_with_memories(
         scheduler: Shared<Scheduler>,
         io: Shared<IoDevices>,
@@ -575,6 +600,17 @@ impl DmaNotifer for SysBus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dma_sram_destination_detection_covers_both_mirrors() {
+        assert!(is_sram_address(0x0e00_0000));
+        assert!(is_sram_address(0x0e00_7fff));
+        assert!(is_sram_address(0x0f00_0000));
+        assert!(is_sram_address(0x0f00_7fff));
+        assert!(!is_sram_address(0x0dff_ffff));
+        assert!(!is_sram_address(0x0800_0000));
+        assert!(!is_sram_address(0x0200_0000));
+    }
 
     #[test]
     fn sram_waitstates_are_applied_to_both_mirrored_pages() {
