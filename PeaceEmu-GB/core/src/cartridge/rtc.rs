@@ -233,8 +233,9 @@ impl Rtc {
             RegisterKind::Status => self.internal_buffer[0] = self.status.read(),
             RegisterKind::DateTime => {
                 let local: DateTime<Local> = Local::now();
+                // The RTC exposes a two-digit BCD year and wraps naturally
+                // at the century boundary.
                 let year = local.year();
-                assert!((2000..=2099).contains(&year)); // Wonder if I will live to see this one fail
 
                 let hour = if self.status.mode_24h() {
                     local.hour()
@@ -279,8 +280,14 @@ impl Rtc {
 
 impl GpioDevice for Rtc {
     fn write(&mut self, gpio_state: &GpioState, data: u16) {
-        assert_eq!(gpio_state[Port::Sck.index()], GpioDirection::Out);
-        assert_eq!(gpio_state[Port::Cs.index()], GpioDirection::Out);
+        if gpio_state[Port::Sck.index()] != GpioDirection::Out
+            || gpio_state[Port::Cs.index()] != GpioDirection::Out
+        {
+            warn!("RTC ignored GPIO write while SCK or CS is not configured as output");
+            self.serial_buffer.reset();
+            self.state = RtcState::Idle;
+            return;
+        }
 
         let old_sck = self.sck;
         let old_cs = self.cs;
@@ -384,8 +391,11 @@ impl GpioDevice for Rtc {
                         };
                         self.serial_buffer.reset();
                     }
+                } else if is_read_operation {
+                    warn!("RTC ignored read from command without a response payload: {reg:?}");
+                    self.state = Idle;
+                    self.serial_buffer.reset();
                 } else {
-                    assert!(!is_read_operation);
                     self.store_register(reg);
                     self.state = Idle;
                     self.serial_buffer.reset();
@@ -414,7 +424,12 @@ impl GpioDevice for Rtc {
                 };
 
                 trace!("RTC TX BIT {}", bit);
-                assert_eq!(gpio_state[Port::Sio.index()], GpioDirection::In);
+                if gpio_state[Port::Sio.index()] != GpioDirection::In {
+                    warn!("RTC aborted serial read because SIO is not configured as input");
+                    self.serial_buffer.reset();
+                    self.state = Idle;
+                    return;
+                }
                 self.sio.set(bit as u16);
 
                 if self.serial_buffer.is_empty() && new_byte_index == byte_count {
@@ -437,7 +452,12 @@ impl GpioDevice for Rtc {
                     return;
                 }
 
-                assert_eq!(gpio_state[Port::Sio.index()], GpioDirection::Out);
+                if gpio_state[Port::Sio.index()] != GpioDirection::Out {
+                    warn!("RTC aborted serial write because SIO is not configured as output");
+                    self.serial_buffer.reset();
+                    self.state = Idle;
+                    return;
+                }
 
                 self.serial_read();
                 if !self.serial_buffer.is_full() {
@@ -586,6 +606,36 @@ mod tests {
         start_serial_transfer(&mut rtc, &gpio_state);
         // Valid 0b0110 command header, followed by unsupported register 1.
         transmit_bits(&mut rtc, &gpio_state, &[0, 1, 1, 0, 1, 0, 0, 0]);
+        assert_eq!(rtc.state, RtcState::Idle);
+        assert!(rtc.serial_buffer.is_empty());
+    }
+
+    #[test]
+    fn invalid_gpio_directions_abort_rtc_transaction_without_panicking() {
+        setup_rtc!(rtc, gpio_state);
+        gpio_state[Port::Sck.index()] = GpioDirection::In;
+        rtc.write(&gpio_state, 0b0101);
+        assert_eq!(rtc.state, RtcState::Idle);
+        assert!(rtc.serial_buffer.is_empty());
+
+        gpio_state[Port::Sck.index()] = GpioDirection::Out;
+        start_serial_transfer(&mut rtc, &gpio_state);
+        transmit_bits(&mut rtc, &gpio_state, &[0, 1, 1, 0, 0, 0, 1, 1]);
+        assert!(matches!(rtc.state, RtcState::TxToMaster { .. }));
+
+        // SIO is still configured as output, but the RTC must not panic.
+        rtc.write(&gpio_state, 0b0100);
+        rtc.write(&gpio_state, 0b0101);
+        assert_eq!(rtc.state, RtcState::Idle);
+        assert!(rtc.serial_buffer.is_empty());
+    }
+
+    #[test]
+    fn read_command_for_zero_length_rtc_register_is_ignored() {
+        setup_rtc!(rtc, gpio_state);
+        start_serial_transfer(&mut rtc, &gpio_state);
+        // ForceReset has no response payload; issue it as a read.
+        transmit_bits(&mut rtc, &gpio_state, &[0, 1, 1, 0, 0, 0, 0, 1]);
         assert_eq!(rtc.state, RtcState::Idle);
         assert!(rtc.serial_buffer.is_empty());
     }
