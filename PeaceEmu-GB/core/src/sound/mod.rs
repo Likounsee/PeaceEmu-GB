@@ -77,6 +77,16 @@ pub struct SoundController {
     dmg_volume_ratio: f32,
 
     sqr1_rate: usize,
+    sqr1_phase_cycles: usize,
+    sqr2_rate: usize,
+    sqr2_phase_cycles: usize, 
+    sqr2_timed: bool,
+    sqr2_length: f32,
+    sqr2_duty: f32,
+    sqr2_step_time: usize,
+    sqr2_step_increase: bool,
+    sqr2_initial_vol: usize,
+    sqr2_cur_vol: usize,
     sqr1_timed: bool,
     sqr1_length: f32,
     sqr1_duty: f32,
@@ -117,6 +127,16 @@ impl SoundController {
             right_noise: false,
             dmg_volume_ratio: DMG_RATIOS[0],
             sqr1_rate: 0,
+            sqr1_phase_cycles: 0,
+            sqr2_rate: 0,
+            sqr2_phase_cycles: 0,
+            sqr2_timed: false,
+            sqr2_length: 0.0,
+            sqr2_duty: DUTY_RATIOS[0],
+            sqr2_step_time: 0,
+            sqr2_step_increase: false,
+            sqr2_initial_vol: 0,
+            sqr2_cur_vol: 16,
             sqr1_timed: false,
             sqr1_length: 0.0,
             sqr1_duty: DUTY_RATIOS[0],
@@ -141,7 +161,11 @@ impl SoundController {
         //     value
         // );
         match io_addr {
-            REG_SOUNDCNT_X => cbit(7, self.mse) | cbit(0, self.sqr1_cur_vol <= 15),
+            REG_SOUNDCNT_X => {
+                cbit(7, self.mse)
+                    | cbit(0, self.sqr1_cur_vol <= 15)
+                    | cbit(1, self.sqr2_cur_vol <= 15)
+            },
             REG_SOUNDCNT_L => {
                 self.left_volume as u16
                     | (self.right_volume as u16) << 4
@@ -206,6 +230,16 @@ impl SoundController {
                 self.dmg_volume_ratio = DMG_RATIOS[0];
                 self.cycles = 0;
                 self.sqr1_rate = 0;
+                self.sqr1_phase_cycles = 0;
+                self.sqr2_rate = 0;
+                self.sqr2_phase_cycles = 0;
+                self.sqr2_timed = false;
+                self.sqr2_length = 0.0;
+                self.sqr2_duty = DUTY_RATIOS[0];
+                self.sqr2_step_time = 0;
+                self.sqr2_step_increase = false;
+                self.sqr2_initial_vol = 0;
+                self.sqr2_cur_vol = 16;
                 self.sqr1_timed = false;
                 self.sqr1_length = 0.0;
                 self.sqr1_duty = DUTY_RATIOS[0];
@@ -271,9 +305,30 @@ impl SoundController {
                 self.sqr1_rate = value.bit_range(0..11) as usize;
                 self.sqr1_timed = value.bit(14);
                 if value.bit(15) {
+                    self.sqr1_phase_cycles = 0;
                     self.sqr1_cur_vol = self.sqr1_initial_vol;
                     if self.sqr1_timed && self.sqr1_length <= 0.0 {
                         self.sqr1_length = 64.0 / 256.0;
+                    }
+                }
+            }
+
+            REG_SOUND2CNT_L => {
+                self.sqr2_length = (64 - value.bit_range(0..6) as usize) as f32 / 256.0;
+                self.sqr2_duty = DUTY_RATIOS[value.bit_range(6..8) as usize];
+                self.sqr2_step_time = value.bit_range(8..11) as usize;
+                self.sqr2_step_increase = value.bit(11);
+                self.sqr2_initial_vol = value.bit_range(12..16) as usize;
+            }
+
+            REG_SOUND2CNT_H => {
+                self.sqr2_rate = value.bit_range(0..11) as usize;
+                self.sqr2_timed = value.bit(14);
+                if value.bit(15) {
+                    self.sqr2_phase_cycles = 0;
+                    self.sqr2_cur_vol = self.sqr2_initial_vol;
+                    if self.sqr2_timed && self.sqr2_length <= 0.0 {
+                        self.sqr2_length = 64.0 / 256.0;
                     }
                 }
             }
@@ -330,6 +385,23 @@ impl SoundController {
         }
     }
 
+    fn square2_sample(&self) -> i16 {
+        if !self.mse || self.sqr2_cur_vol > 15 || self.sqr2_rate >= 2048 {
+            return 0;
+        }
+
+        let step_period = (2048 - self.sqr2_rate) * 16;
+        let phase = (self.sqr2_phase_cycles / step_period) % 8;
+        let duty_steps = (self.sqr2_duty * 8.0) as usize;
+        let amplitude = self.sqr2_cur_vol as i16 * 16;
+
+        if phase < duty_steps {
+            amplitude
+        } else {
+            -amplitude
+        }
+    }
+
     /// Advance channel-1 length and envelope counters by one output sample.
     fn advance_square1(&mut self) {
         if !self.mse {
@@ -339,6 +411,8 @@ impl SoundController {
 
         let previous_cycles = self.cycles;
         self.cycles = self.cycles.wrapping_add(self.cycles_per_sample);
+        self.sqr1_phase_cycles = self.sqr1_phase_cycles.wrapping_add(self.cycles_per_sample);
+        self.sqr2_phase_cycles = self.sqr2_phase_cycles.wrapping_add(self.cycles_per_sample);
 
         if self.sqr1_timed && self.sqr1_cur_vol <= 15 {
             self.sqr1_length -= self.cycles_per_sample as f32 / 16_777_216.0;
@@ -361,6 +435,30 @@ impl SoundController {
                     self.sqr1_cur_vol = (self.sqr1_cur_vol + 1).min(15);
                 } else {
                     self.sqr1_cur_vol = self.sqr1_cur_vol.saturating_sub(1);
+                }
+            }
+        }
+
+        if self.sqr2_timed && self.sqr2_cur_vol <= 15 {
+            self.sqr2_length -= self.cycles_per_sample as f32 / 16_777_216.0;
+            if self.sqr2_length <= 0.0 {
+                self.sqr2_length = 0.0;
+                self.sqr2_cur_vol = 16;
+            }
+        }
+
+        if self.sqr2_step_time != 0
+            && self.sqr2_cur_vol <= 15
+            && (!self.sqr2_timed || self.sqr2_length > 0.0)
+        {
+            let envelope_period = self.sqr2_step_time * 262_144;
+            let previous_steps = previous_cycles / envelope_period;
+            let current_steps = self.cycles / envelope_period;
+            for _ in previous_steps..current_steps {
+                if self.sqr2_step_increase {
+                    self.sqr2_cur_vol = (self.sqr2_cur_vol + 1).min(15);
+                } else {
+                    self.sqr2_cur_vol = self.sqr2_cur_vol.saturating_sub(1);
                 }
             }
         }
@@ -414,6 +512,22 @@ impl SoundController {
                     };
                     let channel_sample =
                         (self.square1_sample() as f32 * self.dmg_volume_ratio).round() as i16;
+                    dma_sample += channel_sample * (master_volume as i16 + 1) / 8;
+                }
+
+                let psg2_routed = if channel == 0 {
+                    self.left_sqr2
+                } else {
+                    self.right_sqr2
+                };
+                if psg2_routed {
+                    let master_volume = if channel == 0 {
+                        self.left_volume
+                    } else {
+                        self.right_volume
+                    };
+                    let channel_sample =
+                        (self.square2_sample() as f32 * self.dmg_volume_ratio).round() as i16;
                     dma_sample += channel_sample * (master_volume as i16 + 1) / 8;
                 }
 
@@ -504,6 +618,26 @@ mod dma_fifo_trigger_tests {
 
         sound.handle_write(REG_SOUNDCNT_X, 0);
         assert_eq!(sound.handle_read(REG_SOUNDCNT_X) & 0x81, 0);
+    }
+
+    #[test]
+    fn square2_registers_trigger_and_generate_a_duty_waveform() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+        sound.handle_write(
+            REG_SOUND2CNT_L,
+            0 | (2 << 6) | (0 << 8) | (15 << 12),
+        );
+        sound.handle_write(REG_SOUND2CNT_H, 2047 | (1 << 14) | (1 << 15));
+
+        assert_eq!(sound.sqr2_cur_vol, 15);
+        assert_eq!(sound.sqr2_phase_cycles, 0);
+        assert_eq!(sound.handle_read(REG_SOUNDCNT_X) & 0x02, 0x02);
+        assert_eq!(sound.square2_sample(), 240);
+
+        sound.sqr2_phase_cycles = 64;
+        assert_eq!(sound.square2_sample(), -240);
     }
 
     #[test]
