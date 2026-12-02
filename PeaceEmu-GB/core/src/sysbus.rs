@@ -97,6 +97,11 @@ fn dma_source_uses_open_bus(channel_id: usize, addr: Addr) -> bool {
     !(internal_memory || accessible_gamepak_rom)
 }
 
+#[inline]
+fn dma_open_bus_halfword(value: u32, addr: Addr) -> u16 {
+    (value >> ((addr & 2) * 8)) as u16
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DmaIoRegisterRead {
     OpenBus,
@@ -299,7 +304,7 @@ impl SysBus {
             // The I/O bus is 32-bit: a halfword access selects the lane
             // addressed by A1 rather than always exposing the low half.
             DmaIoRegisterRead::OpenBus => {
-                Some((self.dma_bus_value >> ((addr & 2) * 8)) as u16)
+                Some(dma_open_bus_halfword(self.dma_bus_value, addr))
             },
             DmaIoRegisterRead::Zero => Some(0),
             DmaIoRegisterRead::Control { channel_id } => {
@@ -948,32 +953,17 @@ mod tests {
             0x0400_0400, // unmapped I/O
             0x0400_0804, // outside the special mirrored register
             0x0401_0000, // unmapped I/O mirror page
-            0x0500_0400 - 1, // last byte of palette is still mapped by mirroring
         ] {
-            if addr == 0x0500_0400 - 1 {
-                continue;
-            }
             assert!(!is_dma_internal_source_address(addr), "addr={addr:#010x}");
         }
     }
 
     #[test]
     fn dma_io_open_bus_reads_select_the_addressed_halfword_lane() {
-        let bus = SysBus {
-            io: unsafe { std::mem::MaybeUninit::zeroed().assume_init() },
-            scheduler: unsafe { std::mem::MaybeUninit::zeroed().assume_init() },
-            arm_core: Default::default(),
-            bios: unsafe { std::mem::MaybeUninit::zeroed().assume_init() },
-            ewram: vec![].into_boxed_slice(),
-            iwram: vec![].into_boxed_slice(),
-            cartridge: unsafe { std::mem::MaybeUninit::zeroed().assume_init() },
-            cycle_luts: CycleLookupTables::default(),
-            dma_bus_value: 0x1234_5678,
-            trace_access: false,
-        };
-        assert_eq!(bus.dma_bus_value >> 16, 0x1234);
-        assert_eq!((bus.dma_bus_value >> 0) as u16, 0x5678);
-        assert_eq!((bus.dma_bus_value >> 16) as u16, 0x1234);
+        let latch = 0x1234_5678;
+        assert_eq!(dma_open_bus_halfword(latch, 0x0400_00b0), 0x5678);
+        assert_eq!(dma_open_bus_halfword(latch, 0x0400_00b2), 0x1234);
+        assert_eq!(dma_open_bus_halfword(latch, 0x0400_00b3), 0x1234);
     }
 
     #[test]
