@@ -94,8 +94,8 @@ impl Gpu {
                 for (x, is_occupid) in occupied
                     .iter_mut()
                     .enumerate()
-                    .take(self.win0.right())
-                    .skip(self.win0.left())
+                    .take(self.win1.right())
+                    .skip(self.win1.left())
                 {
                     if *is_occupid {
                         continue;
@@ -237,3 +237,37 @@ impl Gpu {
         c.blend_with(Rgb15::BLACK, 16 - evy, evy)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::Cell, rc::Rc};
+
+    #[test]
+    fn window1_uses_its_own_horizontal_bounds() {
+        let mut scheduler = Scheduler::new();
+        let mut gpu = Gpu::new(&mut scheduler, Rc::new(Cell::new(Default::default())));
+        gpu.dispcnt.enable_bg[0] = true;
+        gpu.dispcnt.enable_window1 = true;
+
+        gpu.win0.left = 0;
+        gpu.win0.right = 10;
+        gpu.win1.left = 20;
+        gpu.win1.right = 30;
+        gpu.win1.top = 0;
+        gpu.win1.bottom = DISPLAY_HEIGHT as u8;
+        gpu.win1.flags = WindowFlags::empty();
+        gpu.winout_flags = WindowFlags::BG0;
+
+        let bg_color = Rgb15::from_rgb(31, 0, 0);
+        for x in 0..DISPLAY_WIDTH {
+            gpu.bg_line[0][x] = bg_color;
+        }
+
+        gpu.finalize_scanline(0, 0);
+
+        assert_eq!(gpu.frame_buffer[5], bg_color.to_rgb24());
+        assert_eq!(gpu.frame_buffer[25], Rgb15(0).to_rgb24());
+    }
+}
+
