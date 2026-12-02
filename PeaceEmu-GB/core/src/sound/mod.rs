@@ -341,7 +341,7 @@ impl SoundController {
                     | cbit(3, self.noise_short)
                     | ((self.noise_shift as u16) << 4)
                     | cbit(14, self.noise_timed)
-            }
+            },
             REG_WAVE_RAM..=REG_WAVE_RAM_END => {
                 let offset = (io_addr - REG_WAVE_RAM) as usize;
                 let start = (self.wave_bank ^ 1) * 16 + offset;
@@ -358,7 +358,7 @@ impl SoundController {
                     | cbit(13, self.right_sqr2)
                     | cbit(14, self.right_wave)
                     | cbit(15, self.right_noise)
-            }
+            },
 
             REG_SOUNDCNT_H => {
                 DMG_RATIOS
@@ -373,7 +373,7 @@ impl SoundController {
                     | cbit(12, self.dma_sound[1].enable_right)
                     | cbit(13, self.dma_sound[1].enable_left)
                     | cbit(14, self.dma_sound[1].timer_select != 0)
-            }
+            },
 
             REG_SOUNDBIAS => self.sound_bias,
 
