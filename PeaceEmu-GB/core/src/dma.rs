@@ -117,7 +117,7 @@ impl DmaChannel {
             self.fifo_mode = timing == 3
                 && ctrl.repeat()
                 && (self.id == 1 || self.id == 2)
-                && (self.dst == REG_FIFO_A || self.dst == REG_FIFO_B);
+                && (self.dst & !3 == REG_FIFO_A || self.dst & !3 == REG_FIFO_B);
         }
         if !ctrl.is_enabled() {
             self.running = false;
@@ -361,7 +361,7 @@ impl DmaController {
             if self.channels[i].ctrl.is_enabled()
                 && self.channels[i].running
                 && self.channels[i].ctrl.timing() == 3
-                && self.channels[i].dst == fifo_addr
+                && self.channels[i].dst & !3 == fifo_addr
             {
                 self.queue_channel(i);
             }
@@ -566,6 +566,22 @@ mod tests {
         dmac.pending_set = 0;
         dmac.notify_sound_fifo(REG_FIFO_B);
         assert_eq!(dmac.pending_set, 1 << 2);
+    }
+
+    #[test]
+    fn fifo_dma_recognizes_word_aligned_destination_addresses() {
+        for low_bits in [0, 1, 2, 3] {
+            let mut dmac = DmaController::new(interrupt_flags());
+            let mut sched = Scheduler::new();
+
+            dmac.channels[1].dst = REG_FIFO_A | low_bits;
+            dmac.write_16(1, 10, (1 << 15) | (1 << 9) | (3 << 12), &mut sched);
+
+            assert!(dmac.channels[1].fifo_mode, "low address bits {low_bits}");
+            dmac.notify_sound_fifo(REG_FIFO_A);
+            assert_eq!(dmac.pending_set, 1 << 1, "low address bits {low_bits}");
+            assert_eq!(dmac.channels[1].internal.remaining, 4);
+        }
     }
 
     #[test]
