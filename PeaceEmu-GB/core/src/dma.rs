@@ -230,10 +230,16 @@ impl DmaController {
         self.pending_set != 0
     }
 
+    /// Return the highest-priority pending DMA channel (DMA0 before DMA3).
+    #[inline]
+    fn highest_priority_pending_channel(&self) -> Option<usize> {
+        (0..4).find(|id| self.pending_set & (1 << id) != 0)
+    }
+
     /// Perform one unit from the highest-priority pending channel.
     /// The main scheduler can dispatch hardware events between bus accesses.
     pub fn perform_work(&mut self, sb: &mut SysBus) {
-        let Some(id) = (0..4).find(|id| self.pending_set & (1 << id) != 0) else {
+        let Some(id) = self.highest_priority_pending_channel() else {
             return;
         };
 
@@ -485,6 +491,21 @@ mod tests {
         assert_eq!(dmac.pending_set, 1 << 3);
     }
     
+    #[test]
+    fn pending_dma_channels_are_selected_in_hardware_priority_order() {
+        let mut dmac = DmaController::new(interrupt_flags());
+
+        dmac.pending_set = (1 << 1) | (1 << 2) | (1 << 3);
+        assert_eq!(dmac.highest_priority_pending_channel(), Some(1));
+
+        // A newly pending higher-priority channel wins at the next unit boundary.
+        dmac.pending_set |= 1 << 0;
+        assert_eq!(dmac.highest_priority_pending_channel(), Some(0));
+
+        dmac.pending_set &= !(1 << 0);
+        assert_eq!(dmac.highest_priority_pending_channel(), Some(1));
+    }
+
     #[test]
     fn queued_dma_request_latches_effective_transfer_length() {
         let mut dmac = DmaController::new(interrupt_flags());
