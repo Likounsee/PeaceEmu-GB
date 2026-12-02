@@ -84,6 +84,8 @@ pub struct SoundController {
 
     sqr1_rate: usize,
     #[serde(default)]
+    sqr1_length_reg: usize,
+    #[serde(default)]
     sqr1_phase_cycles: usize,
     #[serde(default)]
     sqr1_sweep_time: usize,
@@ -101,6 +103,8 @@ pub struct SoundController {
     sqr1_sweep_negate_used: bool,
     #[serde(default)]
     sqr2_rate: usize,
+    #[serde(default)]
+    sqr2_length_reg: usize,
     #[serde(default)]
     sqr2_phase_cycles: usize, 
     #[serde(default)]
@@ -211,6 +215,7 @@ impl SoundController {
             right_noise: false,
             dmg_volume_ratio: DMG_RATIOS[0],
             sqr1_rate: 0,
+            sqr1_length_reg: 0,
             sqr1_phase_cycles: 0,
             sqr1_sweep_time: 0,
             sqr1_sweep_negate: false,
@@ -220,6 +225,7 @@ impl SoundController {
             sqr1_sweep_enabled: false,
             sqr1_sweep_negate_used: false,
             sqr2_rate: 0,
+            sqr2_length_reg: 0,
             sqr2_phase_cycles: 0,
             sqr2_timed: false,
             sqr2_length: 0.0,
@@ -389,6 +395,7 @@ impl SoundController {
                 self.dmg_volume_ratio = DMG_RATIOS[0];
                 self.cycles = 0;
                 self.sqr1_rate = 0;
+                self.sqr1_length_reg = 0;
                 self.sqr1_phase_cycles = 0;
                 self.sqr1_sweep_time = 0;
                 self.sqr1_sweep_negate = false;
@@ -398,6 +405,7 @@ impl SoundController {
                 self.sqr1_sweep_enabled = false;
                 self.sqr1_sweep_negate_used = false;
                 self.sqr2_rate = 0;
+                self.sqr2_length_reg = 0;
                 self.sqr2_phase_cycles = 0;
                 self.sqr2_timed = false;
                 self.sqr2_length = 0.0;
@@ -495,7 +503,8 @@ impl SoundController {
             }
 
             REG_SOUND1CNT_H => {
-                self.sqr1_length = (64 - value.bit_range(0..6) as usize) as f32 / 256.0;
+                self.sqr1_length_reg = value.bit_range(0..6) as usize;
+                self.sqr1_length = (64 - self.sqr1_length_reg) as f32 / 256.0;
                 self.sqr1_duty = DUTY_RATIOS[value.bit_range(6..8) as usize];
                 self.sqr1_step_time = value.bit_range(8..11) as usize;
                 self.sqr1_step_increase = value.bit(11);
@@ -519,13 +528,15 @@ impl SoundController {
                         self.sqr1_cur_vol = 16;
                     }
                     if self.sqr1_timed && self.sqr1_length <= 0.0 {
-                        self.sqr1_length = 64.0 / 256.0;
+                        self.sqr1_length =
+                            (64 - self.sqr1_length_reg) as f32 / 256.0;
                     }
                 }
             }
 
             REG_SOUND2CNT_L => {
-                self.sqr2_length = (64 - value.bit_range(0..6) as usize) as f32 / 256.0;
+                self.sqr2_length_reg = value.bit_range(0..6) as usize;
+                self.sqr2_length = (64 - self.sqr2_length_reg) as f32 / 256.0;
                 self.sqr2_duty = DUTY_RATIOS[value.bit_range(6..8) as usize];
                 self.sqr2_step_time = value.bit_range(8..11) as usize;
                 self.sqr2_step_increase = value.bit(11);
@@ -539,7 +550,8 @@ impl SoundController {
                     self.sqr2_phase_cycles = 0;
                     self.sqr2_cur_vol = self.sqr2_initial_vol;
                     if self.sqr2_timed && self.sqr2_length <= 0.0 {
-                        self.sqr2_length = 64.0 / 256.0;
+                        self.sqr2_length =
+                            (64 - self.sqr2_length_reg) as f32 / 256.0;
                     }
                 }
             }
@@ -568,7 +580,8 @@ impl SoundController {
                     self.wave_phase_cycles = 0;
                     self.wave_active = self.wave_enabled;
                     if self.wave_timed && self.wave_length <= 0.0 {
-                        self.wave_length = 1.0;
+                        self.wave_length =
+                            (256 - self.wave_length_reg) as f32 / 256.0;
                     }
                 }
             }
@@ -593,7 +606,8 @@ impl SoundController {
                     self.noise_cur_vol = self.noise_initial_vol;
                     self.noise_active = true;
                     if self.noise_timed && self.noise_length <= 0.0 {
-                        self.noise_length = 64.0 / 256.0;
+                        self.noise_length =
+                            (64 - self.noise_length_reg) as f32 / 256.0;
                     }
                 }
             }
@@ -1227,6 +1241,41 @@ mod dma_fifo_trigger_tests {
 
         sound.sqr2_phase_cycles = 64;
         assert_eq!(sound.square2_sample(), -240);
+    }
+
+    #[test]
+    fn square_channels_reload_the_programmed_length_on_trigger() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+
+        sound.handle_write(REG_SOUND1CNT_H, 16);
+        sound.sqr1_length = 0.0;
+        sound.handle_write(REG_SOUND1CNT_X, (1 << 14) | (1 << 15));
+        assert_eq!(sound.sqr1_length, 48.0 / 256.0);
+
+        sound.handle_write(REG_SOUND2CNT_L, 24);
+        sound.sqr2_length = 0.0;
+        sound.handle_write(REG_SOUND2CNT_H, (1 << 14) | (1 << 15));
+        assert_eq!(sound.sqr2_length, 40.0 / 256.0);
+    }
+
+    #[test]
+    fn wave_and_noise_channels_reload_their_programmed_lengths() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+
+        sound.handle_write(REG_SOUND3CNT_L, 1 << 7);
+        sound.handle_write(REG_SOUND3CNT_H, 100 | (1 << 13));
+        sound.wave_length = 0.0;
+        sound.handle_write(REG_SOUND3CNT_X, (1 << 14) | (1 << 15));
+        assert_eq!(sound.wave_length, 156.0 / 256.0);
+
+        sound.handle_write(REG_SOUND4CNT_L, 20 | (15 << 12));
+        sound.noise_length = 0.0;
+        sound.handle_write(REG_SOUND4CNT_H, (1 << 14) | (1 << 15));
+        assert_eq!(sound.noise_length, 44.0 / 256.0);
     }
 
     #[test]
