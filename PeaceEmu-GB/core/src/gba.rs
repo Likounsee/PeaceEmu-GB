@@ -327,8 +327,9 @@ impl GameBoyAdvance {
         let interrupt_enabled =
             self.io_devs.intc.interrupt_enable.0 & (1 << Interrupt::Keypad as u16) != 0;
 
+        let previous_keyinput = self.last_keyinput;
         self.last_keyinput = current_keyinput;
-        if keypad::irq_triggered(self.last_keyinput, current_keyinput, keycnt, interrupt_enabled) {
+        if keypad::irq_triggered(previous_keyinput, current_keyinput, keycnt, interrupt_enabled) {
             signal_irq(&self.io_devs.intc.interrupt_flags, Interrupt::Keypad);
         }
     }
