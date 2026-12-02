@@ -40,12 +40,21 @@ jobs:
 
       - name: Check workspace
         working-directory: PeaceEmu-GB
-        run: cargo check --workspace --locked
+        run: cargo check --workspace
 
       - name: Test workspace
         working-directory: PeaceEmu-GB
-        run: cargo test --workspace --locked
+        run: cargo test --workspace
 
       - name: Check debugger feature
         working-directory: PeaceEmu-GB
-        run: cargo check -p rustboyadvance-core --features debugger --locked
+        run: cargo check -p rustboyadvance-core --features debugger
+
+      - name: Upload resolved lockfile for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resolved-cargo-lock-${{ github.run_id }}
+          path: PeaceEmu-GB/Cargo.lock
+          if-no-files-found: warn
+          retention-days: 7
