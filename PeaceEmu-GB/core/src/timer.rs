@@ -187,30 +187,29 @@ impl Timers {
     }
 
     pub fn write_timer_ctl(&mut self, id: usize, value: u16, sched: &mut Scheduler) {
-        let timer = &mut self.timers[id];
         let new_ctl = TimerCtl(value);
         #[cfg(feature = "debugger")]
-        let old_enabled = timer.ctl.enabled();
-        let was_enabled = timer.ctl.enabled();
+        let old_enabled = self.timers[id].ctl.enabled();
+        let was_enabled = self.timers[id].ctl.enabled();
         let new_enabled = new_ctl.enabled();
 
         // Preserve elapsed ticks before changing the clock source or stopping
         // a running timer. Cascade timers are advanced only by their predecessor.
-        if was_enabled && timer.is_scheduled {
-            timer.sync_timer_data(sched.timestamp());
+        if was_enabled && self.timers[id].is_scheduled {
+            self.timers[id].sync_timer_data(sched.timestamp());
         }
 
         // Timer 0 has no preceding timer and therefore cannot use cascade mode.
         let cascade = id != 0 && new_ctl.cascade();
-        timer.prescalar_shift = SHIFT_LUT[new_ctl.prescalar() as usize];
-        timer.ctl = new_ctl;
+        self.timers[id].prescalar_shift = SHIFT_LUT[new_ctl.prescalar() as usize];
+        self.timers[id].ctl = new_ctl;
 
         self.cancel_timer_event(id, sched);
         if new_enabled {
             if !was_enabled {
                 // TMxCNT_L writes update the reload register, not the live counter.
                 // The counter is loaded only on the disabled -> enabled transition.
-                timer.data = timer.initial_data;
+                self.timers[id].data = self.timers[id].initial_data;
             }
 
             if cascade {
