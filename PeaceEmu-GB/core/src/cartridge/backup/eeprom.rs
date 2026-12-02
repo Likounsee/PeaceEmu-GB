@@ -190,27 +190,35 @@ impl EepromChip {
             }
             RxData => {
                 if self.rx_count == 64 {
+                    // Hold the complete page in the transmit buffer until the
+                    // stop bit arrives. A malformed command must not modify the
+                    // persistent save before the transaction is accepted.
+                    self.tx_buffer = self.rx_buffer;
+                    self.reset_rx_buffer();
+                    next_state = Some(StopBit(Write));
+                }
+            }
+            StopBit(Write) => {
+                if self.rx_buffer & 1 == 0 {
                     debug!(
                         "writing {:#x} to memory address {:#x}",
-                        self.rx_buffer, self.address
+                        self.tx_buffer, self.address
                     );
-                    let bytes = self.rx_buffer.to_be_bytes();
+                    let bytes = self.tx_buffer.to_be_bytes();
                     let end = self.address + bytes.len();
                     if let Some(destination) = self.memory.bytes_mut().get_mut(self.address..end) {
                         destination.copy_from_slice(&bytes);
                         self.memory.flush();
+                        self.chip_ready = true;
                     } else {
                         log::warn!(
                             "ignored EEPROM write outside save memory: address {:#x}",
                             self.address
                         );
                     }
-                    next_state = Some(StopBit(Write));
-                    self.reset_rx_buffer();
+                } else {
+                    log::warn!("EEPROM rejected WRITE command with an invalid stop bit");
                 }
-            }
-            StopBit(Write) => {
-                self.chip_ready = true;
                 self.state = RxInstruction;
                 self.reset_rx_buffer();
                 self.reset_tx_buffer();
@@ -529,6 +537,23 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), original);
 
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn write_command_with_invalid_stop_bit_does_not_modify_save_memory() {
+        let memory = BackupFile::new(EepromType::Eeprom512.size(), None);
+        let mut chip = EepromChip::new(EepromType::Eeprom512, memory);
+        let payload = *b"NO-WRITE";
+        let mut request = make_spi_write_request(2, payload);
+        *request.last_mut().unwrap() = 1;
+
+        for bit in request {
+            chip.clock_data_in(EEPROM_BASE_ADDR, bit as u8);
+        }
+
+        assert_eq!(&chip.memory.bytes()[16..24], &[0xff; 8]);
+        assert!(!chip.chip_ready);
+        assert!(matches!(chip.state, SpiState::RxInstruction));
     }
 
     #[test]
