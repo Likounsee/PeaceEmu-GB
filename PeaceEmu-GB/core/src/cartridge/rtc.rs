@@ -498,12 +498,13 @@ impl GpioDevice for Rtc {
                         };
                         self.serial_buffer.reset();
                     }
-                } else if is_read_operation {
-                    warn!("RTC ignored read from command without a response payload: {reg:?}");
-                    self.state = Idle;
-                    self.serial_buffer.reset();
                 } else {
-                    self.store_register(reg);
+                    // The S-3511A reset command ignores its R/W bit.
+                    if reg == RegisterKind::ForceReset || !is_read_operation {
+                        self.store_register(reg);
+                    } else {
+                        warn!("RTC ignored read from command without a response payload: {reg:?}");
+                    }
                     self.state = Idle;
                     self.serial_buffer.reset();
                 }
@@ -794,13 +795,20 @@ mod tests {
     }
 
     #[test]
-    fn read_command_for_zero_length_rtc_register_is_ignored() {
+    fn force_reset_command_ignores_the_read_write_bit() {
         setup_rtc!(rtc, gpio_state);
+        rtc.status.write(0x40);
+        rtc.internal_buffer = [0x24, 0x12, 0x31, 0x06, 0x17, 0x59, 0x59, 0];
+
         start_serial_transfer(&mut rtc, &gpio_state);
-        // ForceReset has no response payload; issue it as a read.
+        // The S-3511A reset command's R/W bit is explicitly don't-care.
         transmit_bits(&mut rtc, &gpio_state, &[0, 1, 1, 0, 0, 0, 0, 1]);
+
         assert_eq!(rtc.state, RtcState::Idle);
         assert!(rtc.serial_buffer.is_empty());
+        assert_eq!(rtc.status.read(), 0);
+        rtc.load_register(RegisterKind::DateTime);
+        assert_eq!(&rtc.internal_buffer[..6], &[0x00, 0x01, 0x01, 0x00, 0x00, 0x00]);
     }
 
     #[test]
