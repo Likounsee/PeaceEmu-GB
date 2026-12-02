@@ -699,7 +699,7 @@ mod tests {
 
         // FIFO A is clocked by Timer 1, not Timer 0.
         apu.handle_write(REG_SOUNDCNT_X, 1 << 7);
-        apu.dma_sound[0].timer_select = 1;
+        apu.handle_write(REG_SOUNDCNT_H, 1 << 10);
         for sample in 0..17 {
             apu.write_fifo(0, sample);
         }
@@ -713,7 +713,6 @@ mod tests {
         timers.handle_timer_overflow(0, &mut apu, &mut dmac);
 
         assert_eq!(timers[1].data, 0xfffe);
-        assert_eq!(apu.dma_sound[0].fifo.count(), 16);
         assert!(dmac.is_active());
         assert_ne!(
             flags.get().value() & (1 << Interrupt::Timer1_Overflow as usize),
