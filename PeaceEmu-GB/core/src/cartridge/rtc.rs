@@ -698,11 +698,11 @@ mod tests {
     fn rtc_time_write_preserves_date_and_honors_twelve_hour_pm() {
         let mut rtc = Rtc::new();
         rtc.status.set_mode_24h(false);
-        rtc.internal_buffer[..3].copy_from_slice(&[0x4b, 0x23, 0x45]);
+        rtc.internal_buffer[..3].copy_from_slice(&[0x8b, 0x23, 0x45]);
         rtc.store_register(RegisterKind::Time);
 
         rtc.load_register(RegisterKind::Time);
-        assert_eq!(rtc.internal_buffer[0], 0x4b);
+        assert_eq!(rtc.internal_buffer[0], 0x8b);
         assert_eq!(rtc.internal_buffer[1], 0x23);
         assert!((0x45..=0x46).contains(&rtc.internal_buffer[2]));
     }
