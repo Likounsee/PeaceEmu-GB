@@ -270,6 +270,10 @@ impl SoundController {
         }
     }
 
+    pub fn sample_period(&self) -> usize {
+        self.cycles_per_sample
+    }
+
     pub fn handle_read(&self, io_addr: u32) -> u16 {
         // println!(
         //     "Read {} ({:08x}) = {:04x}",
