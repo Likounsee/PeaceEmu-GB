@@ -515,7 +515,7 @@ impl SoundController {
         let sample_count = if self.wave_dimension_64 { 64 } else { 32 };
         let sample_index = (self.wave_phase_cycles / step_period) % sample_count;
         let (bank, index) = if self.wave_dimension_64 {
-            (sample_index / 32, sample_index % 32)
+            (self.wave_bank ^ (sample_index / 32), sample_index % 32)
         } else {
             (self.wave_bank, sample_index)
         };
@@ -818,7 +818,7 @@ mod dma_fifo_trigger_tests {
         assert_eq!(sound.wave_ram[0], 0xf0);
         assert_eq!(sound.wave_ram[16], 0);
         assert!(sound.wave_active);
-        assert_eq!(sound.handle_read(REG_WAVE_RAM), 0x00f0);
+        assert_eq!(sound.handle_read(REG_WAVE_RAM), 0x0000);
         assert_eq!(sound.handle_read(REG_SOUNDCNT_X) & 0x04, 0x04);
         assert_eq!(sound.wave3_sample(), 112);
 
@@ -833,10 +833,11 @@ mod dma_fifo_trigger_tests {
         sound.mse = true;
         sound.wave_active = true;
         sound.wave_dimension_64 = true;
+        sound.wave_bank = 1;
         sound.wave_volume = 1;
         sound.wave_rate = 2047;
-        sound.wave_ram[0] = 0xf0;
-        sound.wave_ram[16] = 0x00;
+        sound.wave_ram[0] = 0x00;
+        sound.wave_ram[16] = 0xf0;
 
         assert_eq!(sound.wave3_sample(), 112);
         sound.wave_phase_cycles = 32 * 8;
@@ -862,8 +863,9 @@ mod dma_fifo_trigger_tests {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);
         sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
-        sound.handle_write(REG_SOUND3CNT_L, 1 << 7);
+        sound.handle_write(REG_SOUND3CNT_L, (1 << 7) | (1 << 6));
         sound.handle_write(REG_WAVE_RAM, 0x00f0);
+        sound.handle_write(REG_SOUND3CNT_L, 1 << 7);
         sound.handle_write(REG_SOUND3CNT_H, 1 << 13);
         sound.handle_write(REG_SOUND3CNT_X, 2047 | (1 << 15));
 
