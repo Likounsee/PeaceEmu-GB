@@ -17,7 +17,7 @@ fn encode_hour(local: &DateTime<Local>, mode_24h: bool) -> u8 {
     } else {
         hour12 % 12
     };
-    num2bcd(hour as u8) | ((is_pm as u8) << 6)
+    num2bcd(hour as u8) | if !mode_24h && is_pm { 1 << 7 } else { 0 }
 }
 
 fn encode_weekday(weekday: Weekday) -> u8 {
@@ -670,10 +670,10 @@ mod tests {
 
         assert_eq!(encode_hour(&midnight, false), 0x00);
         assert_eq!(encode_hour(&midnight, true), 0x00);
-        assert_eq!(encode_hour(&noon, false), 0x40);
-        assert_eq!(encode_hour(&noon, true), 0x52);
-        assert_eq!(encode_hour(&afternoon, false), 0x41);
-        assert_eq!(encode_hour(&afternoon, true), 0x53);
+        assert_eq!(encode_hour(&noon, false), 0x80);
+        assert_eq!(encode_hour(&noon, true), 0x12);
+        assert_eq!(encode_hour(&afternoon, false), 0x81);
+        assert_eq!(encode_hour(&afternoon, true), 0x13);
     }
 
     #[test]
