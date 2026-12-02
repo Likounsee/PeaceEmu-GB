@@ -236,7 +236,7 @@ impl SoundController {
             }
             REG_WAVE_RAM..=REG_WAVE_RAM_END => {
                 let offset = (io_addr - REG_WAVE_RAM) as usize;
-                let start = self.wave_bank * 16 + offset;
+                let start = (self.wave_bank ^ 1) * 16 + offset;
                 u16::from_le_bytes([self.wave_ram[start], self.wave_ram[start + 1]])
             },
             REG_SOUNDCNT_L => {
@@ -446,7 +446,7 @@ impl SoundController {
 
             REG_WAVE_RAM..=REG_WAVE_RAM_END => {
                 let offset = (io_addr - REG_WAVE_RAM) as usize;
-                let start = self.wave_bank * 16 + offset;
+                let start = (self.wave_bank ^ 1) * 16 + offset;
                 self.wave_ram[start..start + 2].copy_from_slice(&value.to_le_bytes());
             }
 
@@ -807,11 +807,16 @@ mod dma_fifo_trigger_tests {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);
         sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
-        sound.handle_write(REG_SOUND3CNT_L, 1 << 7);
+        // Select bank 1 for playback so the CPU can populate bank 0.
+        sound.handle_write(REG_SOUND3CNT_L, (1 << 7) | (1 << 6));
         sound.handle_write(REG_WAVE_RAM, 0x00f0);
+        // Switch playback to bank 0; bank 1 becomes CPU-accessible.
+        sound.handle_write(REG_SOUND3CNT_L, 1 << 7);
         sound.handle_write(REG_SOUND3CNT_H, 1 << 13);
         sound.handle_write(REG_SOUND3CNT_X, 2047 | (1 << 15));
 
+        assert_eq!(sound.wave_ram[0], 0xf0);
+        assert_eq!(sound.wave_ram[16], 0);
         assert!(sound.wave_active);
         assert_eq!(sound.handle_read(REG_WAVE_RAM), 0x00f0);
         assert_eq!(sound.handle_read(REG_SOUNDCNT_X) & 0x04, 0x04);
