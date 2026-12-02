@@ -17,7 +17,7 @@ This is an estimate against the goal of a reliable, integrated, release-ready Pe
 | Upstream GBA code imported | 100% | RustBoyAdvance-NG CPU, GBA core, GPU/PPU, audio, cartridge and utility crates are present. |
 | Repository cleanup and workspace layout | 90% | Root workspace and build configuration exist; CI and dependency/lockfile policy still need final hardening. |
 | Source attribution and license separation | 85% | PeaceEmu license and upstream MIT license are separate; dependency license audit remains. |
-| Backend build validation | 70% | The previous main-branch baseline passed workspace checks, tests and the optional debugger-feature check on Ubuntu (run 46928297998). The latest frame-timing and cartridge-save changes have not yet received a CI run; cross-platform CI remains outstanding. |
+| Backend build validation | 85% | The frame-timing and cartridge-save code on `main` passed `cargo check --workspace`, `cargo test --workspace` and the debugger-feature check on Ubuntu (run 46932641488, commit `d832f4c`). Cross-platform CI remains outstanding. |
 | Hardware accuracy and compatibility validation | 10% | Imported tests exist, but no complete verified ROM compatibility matrix or hardware-accuracy audit is recorded. |
 | PeaceEmu internal core integration | 0% | Internal handoff and lifecycle still need to be stabilized for PeaceEmu. |
 | GhostEngine integration | 0% | No production integration has been completed. |
