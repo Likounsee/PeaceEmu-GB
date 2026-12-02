@@ -39,6 +39,7 @@ pub struct GameBoyAdvance {
     // Frame timing belongs to each emulated machine, never to process-global state.
     frame_overshoot: usize,
     interruptible_frame_overshoot: usize,
+    last_keyinput: u16,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -121,6 +122,7 @@ impl GameBoyAdvance {
             debugger: None,
             frame_overshoot: 0,
             interruptible_frame_overshoot: 0,
+            last_keyinput: keypad::KEYINPUT_ALL_RELEASED,
         };
 
         gba.sysbus.init(gba.cpu.weak_ptr());
@@ -169,6 +171,7 @@ impl GameBoyAdvance {
             debugger: None,
             frame_overshoot: 0,
             interruptible_frame_overshoot: 0,
+            last_keyinput: io_devs.keyinput & 0x03ff,
         })
     }
 
@@ -314,6 +317,22 @@ impl GameBoyAdvance {
         }
     }
 
+    /// Raise the normal keypad IRQ when a KEYCNT condition transitions from
+    /// false to true. The register is active-low just like KEYINPUT.
+    fn check_keypad_irq(&mut self) {
+        let current_keyinput = self.io_devs.keyinput & 0x03ff;
+        let keycnt = self.io_devs.keycnt;
+        let condition_rose = !keypad::irq_condition(self.last_keyinput, keycnt)
+            && keypad::irq_condition(current_keyinput, keycnt);
+        let keypad_irq_enabled = keycnt & (1 << 14) != 0
+            && self.io_devs.intc.interrupt_enable.0 & (1 << Interrupt::Keypad as u16) != 0;
+
+        self.last_keyinput = current_keyinput;
+        if keypad_irq_enabled && condition_rose {
+            signal_irq(&self.io_devs.intc.interrupt_flags, Interrupt::Keypad);
+        }
+    }
+
     /// Check whether a new KEYCNT condition cancels STOP mode. The system
     /// scheduler is deliberately left untouched while STOP is active, so LCD,
     /// timers, DMA and audio clocks remain frozen.
@@ -366,6 +385,7 @@ impl GameBoyAdvance {
     /// @return number of cycle actually ran
     #[inline]
     pub(super) fn run<const CHECK_BREAKPOINTS: bool>(&mut self, cycles_to_run: usize) -> usize {
+        self.check_keypad_irq();
         if let HaltState::Stop(previous_keyinput) = self.io_devs.haltcnt
             && !self.check_stop_wakeup(previous_keyinput)
         {
