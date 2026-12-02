@@ -151,7 +151,7 @@ impl DmaChannel {
             let src_adj = dma_address_delta(self.ctrl.src_adj(), word_size, false);
             let dst_adj = dma_address_delta(self.ctrl.dst_adj(), word_size, true);
             if word_size == 4 {
-                let value = sb.load_32(self.internal.src_addr & !3, access);
+                let value = sb.dma_load_32(self.id, self.internal.src_addr & !3, access);
                 sb.dma_store_32(self.id, self.internal.dst_addr & !3, value, access);
             } else {
                 let value = sb.dma_load_16(self.id, self.internal.src_addr & !1, access);
