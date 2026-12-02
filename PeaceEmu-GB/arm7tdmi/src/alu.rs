@@ -282,7 +282,11 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
         match sval {
             BarrelShifterValue::ImmediateValue(offset) => *offset,
             BarrelShifterValue::RotatedImmediate(immediate, rotate) => {
-                immediate.rotate_right(*rotate)
+                let result = immediate.rotate_right(*rotate);
+                if *rotate != 0 {
+                    *carry = result.bit(31);
+                }
+                result
             }
             BarrelShifterValue::ShiftedRegister(shifted_reg) => {
                 let added = shifted_reg.added.unwrap_or(true);
@@ -370,5 +374,16 @@ mod tests {
         let mut carry = false;
 
         assert_eq!(cpu.get_barrel_shifted_value(&operand, &mut carry), 0x8000_0000);
+        assert!(carry);
+
+        let mut carry = true;
+        let unrotated = BarrelShifterValue::RotatedImmediate(0x12, 0);
+        assert_eq!(cpu.get_barrel_shifted_value(&unrotated, &mut carry), 0x12);
+        assert!(carry, "zero rotation must preserve the carry flag");
+
+        let mut carry = true;
+        let rotated = BarrelShifterValue::RotatedImmediate(0x01, 2);
+        assert_eq!(cpu.get_barrel_shifted_value(&rotated, &mut carry), 0x4000_0000);
+        assert!(!carry);
     }
 }
