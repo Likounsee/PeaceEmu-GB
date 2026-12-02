@@ -68,6 +68,19 @@ fn dma_channel_can_read_gamepak(channel_id: usize) -> bool {
     channel_id != 0
 }
 
+/// DMA cannot read BIOS, SRAM, or unmapped address space. These reads
+/// retain the shared DMA data latch rather than consulting the CPU's
+/// instruction-prefetch open-bus path.
+#[inline]
+fn dma_source_uses_open_bus(channel_id: usize, addr: Addr) -> bool {
+    let page = (addr >> 24) as usize;
+    let internal_memory_or_io = (PAGE_EWRAM..=PAGE_OAM).contains(&page);
+    let accessible_gamepak_rom =
+        is_gamepak_rom_address(addr) && dma_channel_can_read_gamepak(channel_id);
+
+    !(internal_memory_or_io || accessible_gamepak_rom)
+}
+
 #[inline]
 fn dma_channel_can_write_gamepak(channel_id: usize) -> bool {
     channel_id == 3
@@ -235,8 +248,7 @@ impl SysBus {
     ) -> u16 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
         let gpu = &self.io.gpu;
-        if is_sram_address(addr)
-            || (!dma_channel_can_read_gamepak(channel_id) && is_gamepak_rom_address(addr))
+        if dma_source_uses_open_bus(channel_id, addr)
             || !dma_video_access_allowed(
                 addr,
                 gpu.dispstat.vblank_flag,
@@ -761,6 +773,44 @@ mod tests {
                     hblank_interval_free,
                 ));
             }
+        }
+    }
+
+    #[test]
+    fn dma_unmapped_and_bios_sources_reuse_the_dma_data_latch() {
+        for addr in [
+            0x0000_0000, // BIOS
+            0x0000_3fff, // BIOS end
+            0x0000_4000, // unused low memory
+            0x0100_0000, // unused page
+            0x0e00_0000, // SRAM
+            0x0f00_0000, // SRAM mirror
+            0x1000_0000, // unused high memory
+            0xffff_ffff,
+        ] {
+            assert!(dma_source_uses_open_bus(3, addr), "addr={addr:#010x}");
+        }
+    }
+
+    #[test]
+    fn dma_valid_internal_memory_and_io_sources_do_not_use_open_bus() {
+        for addr in [
+            0x0200_0000,
+            0x0300_0000,
+            0x0400_0000,
+            0x0500_0000,
+            0x0600_0000,
+            0x0700_0000,
+        ] {
+            assert!(!dma_source_uses_open_bus(0, addr), "addr={addr:#010x}");
+        }
+    }
+
+    #[test]
+    fn dma_gamepak_open_bus_policy_respects_channel_access() {
+        assert!(dma_source_uses_open_bus(0, 0x0800_0000));
+        for channel_id in 1..=3 {
+            assert!(!dma_source_uses_open_bus(channel_id, 0x0800_0000));
         }
     }
 
