@@ -84,7 +84,7 @@ The `rustboyadvance-utils` crate provides shared helpers and data structures use
 
 The inventory below lists every tracked file in the repository at the status snapshot, grouped by responsibility. Directories are not counted as files. The dependency lockfile is listed as one file; its generated package entries are not individual source files.
 
-### Repository root and automation (10 files)
+### Repository root and automation (11 files)
 
 | File | Purpose |
 |---|---|
@@ -95,11 +95,12 @@ The inventory below lists every tracked file in the repository at the status sna
 | `LICENSE` | License text for original PeaceEmu project material. |
 | `LICENSE-RUSTBOYADVANCE-NG` | Preserved MIT license and copyright notice for imported RustBoyAdvance-NG code. |
 | `README.md` | Main project overview, architecture, build instructions and license summary. |
+| `PROJECT_STATUS.md` | Current progress estimate, architecture notes and complete tracked-file inventory. |
 | `THIRD_PARTY_NOTICES.md` | Third-party attribution and dependency-license notes. |
 | `UPSTREAM.md` | Exact upstream source, imported scope, excluded components and adaptation history. |
 | `rust-toolchain.toml` | Selects the stable Rust toolchain. |
 
-### ARM7TDMI CPU crate (23 files)
+### ARM7TDMI CPU crate (19 files)
 
 | File | Purpose |
 |---|---|
@@ -123,7 +124,7 @@ The inventory below lists every tracked file in the repository at the status sna
 | `PeaceEmu-GB/arm7tdmi/src/thumb/exec.rs` | Execution handlers for Thumb instructions. |
 | `PeaceEmu-GB/arm7tdmi/src/thumb/mod.rs` | Thumb instruction formats, decoding and instruction representation. |
 
-### GBA system core crate (43 files)
+### GBA system core crate (49 files)
 
 | File | Purpose |
 |---|---|
@@ -177,7 +178,7 @@ The inventory below lists every tracked file in the repository at the status sna
 | `PeaceEmu-GB/core/src/sysbus.rs` | System memory map, bus routing, wait states and memory access timing. |
 | `PeaceEmu-GB/core/src/timer.rs` | Hardware timers, prescalers, overflow and timer interrupts. |
 
-### Shared utilities crate (4 files)
+### Shared utilities crate (3 files)
 
 | File | Purpose |
 |---|---|
@@ -185,7 +186,7 @@ The inventory below lists every tracked file in the repository at the status sna
 | `PeaceEmu-GB/utils/src/elf.rs` | ELF parsing/loading helpers used by debugging support. |
 | `PeaceEmu-GB/utils/src/lib.rs` | Shared utility types, pointer wrappers, file helpers and common macros. |
 
-**Inventory total: 80 files.** This count is the number of tracked files described in the tables above; directories are not included.
+**Inventory total: 82 files.** This count is the number of tracked files described in the tables above; directories are not included.
 
 ## 6. Build and CI status
 
