@@ -659,6 +659,7 @@ mod dma_execution_tests {
         let sentinel = 0xdead;
 
         gba.sysbus.store_16(source_a, 0x1234, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(source_a + 2, 0x4321, MemoryAccess::NonSeq);
         gba.sysbus.store_16(source_b, 0x5678, MemoryAccess::NonSeq);
         gba.sysbus.store_16(destination_a, sentinel, MemoryAccess::NonSeq);
         gba.sysbus.store_16(destination_b, sentinel, MemoryAccess::NonSeq);
@@ -671,7 +672,12 @@ mod dma_execution_tests {
             gba.io_devs.dmac.write_16(channel, 2, (source >> 16) as u16, &mut gba.scheduler);
             gba.io_devs.dmac.write_16(channel, 4, destination as u16, &mut gba.scheduler);
             gba.io_devs.dmac.write_16(channel, 6, (destination >> 16) as u16, &mut gba.scheduler);
-            gba.io_devs.dmac.write_16(channel, 8, 1, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(
+                channel,
+                8,
+                if channel == 0 { 2 } else { 1 },
+                &mut gba.scheduler,
+            );
             gba.io_devs.dmac.write_16(channel, 10, 0x8000, &mut gba.scheduler);
         }
 
@@ -687,6 +693,23 @@ mod dma_execution_tests {
         assert_eq!(
             gba.sysbus.load_16(destination_a, MemoryAccess::NonSeq),
             0x1234
+        );
+        assert_eq!(
+            gba.sysbus.load_16(destination_a + 2, MemoryAccess::NonSeq),
+            sentinel
+        );
+        assert_eq!(
+            gba.sysbus.load_16(destination_b, MemoryAccess::NonSeq),
+            sentinel
+        );
+        assert!(gba.io_devs.dmac.is_active());
+
+        // The active DMA0 burst remains atomic with respect to DMA1 priority.
+        gba.single_step();
+        assert_eq!(gba.cpu.pc, cpu_pc_before_dma);
+        assert_eq!(
+            gba.sysbus.load_16(destination_a + 2, MemoryAccess::NonSeq),
+            0x4321
         );
         assert_eq!(
             gba.sysbus.load_16(destination_b, MemoryAccess::NonSeq),
