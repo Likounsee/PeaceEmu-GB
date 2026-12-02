@@ -694,6 +694,46 @@ mod tests {
         assert!(!dmac.channels[1].internal.sequential);
     }
 
+
+    #[test]
+    fn simultaneous_fifo_a_and_b_requests_remain_pending_in_dma_priority_order() {
+        let mut dmac = DmaController::new(interrupt_flags());
+        let mut sched = Scheduler::new();
+
+        dmac.channels[1].dst = REG_FIFO_A;
+        dmac.channels[2].dst = REG_FIFO_B;
+        for id in [1, 2] {
+            dmac.write_16(id, 10, (1 << 15) | (1 << 9) | (3 << 12), &mut sched);
+        }
+
+        // B can request first; A still wins at the next DMA unit boundary.
+        dmac.notify_sound_fifo(REG_FIFO_B);
+        dmac.notify_sound_fifo(REG_FIFO_A);
+
+        assert_eq!(dmac.pending_set, (1 << 1) | (1 << 2));
+        assert_eq!(dmac.highest_priority_pending_channel(), Some(1));
+        assert_eq!(dmac.channels[1].internal.remaining, 4);
+        assert_eq!(dmac.channels[2].internal.remaining, 4);
+    }
+
+    #[test]
+    fn repeated_fifo_request_does_not_restart_a_partially_completed_burst() {
+        let mut dmac = DmaController::new(interrupt_flags());
+        let mut sched = Scheduler::new();
+        dmac.channels[1].dst = REG_FIFO_A;
+        dmac.write_16(1, 10, (1 << 15) | (1 << 9) | (3 << 12), &mut sched);
+
+        dmac.notify_sound_fifo(REG_FIFO_A);
+        dmac.channels[1].internal.remaining = 2;
+        dmac.channels[1].internal.sequential = true;
+
+        dmac.notify_sound_fifo(REG_FIFO_A);
+
+        assert_eq!(dmac.channels[1].internal.remaining, 2);
+        assert!(dmac.channels[1].internal.sequential);
+    }
+
+
     #[test]
     fn duplicate_dma_notification_does_not_restart_in_progress_request() {
         let mut dmac = DmaController::new(interrupt_flags());
