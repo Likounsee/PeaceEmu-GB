@@ -149,6 +149,8 @@ pub struct SoundController {
     #[serde(default)]
     noise_lfsr: u16,
     #[serde(default)]
+    noise_output_high: bool,
+    #[serde(default)]
     noise_timed: bool,
     #[serde(default)]
     noise_length_reg: usize,
@@ -230,6 +232,7 @@ impl SoundController {
             noise_short: false,
             noise_phase_cycles: 0,
             noise_lfsr: 0x4000,
+            noise_output_high: false,
             noise_timed: false,
             noise_length_reg: 0,
             noise_length: 0.0,
@@ -526,6 +529,7 @@ impl SoundController {
                 if value.bit(15) {
                     self.noise_phase_cycles = 0;
                     self.noise_lfsr = if self.noise_short { 0x40 } else { 0x4000 };
+                    self.noise_output_high = false;
                     self.noise_cur_vol = self.noise_initial_vol;
                     self.noise_active = true;
                     if self.noise_timed && self.noise_length <= 0.0 {
@@ -603,6 +607,7 @@ impl SoundController {
 
     fn clock_noise(&mut self) {
         let carry = self.noise_lfsr & 1 != 0;
+        self.noise_output_high = carry;
         self.noise_lfsr >>= 1;
         if carry {
             self.noise_lfsr ^= if self.noise_short { 0x0060 } else { 0x6000 };
@@ -615,7 +620,7 @@ impl SoundController {
         }
 
         let amplitude = self.noise_cur_vol as i16 * 16;
-        if self.noise_lfsr & 1 == 0 {
+        if self.noise_output_high {
             amplitude
         } else {
             -amplitude
@@ -1003,10 +1008,12 @@ mod dma_fifo_trigger_tests {
         assert!(sound.noise_active);
         assert_eq!(sound.noise_lfsr, 0x40);
         assert_eq!(sound.handle_read(REG_SOUNDCNT_X) & 0x08, 0x08);
-        assert_eq!(sound.noise_sample(), 240);
+        assert_eq!(sound.noise_sample(), -240);
 
         sound.noise_lfsr = 0x41;
-        assert_eq!(sound.noise_sample(), -240);
+        sound.clock_noise();
+        assert!(sound.noise_output_high);
+        assert_eq!(sound.noise_sample(), 240);
     }
 
     #[test]
