@@ -409,7 +409,9 @@ impl SoundController {
                     } else {
                         self.right_volume
                     };
-                    dma_sample += self.square1_sample() * (master_volume as i16 + 1) / 8;
+                    let channel_sample =
+                        (self.square1_sample() as f32 * self.dmg_volume_ratio).round() as i16;
+                    dma_sample += channel_sample * (master_volume as i16 + 1) / 8;
                 }
 
                 for dma in &mut self.dma_sound {
