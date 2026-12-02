@@ -68,8 +68,8 @@ impl DmaChannel {
 
     pub fn write_src_high(&mut self, high: u16) {
         let src = self.src;
-        let high = (high & 0xfff) as u32;
-        self.src = (src & 0xffff) | (high << 16);
+        let high = ((high as u32) << 16) & dma_address_mask(self.id);
+        self.src = (src & 0xffff) | high;
     }
 
     pub fn write_dst_low(&mut self, low: u16) {
@@ -79,8 +79,8 @@ impl DmaChannel {
 
     pub fn write_dst_high(&mut self, high: u16) {
         let dst = self.dst;
-        let high = (high & 0xfff) as u32;
-        self.dst = (dst & 0xffff) | (high << 16);
+        let high = ((high as u32) << 16) & dma_address_mask(self.id);
+        self.dst = (dst & 0xffff) | high;
     }
 
     pub fn write_word_count(&mut self, value: u16) {
@@ -105,8 +105,8 @@ impl DmaChannel {
             }
             self.running = true;
             start_immediately = timing == 0;
-            self.internal.src_addr = self.src;
-            self.internal.dst_addr = self.dst;
+            self.internal.src_addr = self.src & dma_address_mask(self.id);
+            self.internal.dst_addr = self.dst & dma_address_mask(self.id);
             self.internal.count = self.wc;
             self.fifo_mode = timing == 3
                 && ctrl.repeat()
@@ -146,7 +146,7 @@ impl DmaChannel {
         if self.fifo_mode {
             let value = sb.dma_load_32(self.id, self.internal.src_addr & !3, access);
             sb.dma_store_32(self.id, self.internal.dst_addr & !3, value, access);
-            self.internal.src_addr = self.internal.src_addr.wrapping_add(4);
+            self.internal.src_addr = self.internal.src_addr.wrapping_add(4) & dma_address_mask(self.id);
         } else {
             let src_adj = dma_address_delta(self.ctrl.src_adj(), word_size, false);
             let dst_adj = dma_address_delta(self.ctrl.dst_adj(), word_size, true);
@@ -157,8 +157,8 @@ impl DmaChannel {
                 let value = sb.dma_load_16(self.id, self.internal.src_addr & !1, access);
                 sb.dma_store_16(self.id, self.internal.dst_addr & !1, value, access);
             }
-            self.internal.src_addr = self.internal.src_addr.wrapping_add(src_adj);
-            self.internal.dst_addr = self.internal.dst_addr.wrapping_add(dst_adj);
+            self.internal.src_addr = self.internal.src_addr.wrapping_add(src_adj) & dma_address_mask(self.id);
+            self.internal.dst_addr = self.internal.dst_addr.wrapping_add(dst_adj) & dma_address_mask(self.id);
         }
 
         self.internal.sequential = true;
@@ -182,6 +182,16 @@ impl DmaChannel {
     }
 }
 
+
+/// DMA0 exposes a 27-bit address bus; DMA1-3 expose 28 address bits.
+#[inline]
+fn dma_address_mask(channel_id: usize) -> u32 {
+    if channel_id == 0 {
+        0x07ff_ffff
+    } else {
+        0x0fff_ffff
+    }
+}
 
 /// Compute a DMA address delta using the GBA's 32-bit address arithmetic.
 #[inline]
@@ -377,6 +387,38 @@ mod tests {
         Rc::new(Cell::new(Default::default()))
     }
 
+
+    #[test]
+    fn dma0_source_and_destination_registers_are_limited_to_27_bits() {
+        let mut channel = DmaChannel::new(0, interrupt_flags());
+        channel.write_src_high(0xffff);
+        channel.write_dst_high(0xffff);
+
+        assert_eq!(channel.src, 0x07ff_0000);
+        assert_eq!(channel.dst, 0x07ff_0000);
+    }
+
+    #[test]
+    fn dma1_to_dma3_source_and_destination_registers_are_limited_to_28_bits() {
+        for channel_id in 1..4 {
+            let mut channel = DmaChannel::new(channel_id, interrupt_flags());
+            channel.write_src_high(0xffff);
+            channel.write_dst_high(0xffff);
+
+            assert_eq!(channel.src, 0x0fff_0000);
+            assert_eq!(channel.dst, 0x0fff_0000);
+        }
+    }
+
+    #[test]
+    fn dma_address_mask_matches_each_channel_bus_width() {
+        assert_eq!(dma_address_mask(0), 0x07ff_ffff);
+        for channel_id in 1..4 {
+            assert_eq!(dma_address_mask(channel_id), 0x0fff_ffff);
+        }
+        assert_eq!(0x07ff_fffeu32.wrapping_add(4) & dma_address_mask(0), 2);
+        assert_eq!(0x0fff_fffeu32.wrapping_add(4) & dma_address_mask(3), 2);
+    }
 
     #[test]
     fn dma_address_increment_wraps_at_u32_boundary() {
