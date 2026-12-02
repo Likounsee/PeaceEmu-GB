@@ -324,49 +324,49 @@ impl EepromController {
 
     pub fn on_dma3_transfer(&mut self, src: u32, dst: u32, count: usize) {
         use EepromType::*;
-        if self.detect {
-            match (src, dst) {
-                // DMA to EEPROM
-                (_, 0x0d000000..=0x0dffffff) => {
-                    debug!(
-                        "caught eeprom dma transfer src={:#x} dst={:#x} count={}",
-                        src, dst, count
-                    );
-                    let eeprom_type = match count {
-                        // Read(11) + 6bit address + stop bit
-                        9 => Eeprom512,
-                        // Read(11) + 14bit address + stop bit
-                        17 => Eeprom8k,
-                        // Write(11) + 6bit address + 64bit value + stop bit
-                        73 => Eeprom512,
-                        // Write(11) + 14bit address + 64bit value + stop bit
-                        81 => Eeprom8k,
-                        _ => panic!(
-                            "unexpected bit count ({}) when detecting eeprom size",
-                            count
-                        ),
-                    };
-                    info!("detected eeprom type: {:?}", eeprom_type);
-                    self.chip.borrow_mut().set_type(eeprom_type);
-                    self.detect = false;
-                }
-                // EEPROM to DMA
-                (0x0d000000..=0x0dffffff, _) => {
-                    panic!(
-                        "reading from eeprom when real size is not detected yet is not supported by this emulator"
-                    )
-                }
-                _ => { /* Not a eeprom dma, doing nothing */ }
-            }
-        } else {
-            // this might be a eeprom request, so we need to reset the eeprom state machine if its dirty (due to bad behaving games, or tests roms)
+
+        if !self.detect {
+            // A completed DMA transaction may leave the serial protocol in a
+            // partial state when software aborts or replaces a transfer.
             let mut chip = self.chip.borrow_mut();
             if !chip.is_transmitting() {
                 chip.reset();
             }
+            return;
         }
-    }
-}
+
+        match (src, dst) {
+            // DMA to EEPROM: the transfer length identifies the EEPROM address width.
+            (_, 0x0d000000..=0x0dffffff) => {
+                let eeprom_type = match count {
+                    // Read request: 2 command bits + address + stop bit.
+                    9 => Eeprom512,
+                    17 => Eeprom8k,
+                    // Write request: command + address + 64 data bits + stop bit.
+                    73 => Eeprom512,
+                    81 => Eeprom8k,
+                    _ => {
+                        log::warn!(
+                            "ignored EEPROM DMA with unsupported transfer length {count};                              waiting for a valid size-detection transaction"
+                        );
+                        return;
+                    }
+                };
+
+                info!("detected eeprom type: {:?}", eeprom_type);
+                self.chip.borrow_mut().set_type(eeprom_type);
+                self.detect = false;
+            }
+            // A read before size detection is ambiguous: the serial address width
+            // cannot be inferred safely from the readback DMA alone.
+            (0x0d000000..=0x0dffffff, _) => {
+                log::warn!(
+                    "EEPROM read DMA received before chip size was detected;                      ignoring transaction instead of aborting emulation"
+                );
+            }
+            _ => {}
+        }
+    }}
 
 #[cfg(test)]
 mod tests {
@@ -468,6 +468,21 @@ mod tests {
             chip.state,
             SpiState::RxAddress(SpiInstruction::Read)
         ));
+    }
+
+    #[test]
+    fn invalid_size_detection_dma_does_not_panic_or_lock_in_a_wrong_type() {
+        let mut eeprom = EepromController::new(None);
+        eeprom.on_dma3_transfer(0x0200_0000, 0x0d00_0000, 10);
+        assert!(eeprom.detect);
+        assert_eq!(eeprom.chip.borrow().eeprom_type, EepromType::Eeprom512);
+    }
+
+    #[test]
+    fn read_dma_before_size_detection_is_ignored_safely() {
+        let mut eeprom = EepromController::new(None);
+        eeprom.on_dma3_transfer(0x0d00_0000, 0x0200_0000, 68);
+        assert!(eeprom.detect);
     }
 
     #[test]
