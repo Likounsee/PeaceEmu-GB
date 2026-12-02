@@ -404,6 +404,51 @@ mod tests {
     }
 
     #[test]
+    fn arithmetic_flag_helpers_handle_carry_borrow_and_signed_overflow() {
+        let memory = Shared::new(SimpleMemory::new(0x1000));
+        let mut cpu = Arm7tdmiCore::new(memory);
+        let mut carry = false;
+        let mut overflow = false;
+
+        assert_eq!(
+            cpu.alu_add_flags(0x7fff_ffff, 1, &mut carry, &mut overflow),
+            0x8000_0000
+        );
+        assert!(!carry);
+        assert!(overflow);
+
+        assert_eq!(
+            cpu.alu_add_flags(0xffff_ffff, 1, &mut carry, &mut overflow),
+            0
+        );
+        assert!(carry);
+        assert!(!overflow);
+
+        assert_eq!(
+            cpu.alu_sub_flags(0x8000_0000, 1, &mut carry, &mut overflow),
+            0x7fff_ffff
+        );
+        assert!(carry);
+        assert!(overflow);
+
+        cpu.cpsr.set_C(true);
+        assert_eq!(
+            cpu.alu_adc_flags(0xffff_ffff, 0, &mut carry, &mut overflow),
+            0
+        );
+        assert!(carry);
+        assert!(!overflow);
+
+        cpu.cpsr.set_C(false);
+        assert_eq!(
+            cpu.alu_sbc_flags(0, 1, &mut carry, &mut overflow),
+            0xffff_fffe
+        );
+        assert!(!carry);
+        assert!(!overflow);
+    }
+
+    #[test]
     fn rotated_immediate_operand_is_not_treated_as_an_invalid_shift() {
         let memory = Shared::new(SimpleMemory::new(0x1000));
         let mut cpu = Arm7tdmiCore::new(memory);
