@@ -160,6 +160,7 @@ impl GameBoyAdvance {
         ));
 
         sysbus.init(arm7tdmi.weak_ptr());
+        let last_keyinput = io_devs.keyinput & 0x03ff;
 
         Ok(GameBoyAdvance {
             cpu: arm7tdmi,
@@ -171,7 +172,7 @@ impl GameBoyAdvance {
             debugger: None,
             frame_overshoot: 0,
             interruptible_frame_overshoot: 0,
-            last_keyinput: io_devs.keyinput & 0x03ff,
+            last_keyinput,
         })
     }
 
