@@ -637,13 +637,13 @@ impl SoundController {
             }
 
             REG_FIFO_A_L | REG_FIFO_A_H => {
-                self.dma_sound[0].fifo.write((value & 0xff) as i8);
-                self.dma_sound[0].fifo.write(((value >> 8) & 0xff) as i8);
+                self.write_fifo(0, value as u8 as i8);
+                self.write_fifo(0, (value >> 8) as u8 as i8);
             }
 
             REG_FIFO_B_L | REG_FIFO_B_H => {
-                self.dma_sound[1].fifo.write((value & 0xff) as i8);
-                self.dma_sound[1].fifo.write(((value >> 8) & 0xff) as i8);
+                self.write_fifo(1, value as u8 as i8);
+                self.write_fifo(1, (value >> 8) as u8 as i8);
             }
 
             REG_SOUNDBIAS => {
@@ -921,7 +921,12 @@ impl SoundController {
 
     pub fn write_fifo(&mut self, id: usize, val: i8) {
         assert!(id == 0 || id == 1);
-        self.dma_sound[id].fifo.write(val);
+        // Keep every bus access width consistent: the byte-write path in
+        // IoDevices and DMA writes both enter here, so powered-down Direct
+        // Sound FIFOs must reject data just like the 16-bit register path.
+        if self.mse {
+            self.dma_sound[id].fifo.write(val);
+        }
     }
 
     pub fn handle_timer_overflow(
@@ -1523,6 +1528,23 @@ mod dma_fifo_trigger_tests {
         sound.handle_write(REG_FIFO_A_L, 0x5678);
         assert!(!sound.dma_sound[0].enable_left);
         assert_eq!(sound.dma_sound[0].fifo.count(), 0);
+    }
+
+    #[test]
+    fn direct_sound_fifo_writes_are_ignored_while_master_sound_is_disabled() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+
+        sound.write_fifo(0, 0x12);
+        sound.write_fifo(1, 0x34);
+        assert_eq!(sound.dma_sound[0].fifo.count(), 0);
+        assert_eq!(sound.dma_sound[1].fifo.count(), 0);
+
+        sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+        sound.write_fifo(0, 0x56);
+        sound.write_fifo(1, 0x78);
+        assert_eq!(sound.dma_sound[0].fifo.count(), 1);
+        assert_eq!(sound.dma_sound[1].fifo.count(), 1);
     }
 
     #[test]
