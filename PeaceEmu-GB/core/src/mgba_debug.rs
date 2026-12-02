@@ -62,7 +62,7 @@ impl DebugPort {
                     self.debug();
                 }
             }
-            x if x >= REG_DEBUG_STRING && x <= REG_DEBUG_STRING + (DEBUG_STRING_SIZE as u32) => {
+            x if x >= REG_DEBUG_STRING && x < REG_DEBUG_STRING + (DEBUG_STRING_SIZE as u32) => {
                 if self.enable {
                     self.debug_string.write_16(addr - REG_DEBUG_STRING, value);
                 }
