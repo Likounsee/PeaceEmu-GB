@@ -373,3 +373,80 @@ fn cbit(idx: u8, value: bool) -> u16 {
 fn bit(idx: u8) -> u16 {
     1 << idx
 }
+
+
+#[cfg(test)]
+mod dma_fifo_trigger_tests {
+    use super::*;
+    use crate::interrupt::SharedInterruptFlags;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    fn make_dmac() -> DmaController {
+        let flags: SharedInterruptFlags = Rc::new(Cell::new(Default::default()));
+        let mut dmac = DmaController::new(flags);
+        let mut scheduler = Scheduler::new();
+
+        // DMA1: enabled, repeat, special timing (sound FIFO).
+        dmac.write_16(1, 10, (1 << 15) | (1 << 9) | (3 << 12), &mut scheduler);
+        dmac.channels[1].dst = REG_FIFO_A;
+        dmac
+    }
+
+    #[test]
+    fn fifo_dma_is_requested_when_remaining_count_reaches_sixteen() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        let mut dmac = make_dmac();
+        sound.mse = true;
+
+        for _ in 0..17 {
+            sound.dma_sound[0].fifo.write(0);
+        }
+
+        // The timer consumes one sample: 17 -> 16 bytes.
+        sound.handle_timer_overflow(&mut dmac, 0, 1);
+
+        assert_eq!(sound.dma_sound[0].fifo.count(), 16);
+        assert!(dmac.is_active());
+    }
+
+    #[test]
+    fn fifo_dma_is_not_requested_above_sixteen_remaining_bytes() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        let mut dmac = make_dmac();
+        sound.mse = true;
+
+        for _ in 0..18 {
+            sound.dma_sound[0].fifo.write(0);
+        }
+
+        // The timer consumes one sample: 18 -> 17 bytes.
+        sound.handle_timer_overflow(&mut dmac, 0, 1);
+
+        assert_eq!(sound.dma_sound[0].fifo.count(), 17);
+        assert!(!dmac.is_active());
+    }
+
+    #[test]
+    fn fifo_dma_trigger_uses_the_fifo_selected_timer() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        let mut dmac = make_dmac();
+        sound.mse = true;
+        sound.dma_sound[0].timer_select = 1;
+
+        for _ in 0..17 {
+            sound.dma_sound[0].fifo.write(0);
+        }
+
+        sound.handle_timer_overflow(&mut dmac, 0, 1);
+        assert_eq!(sound.dma_sound[0].fifo.count(), 17);
+        assert!(!dmac.is_active());
+
+        sound.handle_timer_overflow(&mut dmac, 1, 1);
+        assert_eq!(sound.dma_sound[0].fifo.count(), 16);
+        assert!(dmac.is_active());
+    }
+}
