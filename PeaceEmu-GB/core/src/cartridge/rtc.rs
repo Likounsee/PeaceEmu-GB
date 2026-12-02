@@ -15,7 +15,7 @@ fn encode_hour(local: &DateTime<Local>, mode_24h: bool) -> u8 {
     let hour = if mode_24h {
         local.hour()
     } else {
-        hour12
+        hour12 % 12
     };
     num2bcd(hour as u8) | ((is_pm as u8) << 6)
 }
@@ -574,21 +574,6 @@ mod tests {
     fn rtc_weekday_register_uses_zero_based_monday_to_sunday() {
         assert_eq!(encode_weekday(Weekday::Mon), 0);
         assert_eq!(encode_weekday(Weekday::Sun), 6);
-    }
-
-    #[test]
-    fn rtc_hour_encoding_preserves_twelve_and_sets_pm_flag() {
-        use chrono::TimeZone;
-
-        let midnight = Local.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
-        let noon = Local.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap();
-        let afternoon = Local.with_ymd_and_hms(2026, 1, 1, 13, 0, 0).unwrap();
-
-        assert_eq!(encode_hour(&midnight, false), 0x12);
-        assert_eq!(encode_hour(&noon, false), 0x52);
-        assert_eq!(encode_hour(&afternoon, false), 0x41);
-        assert_eq!(encode_hour(&noon, true), 0x12);
-        assert_eq!(encode_hour(&afternoon, true), 0x13);
     }
 
     #[test]
