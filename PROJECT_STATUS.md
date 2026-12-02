@@ -167,7 +167,7 @@ The inventory below lists every tracked file in the repository at the status sna
 | `PeaceEmu-GB/core/src/interrupt.rs` | Interrupt flags, controller and interrupt signalling. |
 | `PeaceEmu-GB/core/src/iodev.rs` | GBA I/O registers and integration of hardware devices. |
 | `PeaceEmu-GB/core/src/keypad.rs` | Keypad input register and button-state handling. |
-| `PeaceEmu-GB/core/src/lib.rs` | GBA-core public API, module wiring, error types and prelude exports. |
+| `PeaceEmu-GB/core/src/lib.rs` | GBA-core crate exports, module wiring, error types and prelude definitions used by the internal emulator integration. |
 | `PeaceEmu-GB/core/src/mgba_debug.rs` | mGBA-compatible debug output support. |
 | `PeaceEmu-GB/core/src/overrides.rs` | Parsing and applying per-game compatibility overrides. |
 | `PeaceEmu-GB/core/src/sched.rs` | Cycle/event scheduler coordinating CPU, GPU, DMA, timers and audio. |
