@@ -652,6 +652,14 @@ mod haltcnt_tests {
     }
 
     #[test]
+    fn keycnt_readback_masks_reserved_bits() {
+        let mut io = test_io_devices();
+        io.write_16(0x0132, 0xffff);
+        assert_eq!(io.keycnt, 0xc3ff);
+        assert_eq!(io.read_16(0x0132), 0xc3ff);
+    }
+
+    #[test]
     fn byte_write_to_haltcnt_enters_stop_mode() {
         let mut io = test_io_devices();
         io.write_8(0x0301, 0x80);
