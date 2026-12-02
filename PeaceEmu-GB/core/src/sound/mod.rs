@@ -853,6 +853,23 @@ mod dma_fifo_trigger_tests {
     }
 
     #[test]
+    fn wave3_plays_high_and_low_nibbles_from_wave_ram() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+        sound.handle_write(REG_SOUND3CNT_L, 1 << 7);
+        sound.handle_write(REG_WAVE_RAM, 0x00f0);
+        sound.handle_write(REG_SOUND3CNT_H, 1 << 13);
+        sound.handle_write(REG_SOUND3CNT_X, 2047 | (1 << 15));
+
+        assert!(sound.wave_active);
+        assert_eq!(sound.wave3_sample(), 112);
+        sound.wave_phase_cycles = 8;
+        assert_eq!(sound.wave3_sample(), -128);
+        assert_eq!(sound.handle_read(REG_SOUNDCNT_X) & 0x04, 0x04);
+    }
+
+    #[test]
     fn square2_registers_trigger_and_generate_a_duty_waveform() {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);
