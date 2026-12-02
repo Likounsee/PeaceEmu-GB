@@ -1,6 +1,10 @@
 [workspace]
-members = ["core", "arm7tdmi", "utils"]
-default-members = ["core"]
+members = [
+    "PeaceEmu-GB/core",
+    "PeaceEmu-GB/arm7tdmi",
+    "PeaceEmu-GB/utils",
+]
+default-members = ["PeaceEmu-GB/core"]
 resolver = "1"
 
 [profile.dev]

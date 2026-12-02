@@ -2,18 +2,18 @@
 
 ## RustBoyAdvance-NG
 
-- Source: https://github.com/michelhe/rustboyadvance-ng
-- Imported revision: `1d7ff23a6adb42d803ebd393c3d27d94e4fea15e`
-- Imported source directories: `PeaceEmu-GB/core/`, `PeaceEmu-GB/arm7tdmi/` and `PeaceEmu-GB/utils/`
-- License: MIT
-- Copyright: Copyright (c) 2019 Michel Heily
-- Full upstream license text: [`PeaceEmu-GB/LICENSE`](PeaceEmu-GB/LICENSE)
-- Import details and local modifications: [`PeaceEmu-GB/UPSTREAM.md`](PeaceEmu-GB/UPSTREAM.md)
+- Source : https://github.com/michelhe/rustboyadvance-ng
+- Commit importé : `1d7ff23a6adb42d803ebd393c3d27d94e4fea15e`
+- Code importé : `PeaceEmu-GB/core/`, `PeaceEmu-GB/arm7tdmi/`, `PeaceEmu-GB/utils/`
+- Licence : MIT
+- Copyright : Copyright (c) 2019 Michel Heily
+- Texte complet : [PeaceEmu-GB/LICENSE](PeaceEmu-GB/LICENSE)
+- Détail du périmètre : [UPSTREAM.md](UPSTREAM.md)
 
-The upstream source remains attributed to its original author. PeaceEmu-GB does not claim authorship of that implementation or imply endorsement by the upstream author.
+Le code upstream reste attribué à son auteur. PeaceEmu-GB ne revendique pas sa paternité et ne prétend pas être approuvé par le projet upstream.
 
-## Dependency licenses
+## Dépendances
 
-Rust dependencies are resolved through `PeaceEmu-GB/Cargo.lock`. Their licenses are separate from the RustBoyAdvance-NG license and must be assessed individually before redistribution of compiled bundles or vendored dependency source. The upstream MIT license does not grant rights to separately licensed BIOS images, commercial ROMs, screenshots, artwork or other assets.
+Le verrouillage des dépendances Rust est centralisé dans [Cargo.lock](Cargo.lock). Les licences des crates dépendantes sont distinctes de la licence MIT de RustBoyAdvance-NG et doivent être examinées individuellement avant redistribution de binaires ou de sources vendoriées.
 
-No commercial ROMs, proprietary BIOS images or unverified third-party binary assets are included in this repository.
+La licence upstream ne confère aucun droit supplémentaire sur des BIOS, ROMs commerciales, images, illustrations ou autres ressources tierces. Aucun BIOS propriétaire, aucune ROM commerciale ni aucun binaire tiers non vérifié n'est inclus.

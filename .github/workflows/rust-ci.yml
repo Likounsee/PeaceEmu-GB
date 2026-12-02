@@ -4,11 +4,17 @@ on:
   push:
     branches: [main]
     paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
       - "PeaceEmu-GB/**"
       - ".github/workflows/**"
       - ".gitignore"
   pull_request:
     paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
       - "PeaceEmu-GB/**"
       - ".github/workflows/**"
       - ".gitignore"
@@ -34,20 +40,14 @@ jobs:
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            PeaceEmu-GB -> target
 
       - name: Check workspace
-        working-directory: PeaceEmu-GB
         run: cargo check --workspace
 
       - name: Test workspace
-        working-directory: PeaceEmu-GB
         run: cargo test --workspace
 
       - name: Check debugger feature
-        working-directory: PeaceEmu-GB
         run: cargo check -p rustboyadvance-core --features debugger
 
       - name: Upload resolved lockfile for review
@@ -55,6 +55,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: resolved-cargo-lock-${{ github.run_id }}
-          path: PeaceEmu-GB/Cargo.lock
+          path: Cargo.lock
           if-no-files-found: warn
           retention-days: 7
