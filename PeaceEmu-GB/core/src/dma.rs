@@ -1,4 +1,4 @@
-use super::arm7tdmi::memory::{MemoryAccess, MemoryInterface};
+use super::arm7tdmi::memory::MemoryAccess;
 use super::cartridge::BackupMedia;
 use super::interrupt::{self, Interrupt, InterruptConnect, SharedInterruptFlags};
 use super::iodev::consts::{REG_FIFO_A, REG_FIFO_B};
@@ -148,8 +148,8 @@ impl DmaChannel {
             sb.dma_store_32(self.id, self.internal.dst_addr & !3, value, access);
             self.internal.src_addr = self.internal.src_addr.wrapping_add(4) & dma_source_address_mask(self.id);
         } else {
-            let src_adj = dma_address_delta(self.ctrl.src_adj(), word_size, false);
-            let dst_adj = dma_address_delta(self.ctrl.dst_adj(), word_size, true);
+            let src_adj = dma_address_delta(self.ctrl.src_adj() as u32, word_size, false);
+            let dst_adj = dma_address_delta(self.ctrl.dst_adj() as u32, word_size, true);
             if word_size == 4 {
                 let value = sb.dma_load_32(self.id, self.internal.src_addr & !3, access);
                 sb.dma_store_32(self.id, self.internal.dst_addr & !3, value, access);
