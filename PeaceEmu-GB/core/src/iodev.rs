@@ -122,7 +122,12 @@ impl BusIO for IoDevices {
             REG_IE => io.intc.interrupt_enable.0,
             REG_IF => io.intc.interrupt_flags.get().value(),
 
-            REG_TM0CNT_L..=REG_TM3CNT_H => io.timers.handle_read(io_addr, &io.scheduler),
+            REG_TM0CNT_L..=REG_TM3CNT_H => io.timers.handle_read_at_access(
+                io_addr,
+                &mut io.sound,
+                &mut io.dmac,
+                &mut io.scheduler,
+            ),
 
             SOUND_BASE..=SOUND_END => io.sound.handle_read(io_addr),
             DMA_BASE..=REG_DMA3CNT_H => {
@@ -286,7 +291,13 @@ impl BusIO for IoDevices {
             REG_IF => io.intc.clear(value),
 
             REG_TM0CNT_L..=REG_TM3CNT_H => {
-                io.timers.handle_write(io_addr, value, &mut io.scheduler)
+                io.timers.handle_write_at_access(
+                    io_addr,
+                    value,
+                    &mut io.sound,
+                    &mut io.dmac,
+                    &mut io.scheduler,
+                )
             }
 
             SOUND_BASE..=SOUND_END => {
