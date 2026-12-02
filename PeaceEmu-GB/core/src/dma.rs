@@ -411,7 +411,6 @@ mod tests {
             assert_eq!(channel.wc, 0);
         }
     }
-}
 
     #[test]
     fn gpu_notification_only_queues_enabled_channels_with_matching_timing() {
@@ -476,3 +475,49 @@ mod tests {
 
         assert_eq!(dmac.pending_set, 1 << 3);
     }
+    
+    #[test]
+    fn queued_dma_request_latches_effective_transfer_length() {
+        let mut dmac = DmaController::new(interrupt_flags());
+        dmac.channels[0].write_word_count(0);
+
+        dmac.activate_channel(0);
+
+        assert_eq!(dmac.channels[0].internal.remaining, 0x4000);
+        assert!(dmac.is_active());
+    }
+
+    #[test]
+    fn dma3_zero_count_uses_full_16_bit_transfer_length() {
+        let mut dmac = DmaController::new(interrupt_flags());
+
+        dmac.activate_channel(3);
+
+        assert_eq!(dmac.channels[3].internal.remaining, 0x1_0000);
+    }
+
+    #[test]
+    fn fifo_dma_request_uses_four_words_and_resets_bus_sequence() {
+        let mut dmac = DmaController::new(interrupt_flags());
+        dmac.channels[1].fifo_mode = true;
+        dmac.channels[1].internal.sequential = true;
+
+        dmac.activate_channel(1);
+
+        assert_eq!(dmac.channels[1].internal.remaining, 4);
+        assert!(!dmac.channels[1].internal.sequential);
+    }
+
+    #[test]
+    fn duplicate_dma_notification_does_not_restart_in_progress_request() {
+        let mut dmac = DmaController::new(interrupt_flags());
+        dmac.activate_channel(0);
+        dmac.channels[0].internal.remaining = 7;
+        dmac.channels[0].internal.sequential = true;
+
+        dmac.activate_channel(0);
+
+        assert_eq!(dmac.channels[0].internal.remaining, 7);
+        assert!(dmac.channels[0].internal.sequential);
+    }
+}
