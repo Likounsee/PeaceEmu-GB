@@ -80,7 +80,9 @@ impl DmaChannel {
     }
 
     pub fn write_word_count(&mut self, value: u16) {
-        self.wc = value as u32;
+        // DMA0-DMA2 expose only 14 count bits; DMA3 exposes all 16.
+        let count_mask = if self.id == 3 { 0xffff } else { 0x3fff };
+        self.wc = (value & count_mask) as u32;
     }
 
     pub fn write_dma_ctrl(&mut self, value: u16, #[cfg(feature = "debugger")] trace: bool) -> bool {
@@ -317,4 +319,44 @@ bitfield! {
     timing, _: 13, 12;
     is_triggering_irq, _: 14;
     is_enabled, set_enabled: 15;
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    fn interrupt_flags() -> SharedInterruptFlags {
+        Rc::new(Cell::new(Default::default()))
+    }
+
+    #[test]
+    fn dma0_to_dma2_mask_word_count_to_14_bits() {
+        for channel_id in 0..3 {
+            let mut channel = DmaChannel::new(channel_id, interrupt_flags());
+            channel.write_word_count(0xffff);
+
+            assert_eq!(channel.wc, 0x3fff);
+        }
+    }
+
+    #[test]
+    fn dma3_keeps_all_16_word_count_bits() {
+        let mut channel = DmaChannel::new(3, interrupt_flags());
+        channel.write_word_count(0xffff);
+
+        assert_eq!(channel.wc, 0xffff);
+    }
+
+    #[test]
+    fn zero_word_count_remains_zero_for_maximum_length_semantics() {
+        for channel_id in 0..4 {
+            let mut channel = DmaChannel::new(channel_id, interrupt_flags());
+            channel.write_word_count(0);
+
+            assert_eq!(channel.wc, 0);
+        }
+    }
 }
