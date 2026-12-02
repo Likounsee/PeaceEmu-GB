@@ -252,6 +252,105 @@ impl Timers {
         timer.data
     }
 
+    /// Synchronize a running timer at a peripheral access boundary.
+    ///
+    /// Unlike a passive counter read, this path also replays every elapsed
+    /// overflow so IRQ, cascade, and sound FIFO side effects are not lost when
+    /// software accesses timer registers before the main scheduler loop drains
+    /// the corresponding event.
+    fn sync_timer_for_access(
+        &mut self,
+        id: usize,
+        timestamp: usize,
+        apu: &mut SoundController,
+        dmac: &mut DmaController,
+        sched: &mut Scheduler,
+    ) {
+        let timer = &self.timers[id];
+        if !timer.is_scheduled || timestamp <= timer.start_time {
+            return;
+        }
+
+        let start_time = timer.start_time;
+        let prescalar_shift = timer.prescalar_shift;
+        let elapsed_cycles = timestamp.saturating_sub(start_time);
+        let ticks_passed = elapsed_cycles >> prescalar_shift;
+        if ticks_passed == 0 {
+            return;
+        }
+
+        let mut ticks_remaining = ticks_passed;
+        let mut ticks_to_overflow = self.timers[id].ticks_to_overflow() as usize;
+        let mut elapsed_ticks = 0usize;
+
+        while ticks_remaining >= ticks_to_overflow {
+            ticks_remaining -= ticks_to_overflow;
+            elapsed_ticks += ticks_to_overflow;
+
+            let overflow_time =
+                start_time.saturating_add(elapsed_ticks.saturating_mul(1usize << prescalar_shift));
+            self.timers[id].start_time = overflow_time;
+            self.handle_timer_overflow(id, apu, dmac);
+            ticks_to_overflow = 0x1_0000usize - self.timers[id].initial_data as usize;
+        }
+
+        self.timers[id].data = self.timers[id].data.wrapping_add(ticks_remaining as u16);
+        let accounted_cycles = ticks_passed << prescalar_shift;
+        self.timers[id].start_time = start_time.saturating_add(accounted_cycles);
+
+        // Replace the stale deadline with one derived from the synchronized
+        // counter. The remaining prescaler phase is preserved by start_time.
+        sched.cancel_pending(EventType::TimerOverflow(id));
+        if self.timers[id].ctl.enabled() && (id == 0 || !self.timers[id].ctl.cascade()) {
+            let when = (self.timers[id].ticks_to_overflow() as usize) << prescalar_shift;
+            let deadline = self.timers[id].start_time.saturating_add(when);
+            sched.schedule_at(EventType::TimerOverflow(id), deadline);
+            self.timers[id].is_scheduled = true;
+        }
+    }
+
+    /// Read timer registers after replaying overflows that elapsed before this
+    /// MMIO access. The ordinary handle_read remains available for inspection
+    /// and tests that intentionally do not dispatch hardware side effects.
+    pub fn handle_read_at_access(
+        &mut self,
+        io_addr: u32,
+        apu: &mut SoundController,
+        dmac: &mut DmaController,
+        sched: &mut Scheduler,
+    ) -> u16 {
+        let id = match io_addr {
+            REG_TM0CNT_L | REG_TM0CNT_H => 0,
+            REG_TM1CNT_L | REG_TM1CNT_H => 1,
+            REG_TM2CNT_L | REG_TM2CNT_H => 2,
+            REG_TM3CNT_L | REG_TM3CNT_H => 3,
+            _ => unreachable!(),
+        };
+        self.sync_timer_for_access(id, sched.timestamp(), apu, dmac, sched);
+        self.handle_read(io_addr, sched)
+    }
+
+    /// Apply elapsed timer overflows before changing a timer reload/control
+    /// register, so a write cannot cancel an overflow that already happened.
+    pub fn handle_write_at_access(
+        &mut self,
+        io_addr: u32,
+        value: u16,
+        apu: &mut SoundController,
+        dmac: &mut DmaController,
+        sched: &mut Scheduler,
+    ) {
+        let id = match io_addr {
+            REG_TM0CNT_L | REG_TM0CNT_H => 0,
+            REG_TM1CNT_L | REG_TM1CNT_H => 1,
+            REG_TM2CNT_L | REG_TM2CNT_H => 2,
+            REG_TM3CNT_L | REG_TM3CNT_H => 3,
+            _ => unreachable!(),
+        };
+        self.sync_timer_for_access(id, sched.timestamp(), apu, dmac, sched);
+        self.handle_write(io_addr, value, sched);
+    }
+
     pub fn handle_read(&mut self, io_addr: u32, sched: &Scheduler) -> u16 {
         match io_addr {
             REG_TM0CNT_H => self.timers[0].ctl.0,
