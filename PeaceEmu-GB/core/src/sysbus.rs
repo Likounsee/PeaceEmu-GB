@@ -180,6 +180,14 @@ fn sram_access_cycles(byte_cycles: usize, width: MemoryAccessWidth) -> usize {
         }
 }
 
+/// Read a cycle-table entry without assuming deserialized save-state data has
+/// retained the expected table length. Missing entries use the open-bus
+/// default of one cycle rather than invoking undefined behaviour.
+#[inline(always)]
+fn cycle_table_value(table: &[usize], page: usize) -> usize {
+    table.get(page).copied().unwrap_or(1)
+}
+
 // Only the first 15 entries are actually used, the rest are dummy entries for open-bus
 const CYCLE_LUT_SIZE: usize = 0x100;
 
@@ -524,25 +532,21 @@ impl SysBus {
         let cycles = if page == PAGE_SRAM_LO || page == PAGE_SRAM_HI {
             // Game Pak SRAM has an 8-bit data bus. Wider accesses are split
             // into two or four byte transactions, each paying the SRAM wait.
-            let byte_cycles = unsafe {
-                match access {
-                    NonSeq => *self.cycle_luts.n_cycles16.get_unchecked(page),
-                    Seq => *self.cycle_luts.s_cycles16.get_unchecked(page),
-                }
+            let byte_cycles = match access {
+                NonSeq => cycle_table_value(&self.cycle_luts.n_cycles16, page),
+                Seq => cycle_table_value(&self.cycle_luts.s_cycles16, page),
             };
             sram_access_cycles(byte_cycles, width)
         } else {
-            unsafe {
-                match width {
-                    MemoryAccess8 | MemoryAccess16 => match access {
-                        NonSeq => *self.cycle_luts.n_cycles16.get_unchecked(page),
-                        Seq => *self.cycle_luts.s_cycles16.get_unchecked(page),
-                    },
-                    MemoryAccess32 => match access {
-                        NonSeq => *self.cycle_luts.n_cycles32.get_unchecked(page),
-                        Seq => *self.cycle_luts.s_cycles32.get_unchecked(page),
-                    },
-                }
+            match width {
+                MemoryAccess8 | MemoryAccess16 => match access {
+                    NonSeq => cycle_table_value(&self.cycle_luts.n_cycles16, page),
+                    Seq => cycle_table_value(&self.cycle_luts.s_cycles16, page),
+                },
+                MemoryAccess32 => match access {
+                    NonSeq => cycle_table_value(&self.cycle_luts.n_cycles32, page),
+                    Seq => cycle_table_value(&self.cycle_luts.s_cycles32, page),
+                },
             }
         };
 
@@ -839,6 +843,17 @@ impl DmaNotifer for SysBus {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cycle_table_lookup_handles_short_deserialized_tables_safely() {
+        let table = [2, 3, 5];
+
+        assert_eq!(cycle_table_value(&table, 0), 2);
+        assert_eq!(cycle_table_value(&table, 2), 5);
+        assert_eq!(cycle_table_value(&table, 3), 1);
+        assert_eq!(cycle_table_value(&table, usize::MAX), 1);
+    }
+
+
     use super::*;
 
     #[test]
