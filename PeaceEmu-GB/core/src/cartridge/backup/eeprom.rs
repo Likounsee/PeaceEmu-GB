@@ -288,26 +288,43 @@ impl EepromController {
     pub fn new(path: Option<PathBuf>) -> EepromController {
         let mut detect = true;
         let mut eeprom_type = EepromType::Eeprom512;
-        if let Some(path) = &path
-            && let Ok(metadata) = fs::metadata(path)
+        let mut usable_path = path.clone();
+
+        if let Some(save_path) = &path
+            && let Ok(metadata) = fs::metadata(save_path)
         {
-                let human_size = bytesize::ByteSize::b(metadata.len());
-                let assumed_type = match metadata.len() {
-                    512 => EepromType::Eeprom512,
-                    8192 => EepromType::Eeprom8k,
-                    _ => panic!("invalid file size ({}) for eeprom save", human_size),
-                };
-                detect = false;
+            let human_size = bytesize::ByteSize::b(metadata.len());
+            match metadata.len() {
+                512 => {
+                    eeprom_type = EepromType::Eeprom512;
+                    detect = false;
+                }
+                8192 => {
+                    eeprom_type = EepromType::Eeprom8k;
+                    detect = false;
+                }
+                _ => {
+                    // Do not resize or overwrite an unknown save file. Keep the
+                    // original untouched and use an in-memory EEPROM until the
+                    // game identifies its hardware through DMA3.
+                    log::error!(
+                        "unsupported EEPROM save size {} at {}; preserving file and using temporary in-memory storage",
+                        human_size,
+                        save_path.display()
+                    );
+                    usable_path = None;
+                }
+            }
+            if !detect {
                 info!(
                     "save file is size {}, assuming eeprom type is {:?}",
-                    human_size, assumed_type
+                    human_size, eeprom_type
                 );
-                eeprom_type = assumed_type;
             }
+        }
 
-        let mut result = EepromController::new_with_type(path, eeprom_type);
+        let mut result = EepromController::new_with_type(usable_path, eeprom_type);
         result.detect = detect;
-
         result
     }
 
@@ -488,6 +505,23 @@ mod tests {
             chip.state,
             SpiState::RxAddress(SpiInstruction::Read)
         ));
+    }
+
+    #[test]
+    fn unsupported_save_file_size_is_preserved_without_panicking() {
+        let path = std::env::temp_dir().join(format!(
+            "peaceemu-invalid-eeprom-{}.sav",
+            std::process::id()
+        ));
+        let original = [0x12, 0x34, 0x56, 0x78, 0x9a];
+        fs::write(&path, original).unwrap();
+
+        let mut eeprom = EepromController::new(Some(path.clone()));
+        eeprom.write_half(EEPROM_BASE_ADDR, 0xffff);
+        assert!(eeprom.detect);
+        assert_eq!(fs::read(&path).unwrap(), original);
+
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
