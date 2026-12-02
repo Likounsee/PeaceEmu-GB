@@ -1035,10 +1035,16 @@ impl SoundController {
         &mut self,
         event: ApuEvent,
         audio_device: &mut DynAudioInterface,
-    ) -> FutureEvent {
+    ) -> Option<FutureEvent> {
         match event {
-            ApuEvent::Sample => self.on_sample(audio_device),
-            _ => unimplemented!("got {:?} event", event),
+            ApuEvent::Sample => Some(self.on_sample(audio_device)),
+            legacy_event => {
+                warn!(
+                    "ignored obsolete per-channel PSG event {:?}; PSG channels are sampled together",
+                    legacy_event
+                );
+                None
+            }
         }
     }
 }
@@ -1403,6 +1409,22 @@ mod dma_fifo_trigger_tests {
         assert_eq!(sound.handle_read(REG_SOUND3CNT_L), 0);
         assert_eq!(sound.handle_read(REG_SOUNDCNT_X) & 0x8f, 0);
         assert_eq!(sound.wave_ram[0], 0xa5);
+    }
+
+    #[test]
+    fn obsolete_per_channel_events_are_ignored_without_panicking() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        let mut audio = NullAudio::new();
+
+        for event in [
+            ApuEvent::Psg1Generate,
+            ApuEvent::Psg2Generate,
+            ApuEvent::Psg3Generate,
+            ApuEvent::Psg4Generate,
+        ] {
+            assert!(sound.on_event(event, &mut audio).is_none());
+        }
     }
 
     #[test]
