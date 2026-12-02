@@ -347,7 +347,7 @@ impl EepromController {
                     81 => Eeprom8k,
                     _ => {
                         log::warn!(
-                            "ignored EEPROM DMA with unsupported transfer length {count};                              waiting for a valid size-detection transaction"
+                            "ignored EEPROM DMA with unsupported transfer length {count}; waiting for a valid size-detection transaction"
                         );
                         return;
                     }
@@ -361,12 +361,13 @@ impl EepromController {
             // cannot be inferred safely from the readback DMA alone.
             (0x0d000000..=0x0dffffff, _) => {
                 log::warn!(
-                    "EEPROM read DMA received before chip size was detected;                      ignoring transaction instead of aborting emulation"
+                    "EEPROM read DMA received before chip size was detected; ignoring transaction instead of aborting emulation"
                 );
             }
             _ => {}
         }
-    }}
+    }
+}
 
 #[cfg(test)]
 mod tests {
