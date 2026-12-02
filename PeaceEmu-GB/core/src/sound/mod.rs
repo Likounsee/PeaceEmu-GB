@@ -86,6 +86,20 @@ pub struct SoundController {
     #[serde(default)]
     sqr1_phase_cycles: usize,
     #[serde(default)]
+    sqr1_sweep_time: usize,
+    #[serde(default)]
+    sqr1_sweep_negate: bool,
+    #[serde(default)]
+    sqr1_sweep_shift: usize,
+    #[serde(default)]
+    sqr1_sweep_shadow: usize,
+    #[serde(default)]
+    sqr1_sweep_cycles: usize,
+    #[serde(default)]
+    sqr1_sweep_enabled: bool,
+    #[serde(default)]
+    sqr1_sweep_negate_used: bool,
+    #[serde(default)]
     sqr2_rate: usize,
     #[serde(default)]
     sqr2_phase_cycles: usize, 
@@ -198,6 +212,13 @@ impl SoundController {
             dmg_volume_ratio: DMG_RATIOS[0],
             sqr1_rate: 0,
             sqr1_phase_cycles: 0,
+            sqr1_sweep_time: 0,
+            sqr1_sweep_negate: false,
+            sqr1_sweep_shift: 0,
+            sqr1_sweep_shadow: 0,
+            sqr1_sweep_cycles: 0,
+            sqr1_sweep_enabled: false,
+            sqr1_sweep_negate_used: false,
             sqr2_rate: 0,
             sqr2_phase_cycles: 0,
             sqr2_timed: false,
@@ -264,6 +285,11 @@ impl SoundController {
                     | cbit(2, self.wave_active)
                     | cbit(3, self.noise_active)
             },
+            REG_SOUND1CNT_L => {
+                self.sqr1_sweep_shift as u16
+                    | cbit(3, self.sqr1_sweep_negate)
+                    | ((self.sqr1_sweep_time as u16) << 4)
+            }
             REG_SOUND3CNT_L => {
                 cbit(7, self.wave_enabled)
                     | cbit(6, self.wave_bank != 0)
@@ -360,6 +386,13 @@ impl SoundController {
                 self.cycles = 0;
                 self.sqr1_rate = 0;
                 self.sqr1_phase_cycles = 0;
+                self.sqr1_sweep_time = 0;
+                self.sqr1_sweep_negate = false;
+                self.sqr1_sweep_shift = 0;
+                self.sqr1_sweep_shadow = 0;
+                self.sqr1_sweep_cycles = 0;
+                self.sqr1_sweep_enabled = false;
+                self.sqr1_sweep_negate_used = false;
                 self.sqr2_rate = 0;
                 self.sqr2_phase_cycles = 0;
                 self.sqr2_timed = false;
@@ -445,6 +478,18 @@ impl SoundController {
                 }
             }
 
+            REG_SOUND1CNT_L => {
+                let negate = value.bit(3);
+                if self.sqr1_sweep_negate_used && self.sqr1_sweep_negate && !negate {
+                    self.sqr1_cur_vol = 16;
+                }
+                self.sqr1_sweep_shift = value.bit_range(0..3) as usize;
+                self.sqr1_sweep_negate = negate;
+                self.sqr1_sweep_time = value.bit_range(4..7) as usize;
+                self.sqr1_sweep_enabled =
+                    self.sqr1_sweep_time != 0 || self.sqr1_sweep_shift != 0;
+            }
+
             REG_SOUND1CNT_H => {
                 self.sqr1_length = (64 - value.bit_range(0..6) as usize) as f32 / 256.0;
                 self.sqr1_duty = DUTY_RATIOS[value.bit_range(6..8) as usize];
@@ -458,7 +503,17 @@ impl SoundController {
                 self.sqr1_timed = value.bit(14);
                 if value.bit(15) {
                     self.sqr1_phase_cycles = 0;
+                    self.sqr1_sweep_shadow = self.sqr1_rate;
+                    self.sqr1_sweep_cycles = 0;
+                    self.sqr1_sweep_negate_used = false;
+                    self.sqr1_sweep_enabled =
+                        self.sqr1_sweep_time != 0 || self.sqr1_sweep_shift != 0;
                     self.sqr1_cur_vol = self.sqr1_initial_vol;
+                    if self.sqr1_sweep_shift != 0
+                        && self.calculate_sweep_frequency(self.sqr1_sweep_shadow).is_none()
+                    {
+                        self.sqr1_cur_vol = 16;
+                    }
                     if self.sqr1_timed && self.sqr1_length <= 0.0 {
                         self.sqr1_length = 64.0 / 256.0;
                     }
@@ -682,6 +737,40 @@ impl SoundController {
         }
     }
 
+    fn calculate_sweep_frequency(&mut self, frequency: usize) -> Option<usize> {
+        let delta = frequency >> self.sqr1_sweep_shift;
+        let next = if self.sqr1_sweep_negate {
+            self.sqr1_sweep_negate_used = true;
+            frequency.saturating_sub(delta)
+        } else {
+            frequency + delta
+        };
+
+        (next <= 2047).then_some(next)
+    }
+
+    fn clock_square1_sweep(&mut self) {
+        if self.sqr1_sweep_shift == 0 || self.sqr1_cur_vol > 15 {
+            return;
+        }
+
+        let Some(next_frequency) =
+            self.calculate_sweep_frequency(self.sqr1_sweep_shadow)
+        else {
+            self.sqr1_cur_vol = 16;
+            return;
+        };
+
+        self.sqr1_sweep_shadow = next_frequency;
+        self.sqr1_rate = next_frequency;
+
+        // Hardware performs a second overflow check after updating the shadow
+        // frequency, even though the second result is not committed.
+        if self.calculate_sweep_frequency(next_frequency).is_none() {
+            self.sqr1_cur_vol = 16;
+        }
+    }
+
     /// Advance channel-1 length and envelope counters by one output sample.
     fn advance_square1(&mut self) {
         if !self.mse {
@@ -737,6 +826,20 @@ impl SoundController {
                 } else {
                     self.noise_cur_vol = self.noise_cur_vol.saturating_sub(1);
                 }
+            }
+        }
+
+        if self.sqr1_sweep_enabled && self.sqr1_cur_vol <= 15 {
+            let sweep_period = (if self.sqr1_sweep_time == 0 {
+                8
+            } else {
+                self.sqr1_sweep_time
+            }) * 131_072;
+            self.sqr1_sweep_cycles =
+                self.sqr1_sweep_cycles.wrapping_add(self.cycles_per_sample);
+            while self.sqr1_sweep_cycles >= sweep_period {
+                self.sqr1_sweep_cycles -= sweep_period;
+                self.clock_square1_sweep();
             }
         }
 
@@ -1124,6 +1227,64 @@ mod dma_fifo_trigger_tests {
 
         sound.sqr2_phase_cycles = 64;
         assert_eq!(sound.square2_sample(), -240);
+    }
+
+    #[test]
+    fn square1_sweep_updates_frequency_in_both_directions() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.sqr1_cur_vol = 15;
+        sound.sqr1_rate = 1000;
+        sound.sqr1_sweep_shadow = 1000;
+        sound.sqr1_sweep_time = 1;
+        sound.sqr1_sweep_shift = 1;
+        sound.sqr1_sweep_enabled = true;
+        sound.cycles_per_sample = 131_072;
+
+        sound.advance_square1();
+        assert_eq!(sound.sqr1_rate, 1500);
+
+        sound.sqr1_sweep_negate = true;
+        sound.sqr1_sweep_shadow = 1000;
+        sound.sqr1_rate = 1000;
+        sound.sqr1_sweep_cycles = 0;
+        sound.sqr1_sweep_negate_used = false;
+        sound.advance_square1();
+        assert_eq!(sound.sqr1_rate, 500);
+        assert!(sound.sqr1_sweep_negate_used);
+    }
+
+    #[test]
+    fn square1_sweep_overflow_disables_the_channel() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.sqr1_cur_vol = 15;
+        sound.sqr1_rate = 1800;
+        sound.sqr1_sweep_shadow = 1800;
+        sound.sqr1_sweep_time = 1;
+        sound.sqr1_sweep_shift = 1;
+        sound.sqr1_sweep_enabled = true;
+        sound.cycles_per_sample = 131_072;
+
+        sound.advance_square1();
+        assert_eq!(sound.sqr1_cur_vol, 16);
+        assert_eq!(sound.handle_read(REG_SOUNDCNT_X) & 1, 0);
+    }
+
+    #[test]
+    fn clearing_a_used_negative_sweep_disables_square1() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+        sound.sqr1_sweep_negate_used = true;
+        sound.sqr1_sweep_negate = true;
+        sound.sqr1_cur_vol = 15;
+
+        sound.handle_write(REG_SOUND1CNT_L, 0);
+
+        assert_eq!(sound.sqr1_cur_vol, 16);
     }
 
     #[test]
