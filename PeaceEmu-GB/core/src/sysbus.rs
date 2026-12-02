@@ -79,7 +79,7 @@ fn is_dma_internal_source_address(addr: Addr) -> bool {
         PAGE_EWRAM | PAGE_IWRAM | PAGE_PALRAM | PAGE_VRAM | PAGE_OAM => true,
         PAGE_IOMEM => {
             let offset = addr & 0x00ff_ffff;
-            offset <= 0x03ff || (offset & 0xffff) == 0x0800
+            offset <= 0x03ff || (0x0800..=0x0803).contains(&(offset & 0xffff))
         }
         _ => false,
     }
@@ -111,7 +111,6 @@ enum DmaIoRegisterRead {
 
 /// SAD/DAD are write-only (open bus), CNT_L reads as zero, and CNT_H
 /// remains readable when accessed as a DMA source.
-#[inline]
 #[inline]
 fn dma_control_read_mask(channel_id: usize) -> u16 {
     if channel_id == 3 {
