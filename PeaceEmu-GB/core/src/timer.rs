@@ -655,10 +655,12 @@ mod tests {
         let mut apu = SoundController::new(&mut sched, 44_100.0);
 
         timers.handle_write(REG_TM0CNT_L, 0xfffe, &mut sched);
+        timers.handle_write(REG_TM1CNT_L, 0x1234, &mut sched);
         timers.write_timer_ctl(0, 1 << 7, &mut sched);
-        timers[1].data = 0xffff;
-        timers[1].initial_data = 0x1234;
         timers.write_timer_ctl(1, (1 << 7) | (1 << 6) | (1 << 2), &mut sched);
+        // Model the cascade counter immediately before its predecessor overflows.
+        // Enabling the timer correctly loads the reload register into the counter.
+        timers[1].data = 0xffff;
         sched.update(2);
 
         let value = timers.handle_read_at_access(
