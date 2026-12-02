@@ -1013,7 +1013,7 @@ impl SoundController {
             *out_sample = dma_sample as i32 as f32;
         }
 
-        self.advance_square1();
+        self.advance_channels();
         self.resampler.feed(&sample, &mut self.output_buffer);
 
         self.output_buffer.drain(..).for_each(|[left, right]| {
@@ -1292,7 +1292,7 @@ mod dma_fifo_trigger_tests {
         sound.sqr1_sweep_enabled = true;
         sound.cycles_per_sample = 131_072;
 
-        sound.advance_square1();
+        sound.advance_channels();
         assert_eq!(sound.sqr1_rate, 1200);
         assert_eq!(sound.sqr1_cur_vol, 15);
 
@@ -1301,7 +1301,7 @@ mod dma_fifo_trigger_tests {
         sound.sqr1_rate = 1000;
         sound.sqr1_sweep_cycles = 0;
         sound.sqr1_sweep_negate_used = false;
-        sound.advance_square1();
+        sound.advance_channels();
         assert_eq!(sound.sqr1_rate, 500);
         assert!(sound.sqr1_sweep_negate_used);
     }
@@ -1319,7 +1319,7 @@ mod dma_fifo_trigger_tests {
         sound.sqr1_sweep_enabled = false;
         sound.cycles_per_sample = 131_072;
 
-        sound.advance_square1();
+        sound.advance_channels();
 
         assert_eq!(sound.sqr1_rate, 800);
         assert_eq!(sound.sqr1_cur_vol, 15);
@@ -1338,7 +1338,7 @@ mod dma_fifo_trigger_tests {
         sound.sqr1_sweep_enabled = true;
         sound.cycles_per_sample = 131_072;
 
-        sound.advance_square1();
+        sound.advance_channels();
         assert_eq!(sound.sqr1_cur_vol, 16);
         assert_eq!(sound.handle_read(REG_SOUNDCNT_X) & 1, 0);
     }
@@ -1367,11 +1367,11 @@ mod dma_fifo_trigger_tests {
         sound.cycles_per_sample = 262_144;
 
         assert_eq!(sound.sqr1_cur_vol, 16);
-        sound.advance_square1();
+        sound.advance_channels();
         assert_eq!(sound.sqr1_cur_vol, 16);
 
         sound.sqr1_cur_vol = 0;
-        sound.advance_square1();
+        sound.advance_channels();
         assert_eq!(sound.sqr1_cur_vol, 1);
     }
 
