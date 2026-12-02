@@ -685,6 +685,76 @@ mod tests {
         assert_eq!(timer.data, 0xfffe);
     }
 
+
+    #[test]
+    fn cascade_overflow_clocks_selected_sound_fifo_and_requests_fifo_dma() {
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
+        let mut timers = Timers::new(flags.clone());
+        let mut dmac = DmaController::new(flags.clone());
+        let mut sched = Scheduler::new();
+        let mut apu = SoundController::new(&mut sched, 44_100.0);
+
+        // Configure DMA1 as a repeating special-timing request targeting FIFO A.
+        dmac.channels[1].dst = REG_FIFO_A;
+        dmac.write_16(1, 10, (1 << 15) | (1 << 9) | (3 << 12), &mut sched);
+
+        // FIFO A is clocked by Timer 1, not Timer 0.
+        apu.handle_write(REG_SOUNDCNT_X, 1 << 7);
+        apu.handle_write(REG_SOUNDCNT_H, 1 << 10);
+        for sample in 0..17 {
+            apu.write_fifo(0, sample);
+        }
+
+        // Timer 1 is one tick from overflow and cascades from Timer 0.
+        timers[0].data = u16::MAX;
+        timers[1].data = u16::MAX;
+        timers[1].initial_data = 0xfffe;
+        timers[1].ctl = TimerCtl((1 << 7) | (1 << 6) | (1 << 2));
+
+        timers.handle_timer_overflow(0, &mut apu, &mut dmac);
+
+        assert_eq!(timers[1].data, 0xfffe);
+        assert!(dmac.is_active());
+        assert_ne!(
+            flags.get().value() & (1 << Interrupt::Timer1_Overflow as usize),
+            0
+        );
+    }
+
+    #[test]
+    fn one_overflow_cascades_through_all_four_timers_and_signals_each_irq() {
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
+        let mut timers = Timers::new(flags.clone());
+        let mut dmac = DmaController::new(flags.clone());
+        let mut sched = Scheduler::new();
+        let mut apu = SoundController::new(&mut sched, 44_100.0);
+
+        // Timer 0 uses the prescaled clock. Timers 1-3 use cascade mode;
+        // their prescaler fields must not affect predecessor-driven ticks.
+        for id in 0..4 {
+            timers[id].data = u16::MAX;
+            timers[id].initial_data = 0xfffe;
+            let control = (1 << 7)
+                | (1 << 6)
+                | if id == 0 { 0 } else { (1 << 2) | 3 };
+            timers[id].ctl = TimerCtl(control);
+        }
+
+        timers.handle_timer_overflow(0, &mut apu, &mut dmac);
+
+        for id in 0..4 {
+            assert_eq!(timers[id].data, 0xfffe, "timer {id} did not reload");
+            assert!(timers[id].ctl.enabled(), "timer {id} unexpectedly stopped");
+        }
+
+        let timer_irq_mask = (1 << Interrupt::Timer0_Overflow as usize)
+            | (1 << Interrupt::Timer1_Overflow as usize)
+            | (1 << Interrupt::Timer2_Overflow as usize)
+            | (1 << Interrupt::Timer3_Overflow as usize);
+        assert_eq!(flags.get().value() & timer_irq_mask, timer_irq_mask);
+    }
+
+
     #[test]
     fn timestamp_before_reference_does_not_underflow() {
         let mut timer = timer(0, 20, 7);
