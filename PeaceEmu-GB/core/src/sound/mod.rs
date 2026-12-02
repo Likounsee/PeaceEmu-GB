@@ -423,6 +423,8 @@ impl SoundController {
                 self.sqr1_cur_vol = 16;
                 self.wave_enabled = false;
                 self.wave_active = false;
+                self.wave_bank = 0;
+                self.wave_dimension_64 = false;
                 self.wave_rate = 0;
                 self.wave_phase_cycles = 0;
                 self.wave_timed = false;
@@ -1386,6 +1388,21 @@ mod dma_fifo_trigger_tests {
         assert_eq!(sound.square1_sample(), 128);
         sound.sqr1_phase_cycles = 64;
         assert_eq!(sound.square1_sample(), -128);
+    }
+
+    #[test]
+    fn master_sound_disable_resets_wave_registers_but_preserves_wave_ram() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+        sound.wave_ram[0] = 0xa5;
+        sound.handle_write(REG_SOUND3CNT_L, (1 << 7) | (1 << 6) | (1 << 5));
+
+        sound.handle_write(REG_SOUNDCNT_X, 0);
+
+        assert_eq!(sound.handle_read(REG_SOUND3CNT_L), 0);
+        assert_eq!(sound.handle_read(REG_SOUNDCNT_X) & 0x8f, 0);
+        assert_eq!(sound.wave_ram[0], 0xa5);
     }
 
     #[test]
