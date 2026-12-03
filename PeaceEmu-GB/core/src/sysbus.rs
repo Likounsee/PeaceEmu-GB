@@ -383,8 +383,8 @@ pub struct SysBus {
 
     cycle_luts: CycleLookupTables,
 
-    // Last value driven by the DMA data bus.
-    dma_bus_value: u32,
+    // Each DMA channel retains its own last driven data-bus value.
+    dma_bus_values: [u32; 4],
     // Two independently updated halfword lanes used by IWRAM Thumb open bus.
     cpu_open_bus_latch: CpuOpenBusLatch,
 
@@ -404,13 +404,13 @@ impl SysBus {
     /// DMA source reads that are electrically unavailable return the previous
     /// DMA bus value instead of reading the backing cartridge/backup device.
     #[inline]
-    fn dma_read_io_16(&self, addr: Addr) -> Option<u16> {
+    fn dma_read_io_16(&self, channel_id: usize, addr: Addr) -> Option<u16> {
         let addr = addr & !1;
         match dma_io_register_read(addr)? {
             // The I/O bus is 32-bit: a halfword access selects the lane
             // addressed by A1 rather than always exposing the low half.
             DmaIoRegisterRead::OpenBus => {
-                Some(dma_open_bus_halfword(self.dma_bus_value, addr))
+                Some(dma_open_bus_halfword(self.dma_bus_value(channel_id), addr))
             },
             DmaIoRegisterRead::Zero => Some(0),
             DmaIoRegisterRead::Control { channel_id } => {
@@ -420,10 +420,10 @@ impl SysBus {
     }
 
     #[inline]
-    fn dma_read_io_32(&self, addr: Addr) -> Option<u32> {
+    fn dma_read_io_32(&self, channel_id: usize, addr: Addr) -> Option<u32> {
         let addr = addr & !3;
-        let low = self.dma_read_io_16(addr)?;
-        let high = self.dma_read_io_16(addr + 2)?;
+        let low = self.dma_read_io_16(channel_id, addr)?;
+        let high = self.dma_read_io_16(channel_id, addr + 2)?;
         Some((low as u32) | ((high as u32) << 16))
     }
 
@@ -445,14 +445,14 @@ impl SysBus {
                 gpu.dispcnt.hblank_interval_free,
             )
         {
-            return dma_open_bus_halfword(self.dma_bus_value, addr);
+            return dma_open_bus_halfword(self.dma_bus_value(channel_id), addr);
         }
 
-        if let Some(value) = self.dma_read_io_16(addr) {
+        if let Some(value) = self.dma_read_io_16(channel_id, addr) {
             // Write-only DMA address registers expose the existing bus value;
             // reading them must not collapse the other half of the 32-bit latch.
             if !dma_io_read_is_open_bus_16(addr) {
-                self.dma_bus_value = (value as u32) | ((value as u32) << 16);
+                self.set_dma_bus_value(channel_id, (value as u32) | ((value as u32) << 16));
             }
             return value;
         }
@@ -480,20 +480,20 @@ impl SysBus {
                 gpu.dispcnt.hblank_interval_free,
             )
         {
-            return self.dma_bus_value;
+            return self.dma_bus_value(channel_id);
         }
 
-        if let Some(value) = self.dma_read_io_32(addr) {
+        if let Some(value) = self.dma_read_io_32(channel_id, addr) {
             // A 32-bit read composed entirely of write-only fragments is
             // electrically open bus and therefore leaves the latch untouched.
             if !dma_io_read_is_open_bus_32(addr) {
-                self.dma_bus_value = value;
+                self.set_dma_bus_value(channel_id, value);
             }
             return value;
         }
 
         let value = self.read_32(addr);
-        self.dma_bus_value = value;
+        self.set_dma_bus_value(channel_id, value);
         value
     }
 
@@ -561,7 +561,7 @@ impl SysBus {
             ewram,
             iwram,
             cycle_luts: luts,
-            dma_bus_value: 0,
+            dma_bus_values: [0; 4],
             cpu_open_bus_latch: CpuOpenBusLatch::default(),
             trace_access: false,
         }
@@ -597,13 +597,25 @@ impl SysBus {
     }
 
     #[inline]
-    pub(crate) fn dma_bus_value(&self) -> u32 {
-        self.dma_bus_value
+    pub(crate) fn dma_bus_value(&self, channel_id: usize) -> u32 {
+        self.dma_bus_values.get(channel_id).copied().unwrap_or(0)
     }
 
     #[inline]
-    pub(crate) fn set_dma_bus_value(&mut self, value: u32) {
-        self.dma_bus_value = value;
+    pub(crate) fn set_dma_bus_value(&mut self, channel_id: usize, value: u32) {
+        if let Some(latch) = self.dma_bus_values.get_mut(channel_id) {
+            *latch = value;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn dma_bus_values(&self) -> [u32; 4] {
+        self.dma_bus_values
+    }
+
+    #[inline]
+    pub(crate) fn set_dma_bus_values(&mut self, values: [u32; 4]) {
+        self.dma_bus_values = values;
     }
 
     pub fn get_ewram(&self) -> &[u8] {
