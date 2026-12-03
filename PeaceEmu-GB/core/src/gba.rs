@@ -2825,9 +2825,11 @@ mod dma_execution_tests {
 
             let mut captured_pc = None;
             let mut first_dma_bus_value = None;
+            let mut invalid_load_pc = None;
             let mut invalid_load_result = None;
             for _ in 0..128 {
                 if gba.cpu.get_next_pc() == load_pc && !gba.io_devs.dmac.is_active() {
+                    invalid_load_pc = Some(gba.cpu.pc);
                     gba.single_step();
                     invalid_load_result = Some(gba.cpu.get_reg(0));
                     break;
@@ -2871,8 +2873,12 @@ mod dma_execution_tests {
                 "CPU did not execute the invalid I/O load after {nop_count} NOPs"
             );
 
-            // Keep the measurements visible in the assertion context while
-            // deliberately not asserting an unverified hardware open-bus value.
+            // The first timer callback is reached after the first real NOP
+            // in this model. The I/O decoder currently returns zero for the
+            // unmapped 0x04000FF0 read instead of exposing the DMA residue.
+            assert_eq!(captured_pc, Some(IWRAM_BASE + 20));
+            assert_eq!(invalid_load_pc, Some(load_pc + 8));
+            assert_eq!(invalid_load_result, Some(0));
             assert_eq!(gba.cpu.get_next_pc(), load_pc + 4);
         }
     }

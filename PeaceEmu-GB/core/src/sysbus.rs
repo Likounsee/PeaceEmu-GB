@@ -404,7 +404,8 @@ pub struct SysBus {
     dma_bus_values: [u32; 4],
     // Shared bus residue updated by each completed DMA transfer unit.
     dma_shared_bus_value: u32,
-    // CPU PC captured when the scheduler activates a new DMA request.
+    // CPU PC captured when a DMA request becomes active: immediately at an
+    // immediate-start CNT_H write, or at dispatch for timed requests.
     dma_start_pc: Option<Addr>,
     // Two independently updated halfword lanes used by the CPU pipeline model.
     cpu_open_bus_latch: CpuOpenBusLatch,
