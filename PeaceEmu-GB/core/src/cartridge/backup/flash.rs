@@ -357,6 +357,25 @@ mod tests {
     }
 
     #[test]
+    fn save_snapshots_preserve_both_flash_geometries_and_reject_mismatches() {
+        let mut flash64 = Flash::new(None, FlashSize::Flash64k);
+        flash64.memory.bytes_mut()[0x1234] = 0x42;
+        let snapshot64 = flash64.save_snapshot();
+        flash64.memory.bytes_mut()[0x1234] = 0x00;
+        assert!(flash64.restore_snapshot(&snapshot64));
+        assert_eq!(flash64.read(0x0e00_1234), 0x42);
+        assert!(!flash64.restore_snapshot(&snapshot64[..snapshot64.len() - 1]));
+
+        let mut flash128 = Flash::new(None, FlashSize::Flash128k);
+        flash128.memory.bytes_mut()[0x1_2345] = 0x68;
+        let snapshot128 = flash128.save_snapshot();
+        flash128.memory.bytes_mut()[0x1_2345] = 0x00;
+        assert!(flash128.restore_snapshot(&snapshot128));
+        assert_eq!(flash128.memory.bytes()[0x1_2345], 0x68);
+        assert!(!flash128.restore_snapshot(&snapshot64));
+    }
+
+    #[test]
     fn bank_selection_is_limited_to_physical_flash_banks() {
         let mut flash = Flash::new(None, FlashSize::Flash128k);
         unlock_and_command(&mut flash, 0xB0);
