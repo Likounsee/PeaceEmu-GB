@@ -551,5 +551,82 @@ impl<I: MemoryInterface> fmt::Display for Arm7tdmiCore<I> {
     }
 }
 
+
+#[cfg(test)]
+mod instruction_fetch_tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct CountingMemory {
+        data_reads: Rc<Cell<usize>>,
+        instruction_fetches: Rc<Cell<usize>>,
+    }
+
+    impl MemoryInterface for CountingMemory {
+        fn load_8(&mut self, _addr: u32, _access: MemoryAccess) -> u8 {
+            self.data_reads.set(self.data_reads.get() + 1);
+            0
+        }
+
+        fn load_16(&mut self, _addr: u32, _access: MemoryAccess) -> u16 {
+            self.data_reads.set(self.data_reads.get() + 1);
+            0x1234
+        }
+
+        fn load_32(&mut self, _addr: u32, _access: MemoryAccess) -> u32 {
+            self.data_reads.set(self.data_reads.get() + 1);
+            0x1234_5678
+        }
+
+        fn fetch_16(&mut self, _addr: u32, _access: MemoryAccess) -> u16 {
+            self.instruction_fetches
+                .set(self.instruction_fetches.get() + 1);
+            0xabcd
+        }
+
+        fn fetch_32(&mut self, _addr: u32, _access: MemoryAccess) -> u32 {
+            self.instruction_fetches
+                .set(self.instruction_fetches.get() + 1);
+            0x89ab_cdef
+        }
+
+        fn store_8(&mut self, _addr: u32, _value: u8, _access: MemoryAccess) {}
+        fn store_16(&mut self, _addr: u32, _value: u16, _access: MemoryAccess) {}
+        fn store_32(&mut self, _addr: u32, _value: u32, _access: MemoryAccess) {}
+        fn idle_cycle(&mut self) {}
+    }
+
+    #[test]
+    fn pipeline_fetches_are_distinct_from_cpu_data_reads() {
+        let data_reads = Rc::new(Cell::new(0));
+        let instruction_fetches = Rc::new(Cell::new(0));
+        let bus = Shared::new(CountingMemory {
+            data_reads: data_reads.clone(),
+            instruction_fetches: instruction_fetches.clone(),
+        });
+        let mut cpu = Arm7tdmiCore::new(bus);
+
+        cpu.reload_pipeline16();
+        cpu.reload_pipeline32();
+
+        assert_eq!(instruction_fetches.get(), 4);
+        assert_eq!(data_reads.get(), 0);
+
+        // Ordinary CPU data accesses still travel through the data-read path.
+        assert_eq!(
+            MemoryInterface::load_16(&mut cpu, 0x100, NonSeq),
+            0x1234
+        );
+        assert_eq!(
+            MemoryInterface::load_32(&mut cpu, 0x104, Seq),
+            0x1234_5678
+        );
+        assert_eq!(data_reads.get(), 2);
+        assert_eq!(instruction_fetches.get(), 4);
+    }
+}
+
+
 include!(concat!(env!("OUT_DIR"), "/arm_lut.rs"));
 include!(concat!(env!("OUT_DIR"), "/thumb_lut.rs"));
