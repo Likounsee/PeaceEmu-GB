@@ -572,6 +572,24 @@ mod dma_execution_tests {
         GameBoyAdvance::new(vec![0; 0x4000].into_boxed_slice(), cartridge, NullAudio::new())
     }
 
+    fn test_gba_with_sram(save_path: Option<&std::path::Path>) -> GameBoyAdvance {
+        let mut rom = vec![0; 0x200];
+        rom[0xa0..0xac].copy_from_slice(b"SRAM TEST   ");
+        rom[0xac..0xb0].copy_from_slice(b"SRAM");
+        rom[0xb0..0xb2].copy_from_slice(b"01");
+        rom[0xb2] = 0x96;
+
+        let builder = GamepakBuilder::new().buffer(&rom).with_sram();
+        let builder = if let Some(path) = save_path {
+            builder.save_path(path)
+        } else {
+            builder.without_backup_to_file()
+        };
+        let cartridge = builder.build().expect("minimal SRAM test ROM should load");
+
+        GameBoyAdvance::new(vec![0; 0x4000].into_boxed_slice(), cartridge, NullAudio::new())
+    }
+
     fn test_gba_with_eeprom() -> GameBoyAdvance {
         let mut rom = vec![0; 0x200];
         rom[0xa0..0xac].copy_from_slice(b"EEPROM TEST ");
@@ -805,6 +823,86 @@ mod dma_execution_tests {
             &gba.sysbus.cartridge.backup,
             crate::cartridge::BackupMedia::Eeprom(_)
         ));
+    }
+
+    #[test]
+    fn save_state_restores_in_memory_sram_contents() {
+        let mut gba = test_gba_with_sram(None);
+        let save_address = 0x0e00_0017;
+
+        gba.sysbus.store_8(save_address, 0x42, MemoryAccess::NonSeq);
+        let state = gba.save_state().expect("save state should encode");
+        gba.sysbus.store_8(save_address, 0x99, MemoryAccess::NonSeq);
+
+        gba.restore_state(&state)
+            .expect("save state should restore");
+
+        assert_eq!(
+            gba.sysbus.load_8(save_address, MemoryAccess::NonSeq),
+            0x42
+        );
+    }
+
+    #[test]
+    fn save_state_restores_persistent_sram_snapshot_to_memory_and_disk() {
+        let path = std::env::temp_dir().join(format!(
+            "peaceemu-save-state-sram-{}.sav",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let mut gba = test_gba_with_sram(Some(&path));
+        let save_address = 0x0e00_0029;
+        let save_offset = (save_address & 0x7fff) as usize;
+
+        gba.sysbus.store_8(save_address, 0x37, MemoryAccess::NonSeq);
+        let state = gba.save_state().expect("save state should encode");
+        gba.sysbus.store_8(save_address, 0xa6, MemoryAccess::NonSeq);
+        assert_eq!(std::fs::read(&path).unwrap()[save_offset], 0xa6);
+
+        gba.restore_state(&state)
+            .expect("save state should restore");
+
+        assert_eq!(
+            gba.sysbus.load_8(save_address, MemoryAccess::NonSeq),
+            0x37
+        );
+        assert_eq!(std::fs::read(&path).unwrap()[save_offset], 0x37);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn legacy_save_state_without_backup_snapshot_still_decodes() {
+        #[derive(Serialize)]
+        struct LegacySaveState {
+            scheduler: Scheduler,
+            io_devs: IoDevices,
+            cartridge: Cartridge,
+            ewram: Box<[u8]>,
+            iwram: Box<[u8]>,
+            interrupt_flags: u16,
+            cpu_state: arm7tdmi::SavedCpuState,
+        }
+
+        let mut gba = test_gba_with_sram(None);
+        let current = gba.save_state().expect("save state should encode");
+        let (decoded, _): (Box<SaveState>, usize) =
+            bincode::serde::borrow_decode_from_slice(&current, CONFIG)
+                .expect("new save state should decode");
+
+        let legacy = LegacySaveState {
+            scheduler: decoded.scheduler.clone(),
+            io_devs: decoded.io_devs.clone(),
+            cartridge: decoded.cartridge.clone(),
+            ewram: decoded.ewram.clone(),
+            iwram: decoded.iwram.clone(),
+            interrupt_flags: decoded.interrupt_flags,
+            cpu_state: decoded.cpu_state.clone(),
+        };
+        let legacy_bytes =
+            bincode::serde::encode_to_vec(&legacy, CONFIG).expect("legacy layout should encode");
+
+        gba.restore_state(&legacy_bytes)
+            .expect("legacy save state without appended snapshot should decode");
     }
 
     #[test]
