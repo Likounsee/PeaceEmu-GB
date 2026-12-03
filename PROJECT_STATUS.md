@@ -17,7 +17,7 @@ This is an estimate against the goal of a reliable, integrated, release-ready Pe
 | Upstream GBA code imported | 100% | RustBoyAdvance-NG CPU, GBA core, GPU/PPU, audio, cartridge and utility crates are present. |
 | Repository cleanup and workspace layout | 90% | Root workspace and build configuration exist; CI and dependency/lockfile policy still need final hardening. |
 | Source attribution and license separation | 85% | PeaceEmu license and upstream MIT license are separate; dependency license audit remains. |
-| Backend build validation | 85% | On commit `1ec796f`, Ubuntu workspace check, full workspace tests and debugger-feature check passed; Windows and macOS jobs were still running/queued at the latest check. The current `main` head adds only documentation updates after the tested code commits. |
+| Backend build validation | 85% | On commit `1ec796f`, Ubuntu workspace check, full workspace tests and debugger-feature check passed; Windows and macOS jobs were still running/queued at the latest check. The current `main` head includes timer-control reserved-bit fixes; see the latest validation entry below. |
 | Hardware accuracy and compatibility validation | 10% | Imported tests exist, but no complete verified ROM compatibility matrix or hardware-accuracy audit is recorded. |
 | PeaceEmu internal core integration | 0% | Internal handoff and lifecycle still need to be stabilized for PeaceEmu. |
 | GhostEngine integration | 0% | No production integration has been completed. |
@@ -32,14 +32,15 @@ This is an estimate against the goal of a reliable, integrated, release-ready Pe
 Latest work on `main`:
 - Routed reads outside the 1 KiB GBA I/O register aperture through the CPU's existing unused-memory/open-bus path instead of the generic zero fallback.
 - Added partial support for the 64 KiB-mirrored `0x04000800` extended WRAM wait-state register, including EWRAM timing and save-state migration. WRAM disable/swap behavior remains unimplemented; mGBA debug-port registers remain preserved.
-- Timer control writes now mask reserved bits and timer control reads return only implemented bits (0–2 and 6–7); regression coverage includes all four timers.
+- Timer control writes now mask reserved bits and timer control reads return only implemented bits: bits 0–1 and 6–7 on Timer 0, plus bit 2 on Timers 1–3. Regression coverage includes all four timers.
 - Added 8-, 16- and 32-bit I/O boundary tests and retained the real-CPU Hades timer/FIFO fixture.
 - DMA shared-bus residue is still not exposed to CPU reads: the Hades timing discrepancy is unresolved, so no hardware behavior is being guessed.
 - WRAM disable/swap behavior for the extended memory-control register remains an open audit item.
 
 Validation:
-- Code commit `b06455f`: Ubuntu workspace check, workspace tests and debugger-feature check passed in CI run [47216736816](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47216736816). Windows and macOS jobs were still running at the latest status check.
-- Latest implementation commit: `b06455f` (extended WRAM wait-state register decode, cycle timing and save-state coverage); later commits only refreshed the audit/status documentation.
+- Code commit `b06455f`: workspace check, workspace tests and debugger-feature check passed on Ubuntu, Windows and macOS in CI run [47216736816](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47216736816).
+- Latest implementation commit: `c0f53c5` (timer-control reserved-bit masks and regression coverage), following `b06455f` (extended WRAM wait-state register decode, cycle timing and save-state coverage).
+- Timer-control follow-up CI run [47217500353](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47217500353): Ubuntu and macOS workspace checks/tests/debugger checks passed; Windows workspace check passed and workspace tests were still running at this snapshot.
 - No open pull requests or issues; development continues directly on `main`.
 
 
