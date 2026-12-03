@@ -630,6 +630,31 @@ mod dma_execution_tests {
         bits
     }
 
+    fn eeprom_write_request_8k(block: usize, payload: [u8; 8]) -> Vec<u16> {
+        let mut bits = vec![0; 81];
+        bits[0] = 1;
+        bits[1] = 0;
+        for bit in 0..14 {
+            bits[2 + bit] = ((block >> (13 - bit)) & 1) as u16;
+        }
+        for (byte_index, byte) in payload.into_iter().enumerate() {
+            for bit in 0..8 {
+                bits[16 + byte_index * 8 + bit] = ((byte >> (7 - bit)) & 1) as u16;
+            }
+        }
+        bits
+    }
+
+    fn eeprom_read_request_8k(block: usize) -> Vec<u16> {
+        let mut bits = vec![0; 17];
+        bits[0] = 1;
+        bits[1] = 1;
+        for bit in 0..14 {
+            bits[2 + bit] = ((block >> (13 - bit)) & 1) as u16;
+        }
+        bits
+    }
+
     #[test]
     fn dma3_detects_eeprom_and_round_trips_a_page_through_the_real_bus() {
         use crate::cartridge::EEPROM_BASE_ADDR;
@@ -702,6 +727,77 @@ mod dma_execution_tests {
             &gba.sysbus.cartridge.backup,
             crate::cartridge::BackupMedia::Eeprom(_)
         ));
+    }
+
+    #[test]
+    fn dma3_detects_8k_eeprom_and_round_trips_a_high_address_page() {
+        use crate::cartridge::EEPROM_BASE_ADDR;
+
+        let mut gba = test_gba_with_eeprom();
+        let write_source = 0x0200_0000;
+        let read_request_source = 0x0200_0300;
+        let readback_destination = 0x0200_0500;
+        let payload = *b"EEPROM-8";
+        let block = 0x1234usize;
+
+        let write_request = eeprom_write_request_8k(block, payload);
+        for (index, bit) in write_request.iter().copied().enumerate() {
+            gba.sysbus.store_16(
+                write_source + index as u32 * 2,
+                bit,
+                MemoryAccess::NonSeq,
+            );
+        }
+
+        // An 81-halfword DMA3 write identifies the 8 KiB EEPROM and carries
+        // all fourteen address bits before the 64-bit page payload.
+        run_dma3(
+            &mut gba,
+            write_source,
+            EEPROM_BASE_ADDR,
+            write_request.len() as u16,
+            1 << 6,
+        );
+
+        let read_request = eeprom_read_request_8k(block);
+        for (index, bit) in read_request.iter().copied().enumerate() {
+            gba.sysbus.store_16(
+                read_request_source + index as u32 * 2,
+                bit,
+                MemoryAccess::NonSeq,
+            );
+        }
+        run_dma3(
+            &mut gba,
+            read_request_source,
+            EEPROM_BASE_ADDR,
+            read_request.len() as u16,
+            1 << 6,
+        );
+        run_dma3(
+            &mut gba,
+            EEPROM_BASE_ADDR,
+            readback_destination,
+            68,
+            1 << 8,
+        );
+
+        let mut actual = [0u8; 8];
+        for (byte_index, byte) in actual.iter_mut().enumerate() {
+            for bit in 0..8 {
+                let value = gba.sysbus.load_16(
+                    readback_destination + (4 + byte_index as u32 * 8 + bit) * 2,
+                    MemoryAccess::NonSeq,
+                );
+                *byte = (*byte << 1) | (value as u8 & 1);
+            }
+        }
+
+        assert_eq!(actual, payload);
+        let crate::cartridge::BackupMedia::Eeprom(eeprom) = &gba.sysbus.cartridge.backup else {
+            panic!("EEPROM backup media should remain selected");
+        };
+        assert_eq!(eeprom.chip.borrow().memory.bytes().len(), 0x2000);
     }
 
     #[test]
