@@ -649,6 +649,30 @@ mod tests {
     }
 
     #[test]
+    fn save_snapshots_preserve_8k_eeprom_geometry_and_reject_mismatches() {
+        let mut eeprom = EepromController::new_with_type(None, EepromType::Eeprom8k);
+        {
+            let mut chip = eeprom.chip.borrow_mut();
+            chip.memory.bytes_mut()[0x1ff8..0x2000].copy_from_slice(b"EEPROM8K");
+        }
+
+        let snapshot = eeprom.save_snapshot();
+        assert_eq!(snapshot.len(), EepromType::Eeprom8k.size());
+        {
+            let mut chip = eeprom.chip.borrow_mut();
+            chip.memory.bytes_mut()[0x1ff8..0x2000].fill(0x00);
+        }
+
+        assert!(eeprom.restore_snapshot(&snapshot));
+        assert_eq!(
+            &eeprom.chip.borrow().memory.bytes()[0x1ff8..0x2000],
+            b"EEPROM8K"
+        );
+        assert!(!eeprom.restore_snapshot(&snapshot[..512]));
+        assert_eq!(eeprom.chip.borrow().memory.bytes().len(), EepromType::Eeprom8k.size());
+    }
+
+    #[test]
     fn page_programming_is_persisted_to_the_external_save_file() {
         let path = std::env::temp_dir().join(format!(
             "peaceemu-eeprom-page-{}.sav",
