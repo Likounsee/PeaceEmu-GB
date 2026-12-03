@@ -196,6 +196,11 @@ impl CpuOpenBusLatch {
     }
 
     #[inline]
+    pub(crate) fn from_lanes(old_lo: Option<u16>, old_hi: Option<u16>) -> Self {
+        Self { old_lo, old_hi }
+    }
+
+    #[inline]
     fn update_word(&mut self, value: u32) {
         self.old_lo = Some(value as u16);
         self.old_hi = Some((value >> 16) as u16);
@@ -975,13 +980,13 @@ mod tests {
 
         // Aligned executing instruction: [$+4] in LSW, OldHI in MSW.
         assert_eq!(
-            thumb_open_bus_value(PAGE_IWRAM, IWRAM_ADDR + 0x1004, decoded, prefetched, None),
+            thumb_open_bus_value(PAGE_IWRAM, IWRAM_ADDR + 0x1004, decoded, prefetched, CpuOpenBusLatch::default()),
             0x2211_4433
         );
 
         // Non-aligned executing instruction: OldLO in LSW, [$+4] in MSW.
         assert_eq!(
-            thumb_open_bus_value(PAGE_IWRAM, IWRAM_ADDR + 0x1006, decoded, prefetched, None),
+            thumb_open_bus_value(PAGE_IWRAM, IWRAM_ADDR + 0x1006, decoded, prefetched, CpuOpenBusLatch::default()),
             0x4433_2211
         );
     }
@@ -998,7 +1003,7 @@ mod tests {
                 IWRAM_ADDR + 0x1004,
                 decoded,
                 prefetched,
-                Some(data),
+                CpuOpenBusLatch::from_word(Some(data)),
             ),
             0x8877_4433
         );
@@ -1008,7 +1013,7 @@ mod tests {
                 IWRAM_ADDR + 0x1006,
                 decoded,
                 prefetched,
-                Some(data),
+                CpuOpenBusLatch::from_word(Some(data)),
             ),
             0x4433_6655
         );
@@ -1022,7 +1027,7 @@ mod tests {
 
         for page in [PAGE_EWRAM, PAGE_PALRAM, PAGE_VRAM, PAGE_GAMEPAK_WS0] {
             assert_eq!(
-                thumb_open_bus_value(page, (page as u32) << 24, decoded, prefetched, None),
+                thumb_open_bus_value(page, (page as u32) << 24, decoded, prefetched, CpuOpenBusLatch::default()),
                 expected,
                 "page={page:#x}"
             );
@@ -1038,7 +1043,7 @@ mod tests {
         for page in [PAGE_BIOS, PAGE_OAM] {
             // r15 points four bytes beyond the executing instruction.
             assert_eq!(
-                thumb_open_bus_value(page, ((page as u32) << 24) + 0x1006, decoded, prefetched, None),
+                thumb_open_bus_value(page, ((page as u32) << 24) + 0x1006, decoded, prefetched, CpuOpenBusLatch::default()),
                 expected,
                 "page={page:#x}"
             );
