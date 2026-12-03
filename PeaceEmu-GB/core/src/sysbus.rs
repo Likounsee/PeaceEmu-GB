@@ -406,8 +406,11 @@ pub struct SysBus {
     dma_shared_bus_value: u32,
     // CPU PC captured when the scheduler activates a new DMA request.
     dma_start_pc: Option<Addr>,
-    // Two independently updated halfword lanes used by IWRAM Thumb open bus.
+    // Two independently updated halfword lanes used by the CPU pipeline model.
     cpu_open_bus_latch: CpuOpenBusLatch,
+    // IWRAM's data-bus residue is independent: byte/halfword accesses only
+    // replace the addressed lanes, while every IWRAM access exposes all 32 bits.
+    iwram_open_bus: u32,
 
     pub trace_access: bool,
 }
@@ -482,6 +485,7 @@ impl SysBus {
         }
 
         let value = self.read_16(addr);
+        self.update_iwram_open_bus(addr, MemoryAccessWidth::MemoryAccess16, value as u32);
         self.set_dma_bus_value(channel_id, (value as u32) | ((value as u32) << 16));
         value
     }
@@ -520,6 +524,7 @@ impl SysBus {
         }
 
         let value = self.read_32(addr);
+        self.update_iwram_open_bus(addr, MemoryAccessWidth::MemoryAccess32, value);
         self.set_dma_bus_value(channel_id, value);
         value
     }
@@ -545,6 +550,7 @@ impl SysBus {
             && video_access_allowed
         {
             self.write_16(addr, value);
+            self.update_iwram_open_bus(addr, MemoryAccessWidth::MemoryAccess16, value as u32);
         }
     }
 
@@ -565,6 +571,7 @@ impl SysBus {
             && video_access_allowed
         {
             self.write_32(addr, value);
+            self.update_iwram_open_bus(addr, MemoryAccessWidth::MemoryAccess32, value);
         }
     }
 
@@ -594,6 +601,7 @@ impl SysBus {
             dma_shared_bus_value: 0,
             dma_start_pc: None,
             cpu_open_bus_latch: CpuOpenBusLatch::default(),
+            iwram_open_bus: 0,
             trace_access: false,
         }
     }
@@ -625,6 +633,37 @@ impl SysBus {
     #[inline]
     pub(crate) fn set_cpu_open_bus_latch(&mut self, latch: CpuOpenBusLatch) {
         self.cpu_open_bus_latch = latch;
+    }
+
+    #[inline]
+    fn update_iwram_open_bus(&mut self, addr: Addr, width: MemoryAccessWidth, value: u32) {
+        if addr & 0xff00_0000 != IWRAM_ADDR {
+            return;
+        }
+
+        match width {
+            MemoryAccessWidth::MemoryAccess8 => {
+                let shift = (addr & 3) * 8;
+                self.iwram_open_bus =
+                    (self.iwram_open_bus & !(0xff << shift)) | ((value & 0xff) << shift);
+            }
+            MemoryAccessWidth::MemoryAccess16 => {
+                let shift = (addr & 2) * 8;
+                self.iwram_open_bus =
+                    (self.iwram_open_bus & !(0xffff << shift)) | ((value & 0xffff) << shift);
+            }
+            MemoryAccessWidth::MemoryAccess32 => self.iwram_open_bus = value,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn iwram_open_bus_value(&self) -> u32 {
+        self.iwram_open_bus
+    }
+
+    #[inline]
+    pub(crate) fn set_iwram_open_bus_value(&mut self, value: u32) {
+        self.iwram_open_bus = value;
     }
 
     #[inline]
@@ -747,7 +786,11 @@ impl SysBus {
                     self.arm_core.pc,
                     decoded,
                     prefetched,
-                    self.cpu_open_bus_latch,
+                    if (self.arm_core.pc >> 24) as usize == PAGE_IWRAM {
+                        CpuOpenBusLatch::from_word(Some(self.iwram_open_bus))
+                    } else {
+                        self.cpu_open_bus_latch
+                    },
                 )
             }
         };
@@ -958,6 +1001,7 @@ impl MemoryInterface for SysBus {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess8);
         let value = self.read_8(addr);
         self.cpu_open_bus_latch.update_word(value as u32);
+        self.update_iwram_open_bus(addr, MemoryAccessWidth::MemoryAccess8, value as u32);
         value
     }
 
@@ -969,6 +1013,7 @@ impl MemoryInterface for SysBus {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
         let value = self.read_16(addr);
         self.cpu_open_bus_latch.update_halfword(addr, value);
+        self.update_iwram_open_bus(addr, MemoryAccessWidth::MemoryAccess16, value as u32);
         value
     }
 
@@ -977,6 +1022,7 @@ impl MemoryInterface for SysBus {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
         let value = self.read_32(addr);
         self.cpu_open_bus_latch.update_word(value);
+        self.update_iwram_open_bus(addr, MemoryAccessWidth::MemoryAccess32, value);
         value
     }
 
@@ -990,6 +1036,7 @@ impl MemoryInterface for SysBus {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
         let value = self.read_16(addr);
         self.cpu_open_bus_latch.update_word(value as u32);
+        self.update_iwram_open_bus(addr, MemoryAccessWidth::MemoryAccess16, value as u32);
         value
     }
 
@@ -998,6 +1045,7 @@ impl MemoryInterface for SysBus {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
         let value = self.read_32(addr);
         self.cpu_open_bus_latch.update_word(value);
+        self.update_iwram_open_bus(addr, MemoryAccessWidth::MemoryAccess32, value);
         value
     }
 
@@ -1005,18 +1053,21 @@ impl MemoryInterface for SysBus {
     fn store_8(&mut self, addr: u32, value: u8, access: MemoryAccess) {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess8);
         self.write_8(addr, value);
+        self.update_iwram_open_bus(addr, MemoryAccessWidth::MemoryAccess8, value as u32);
     }
 
     #[inline]
     fn store_16(&mut self, addr: u32, value: u16, access: MemoryAccess) {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
         self.write_16(addr, value);
+        self.update_iwram_open_bus(addr, MemoryAccessWidth::MemoryAccess16, value as u32);
     }
 
     #[inline]
     fn store_32(&mut self, addr: u32, value: u32, access: MemoryAccess) {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
         self.write_32(addr, value);
+        self.update_iwram_open_bus(addr, MemoryAccessWidth::MemoryAccess32, value);
     }
 
     #[inline]
