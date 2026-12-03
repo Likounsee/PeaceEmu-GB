@@ -17,7 +17,7 @@ This is an estimate against the goal of a reliable, integrated, release-ready Pe
 | Upstream GBA code imported | 100% | RustBoyAdvance-NG CPU, GBA core, GPU/PPU, audio, cartridge and utility crates are present. |
 | Repository cleanup and workspace layout | 90% | Root workspace and build configuration exist; CI and dependency/lockfile policy still need final hardening. |
 | Source attribution and license separation | 85% | PeaceEmu license and upstream MIT license are separate; dependency license audit remains. |
-| Backend build validation | 85% | On commit `1ec796f`, Ubuntu workspace check, full workspace tests and debugger-feature check passed; Windows and macOS jobs were still running/queued at the latest check. The current `main` head adds only a documentation comment after that code commit. |
+| Backend build validation | 85% | On commit `1ec796f`, Ubuntu workspace check, full workspace tests and debugger-feature check passed; Windows and macOS jobs were still running/queued at the latest check. The current `main` head adds only documentation updates after the tested code commits. |
 | Hardware accuracy and compatibility validation | 10% | Imported tests exist, but no complete verified ROM compatibility matrix or hardware-accuracy audit is recorded. |
 | PeaceEmu internal core integration | 0% | Internal handoff and lifecycle still need to be stabilized for PeaceEmu. |
 | GhostEngine integration | 0% | No production integration has been completed. |
@@ -32,9 +32,9 @@ This is an estimate against the goal of a reliable, integrated, release-ready Pe
 Latest work on `main`:
 - Routed reads outside the 1 KiB GBA I/O register aperture through the CPU's existing unused-memory/open-bus path instead of the generic zero fallback.
 - Added partial support for the 64 KiB-mirrored `0x04000800` extended WRAM wait-state register, including EWRAM timing and save-state migration. WRAM disable/swap behavior remains unimplemented; mGBA debug-port registers remain preserved.
+- Timer control writes now mask reserved bits and timer control reads return only implemented bits (0–2 and 6–7); regression coverage includes all four timers.
 - Added 8-, 16- and 32-bit I/O boundary tests and retained the real-CPU Hades timer/FIFO fixture.
 - DMA shared-bus residue is still not exposed to CPU reads: the Hades timing discrepancy is unresolved, so no hardware behavior is being guessed.
-- WRAM disable/swap behavior for the extended memory-control register remains an open audit item.
 - WRAM disable/swap behavior for the extended memory-control register remains an open audit item.
 
 Validation:

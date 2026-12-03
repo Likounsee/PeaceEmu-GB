@@ -8,6 +8,7 @@ use num::FromPrimitive;
 use serde::{Deserialize, Serialize};
 
 const SHIFT_LUT: [usize; 4] = [0, 6, 8, 10];
+const TIMER_CONTROL_WRITABLE_MASK: u16 = 0x00c7;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Timer {
@@ -193,7 +194,9 @@ impl Timers {
     }
 
     pub fn write_timer_ctl(&mut self, id: usize, value: u16, sched: &mut Scheduler) {
-        let new_ctl = TimerCtl(value);
+        // TMxCNT_H only implements prescaler, cascade, IRQ and enable bits.
+        // Reserved bits always read as zero and must not leak into save states.
+        let new_ctl = TimerCtl(value & TIMER_CONTROL_WRITABLE_MASK);
         #[cfg(feature = "debugger")]
         let old_enabled = self.timers[id].ctl.enabled();
         let was_enabled = self.timers[id].ctl.enabled();
@@ -361,10 +364,10 @@ impl Timers {
 
     pub fn handle_read(&mut self, io_addr: u32, sched: &Scheduler) -> u16 {
         match io_addr {
-            REG_TM0CNT_H => self.timers[0].ctl.0,
-            REG_TM1CNT_H => self.timers[1].ctl.0,
-            REG_TM2CNT_H => self.timers[2].ctl.0,
-            REG_TM3CNT_H => self.timers[3].ctl.0,
+            REG_TM0CNT_H => self.timers[0].ctl.0 & TIMER_CONTROL_WRITABLE_MASK,
+            REG_TM1CNT_H => self.timers[1].ctl.0 & TIMER_CONTROL_WRITABLE_MASK,
+            REG_TM2CNT_H => self.timers[2].ctl.0 & TIMER_CONTROL_WRITABLE_MASK,
+            REG_TM3CNT_H => self.timers[3].ctl.0 & TIMER_CONTROL_WRITABLE_MASK,
             REG_TM0CNT_L => self.read_timer_data(0, sched),
             REG_TM1CNT_L => self.read_timer_data(1, sched),
             REG_TM2CNT_L => self.read_timer_data(2, sched),
@@ -419,6 +422,25 @@ mod tests {
     }
 
  
+    #[test]
+    fn timer_control_reserved_bits_are_masked_on_write_and_read() {
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
+        let mut timers = Timers::new(flags);
+        let mut sched = Scheduler::new();
+        let control_registers = [
+            REG_TM0CNT_H,
+            REG_TM1CNT_H,
+            REG_TM2CNT_H,
+            REG_TM3CNT_H,
+        ];
+
+        for (id, register) in control_registers.into_iter().enumerate() {
+            timers.write_timer_ctl(id, u16::MAX, &mut sched);
+            assert_eq!(timers[id].ctl.0, TIMER_CONTROL_WRITABLE_MASK);
+            assert_eq!(timers.handle_read(register, &sched), TIMER_CONTROL_WRITABLE_MASK);
+        }
+    }
+
     #[test]
     fn writing_reload_while_running_does_not_change_live_counter() {
         let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));

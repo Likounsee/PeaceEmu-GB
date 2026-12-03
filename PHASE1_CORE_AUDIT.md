@@ -96,3 +96,8 @@ The register at `0x04000800` is a 32-bit I/O register mirrored at offsets ending
 The extended register value is kept out of the serialized `IoDevices` layout and appended to the current save-state envelope. The previous current layout is decoded as `SaveStateV6` and migrates with hardware default `0x0D000020`. Regression coverage exercises the base address, 64 KiB mirrors, EWRAM cycle changes, lock-up fallback and save-state round trip.
 
 **Known incomplete behavior:** bits controlling WRAM disable/swap and undocumented bits are not implemented. This register work is partial and does not close the Phase 1 memory-map audit.
+
+
+## Timer register read/write masks
+
+The four `TMxCNT_H` control registers now retain and expose only implemented bits 0–2 and 6–7 (mask `0x00C7`). Reserved bits are discarded on writes and read as zero, including when a legacy save state contains stale reserved-bit values. Regression coverage writes all bits to each timer control register and verifies the masked stored/read-back value. This closes a register-level correctness gap; it does not change timer scheduling or overflow timing.
