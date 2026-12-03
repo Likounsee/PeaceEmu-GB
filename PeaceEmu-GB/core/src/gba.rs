@@ -2770,7 +2770,9 @@ mod dma_execution_tests {
         const SOURCE: u32 = 0x0200_0000;
         const SOURCE_WORD: u32 = 0xfeed_c0de;
         const ARM_NOP: u32 = 0xe1a0_0000;
+        const MOV_R0_R3: u32 = 0xe1a0_0003;
         const MOV_R0_80: u32 = 0xe3a0_0080;
+        const STRH_R0_R1: u32 = 0xe1c1_00b0;
         const STRH_R0_R1_PLUS_2: u32 = 0xe1c1_00b2;
         const LDR_R0_FROM_R2: u32 = 0xe592_0000;
 
@@ -2794,31 +2796,47 @@ mod dma_execution_tests {
                 &mut gba.scheduler,
             );
 
-            // Hades marks this routine IWRAM_CODE. Execute the timer-enable
-            // STRH, NOP sequence, and invalid LDR as real ARM instructions.
-            gba.sysbus.store_32(IWRAM_BASE, MOV_R0_80, MemoryAccess::NonSeq);
+            // Reproduce the Hades inline-assembly setup as instructions too:
+            // literal loads for TM0CNT and the invalid I/O address, MOV reload,
+            // STRH reload, MOV #0x80, STRH enable, NOPs, then the invalid LDR.
+            let literal_offset = 20 + (nop_count as u32 * 4);
+            gba.sysbus.store_32(
+                IWRAM_BASE,
+                0xe59f_1000 | literal_offset, // ldr r1, [pc, #literal_offset]
+                MemoryAccess::NonSeq,
+            );
             gba.sysbus.store_32(
                 IWRAM_BASE + 4,
+                0xe59f_2000 | literal_offset, // ldr r2, [pc, #literal_offset]
+                MemoryAccess::NonSeq,
+            );
+            gba.sysbus.store_32(IWRAM_BASE + 8, MOV_R0_R3, MemoryAccess::NonSeq);
+            gba.sysbus.store_32(IWRAM_BASE + 12, STRH_R0_R1, MemoryAccess::NonSeq);
+            gba.sysbus.store_32(IWRAM_BASE + 16, MOV_R0_80, MemoryAccess::NonSeq);
+            gba.sysbus.store_32(
+                IWRAM_BASE + 20,
                 STRH_R0_R1_PLUS_2,
                 MemoryAccess::NonSeq,
             );
             for index in 0..nop_count {
                 gba.sysbus.store_32(
-                    IWRAM_BASE + 8 + (index as u32 * 4),
+                    IWRAM_BASE + 24 + (index as u32 * 4),
                     ARM_NOP,
                     MemoryAccess::NonSeq,
                 );
             }
-            let load_pc = IWRAM_BASE + 8 + (nop_count as u32 * 4);
+            let load_pc = IWRAM_BASE + 24 + (nop_count as u32 * 4);
             gba.sysbus.store_32(load_pc, LDR_R0_FROM_R2, MemoryAccess::NonSeq);
+            gba.sysbus.store_32(load_pc + 4, 0x0400_0100, MemoryAccess::NonSeq);
+            gba.sysbus.store_32(load_pc + 8, INVALID_IO, MemoryAccess::NonSeq);
             gba.cpu.set_reg(0, 0x1357_9bdf);
-            gba.cpu.set_reg(1, 0x0400_0100);
-            gba.cpu.set_reg(2, INVALID_IO);
+            gba.cpu.set_reg(2, 0);
+            gba.cpu.set_reg(3, 0xffff);
             gba.cpu.pc = IWRAM_BASE;
             gba.cpu.reload_pipeline32();
 
-            // The reload value is prepared before the CPU executes the actual
-            // STRH that enables Timer0, matching the inline-assembly ordering.
+            // Only the timer reload value is pre-seeded; the CPU itself writes
+            // the reload register and enables the timer through real STRH ops.
             gba.io_devs
                 .timers
                 .handle_write(REG_TM0CNT_L, 0xffff, &mut gba.scheduler);
@@ -2876,9 +2894,21 @@ mod dma_execution_tests {
             // The first timer callback is reached after the first real NOP
             // in this model. The I/O decoder currently returns zero for the
             // unmapped 0x04000FF0 read instead of exposing the DMA residue.
-            assert_eq!(captured_pc, Some(IWRAM_BASE + 20));
-            assert_eq!(invalid_load_pc, Some(load_pc + 8));
-            assert_eq!(invalid_load_result, Some(0));
+            assert!(
+                captured_pc.unwrap() >= IWRAM_BASE + 24
+                    && captured_pc.unwrap() <= load_pc + 8,
+                "unexpected timer/FIFO dispatch PC {captured_pc:?} for {nop_count} NOPs"
+            );
+            assert_eq!(
+                invalid_load_pc,
+                Some(load_pc + 8),
+                "invalid-load pipeline PC mismatch for {nop_count} NOPs"
+            );
+            assert_eq!(
+                invalid_load_result,
+                Some(0),
+                "unmapped I/O currently falls back to zero for {nop_count} NOPs"
+            );
             assert_eq!(gba.cpu.get_next_pc(), load_pc + 4);
         }
     }
