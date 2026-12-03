@@ -31,12 +31,13 @@ This is an estimate against the goal of a reliable, integrated, release-ready Pe
 
 Latest work on `main`:
 - Routed reads outside the 1 KiB GBA I/O register aperture through the CPU's existing unused-memory/open-bus path instead of the generic zero fallback.
-- Added partial support for the 64 KiB-mirrored `0x04000800` extended WRAM wait-state register, including EWRAM timing and save-state migration. WRAM disable/swap behavior remains unimplemented; mGBA debug-port registers remain preserved.
+- Added support for the 64 KiB-mirrored `0x04000800` extended WRAM register, including EWRAM wait-state timing, save-state migration, and bit-5 mapping: disabling 256 KiB EWRAM now mirrors the 32 KiB IWRAM backing store with IWRAM timing. Bit-0 WRAM disable/remap and bit-3 CGB boot-ROM behavior remain unresolved; mGBA debug-port registers remain preserved.
 - Timer control writes now mask reserved bits and timer control reads return only implemented bits: bits 0–1 and 6–7 on Timer 0, plus bit 2 on Timers 1–3. Regression coverage includes all four timers.
 - Interrupt I/O now masks IE/IF to bits 0–13 and IME to bit 0; tests cover reserved bits, IF write-one-to-clear, and IME enable semantics.
 - WAITCNT writes/readback now enforce the writable-bit mask `0x5FFF`; POSTFLG writes now honor only bit 0. Added regression tests for both.
 - Added 8-, 16- and 32-bit I/O boundary tests and retained the real-CPU Hades timer/FIFO fixture.
 - DMA shared-bus residue is still not exposed to CPU reads: the Hades timing discrepancy is unresolved, so no hardware behavior is being guessed.
+- Extended WRAM bit-5 tests cover the disabled mirror's 1-cycle timing and restoration of default 3/6-cycle and fast 2/4-cycle EWRAM timing. The full Phase 1 WRAM audit remains open because bit 0's reported disable/remap behavior is ambiguous and lacks a hardware-backed fixture.
 - WRAM disable/swap behavior for the extended memory-control register remains an open audit item.
 
 Validation:
