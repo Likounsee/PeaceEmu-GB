@@ -124,7 +124,11 @@ impl EepromChip {
         let mut tx_buffer = 0u64;
         for i in 0..8 {
             tx_buffer <<= 8;
-            tx_buffer |= self.memory.read(self.address + i) as u64;
+            let byte = self
+                .address
+                .checked_add(i)
+                .map_or(0xff, |offset| self.memory.read(offset));
+            tx_buffer |= byte as u64;
         }
         self.tx_buffer = tx_buffer;
         self.tx_count = 0;
@@ -137,7 +141,7 @@ impl EepromChip {
         // Read the si signal into the rx_buffer
         trace!("({:?}) addr={:#x} RX bit {}", self.state, address, si);
         self.rx_buffer = (self.rx_buffer << 1) | (if si & 1 != 0 { 1 } else { 0 });
-        self.rx_count += 1;
+        self.rx_count = self.rx_count.saturating_add(1);
 
         let mut next_state: Option<SpiState> = None;
 
@@ -158,7 +162,7 @@ impl EepromChip {
                 }
             }
             RxAddress(insn) => {
-                if self.rx_count == bitfield::Into::<usize>::into(self.addr_bits) {
+                if self.rx_count >= bitfield::Into::<usize>::into(self.addr_bits) {
                     self.address = (self.rx_buffer as usize) * 8;
                     trace!(
                         "{:?} mode , recvd address = {:#x} (rx_buffer={:#x})",
@@ -189,7 +193,7 @@ impl EepromChip {
                 self.reset_tx_buffer();
             }
             RxData => {
-                if self.rx_count == 64 {
+                if self.rx_count >= 64 {
                     // Hold the complete page in the transmit buffer until the
                     // stop bit arrives. A malformed command must not modify the
                     // persistent save before the transaction is accepted.
@@ -205,8 +209,10 @@ impl EepromChip {
                         self.tx_buffer, self.address
                     );
                     let bytes = self.tx_buffer.to_be_bytes();
-                    let end = self.address + bytes.len();
-                    if let Some(destination) = self.memory.bytes_mut().get_mut(self.address..end) {
+                    let end = self.address.checked_add(bytes.len());
+                    if let Some(destination) = end
+                        .and_then(|end| self.memory.bytes_mut().get_mut(self.address..end))
+                    {
                         destination.copy_from_slice(&bytes);
                         self.memory.flush();
                         self.chip_ready = true;
@@ -236,8 +242,8 @@ impl EepromChip {
         let mut next_state = None;
         let result = match self.state {
             TxDummy => {
-                self.tx_count += 1;
-                if self.tx_count == 4 {
+                self.tx_count = self.tx_count.saturating_add(1);
+                if self.tx_count >= 4 {
                     next_state = Some(TxData);
                     self.fill_tx_buffer();
                     trace!("transmitting data bits, tx_buffer = {:#x}", self.tx_buffer);
@@ -247,8 +253,8 @@ impl EepromChip {
             TxData => {
                 let result = ((self.tx_buffer >> 63) & 1) as u8;
                 self.tx_buffer = self.tx_buffer.wrapping_shl(1);
-                self.tx_count += 1;
-                if self.tx_count == 64 {
+                self.tx_count = self.tx_count.saturating_add(1);
+                if self.tx_count >= 64 {
                     self.reset_tx_buffer();
                     self.reset_rx_buffer();
                     next_state = Some(RxInstruction);
@@ -499,6 +505,45 @@ mod tests {
         bit_stream[2 + 6 + 64] = 0;
 
         bit_stream
+    }
+
+    #[test]
+    fn corrupted_eeprom_address_does_not_overflow_or_read_out_of_bounds() {
+        let memory = BackupFile::new(EepromType::Eeprom512.size(), None);
+        let mut chip = EepromChip::new(EepromType::Eeprom512, memory);
+        chip.address = usize::MAX;
+
+        chip.fill_tx_buffer();
+
+        assert_eq!(chip.tx_buffer, u64::MAX);
+        assert_eq!(chip.tx_count, 0);
+    }
+
+    #[test]
+    fn corrupted_eeprom_write_address_is_rejected_without_panicking() {
+        let memory = BackupFile::new(EepromType::Eeprom512.size(), None);
+        let mut chip = EepromChip::new(EepromType::Eeprom512, memory);
+        chip.address = usize::MAX;
+        chip.state = SpiState::StopBit(SpiInstruction::Write);
+        chip.tx_buffer = u64::from_be_bytes(*b"NO-WRITE");
+
+        chip.clock_data_in(EEPROM_BASE_ADDR, 0);
+
+        assert_eq!(chip.memory.bytes(), &[0xff; 512]);
+        assert!(matches!(chip.state, SpiState::RxInstruction));
+        assert_eq!(chip.rx_count, 0);
+    }
+
+    #[test]
+    fn corrupted_eeprom_counters_recover_without_overflowing() {
+        let memory = BackupFile::new(EepromType::Eeprom512.size(), None);
+        let mut chip = EepromChip::new(EepromType::Eeprom512, memory);
+        chip.rx_count = usize::MAX;
+        chip.state = SpiState::RxAddress(SpiInstruction::Read);
+
+        chip.clock_data_in(EEPROM_BASE_ADDR, 0);
+
+        assert!(matches!(chip.state, SpiState::StopBit(SpiInstruction::Read)));
     }
 
     #[test]
