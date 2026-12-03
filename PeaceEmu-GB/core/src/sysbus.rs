@@ -958,6 +958,34 @@ mod tests {
     }
 
     #[test]
+    fn thumb_open_bus_uses_latched_data_for_iwram_oldlo_and_oldhi() {
+        let decoded = 0x2211;
+        let prefetched = 0x4433;
+        let data = 0x8877_6655;
+
+        assert_eq!(
+            thumb_open_bus_value(
+                PAGE_IWRAM,
+                IWRAM_ADDR + 0x1004,
+                decoded,
+                prefetched,
+                Some(data),
+            ),
+            0x8877_4433
+        );
+        assert_eq!(
+            thumb_open_bus_value(
+                PAGE_IWRAM,
+                IWRAM_ADDR + 0x1006,
+                decoded,
+                prefetched,
+                Some(data),
+            ),
+            0x4433_6655
+        );
+    }
+
+    #[test]
     fn thumb_open_bus_uses_prefetch_pair_for_main_memory_regions() {
         let decoded = 0x2211;
         let prefetched = 0x4433;
