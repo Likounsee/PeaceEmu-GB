@@ -1020,6 +1020,38 @@ mod tests {
     }
 
     #[test]
+    fn thumb_open_bus_fetch_updates_only_the_addressed_halfword_lane() {
+        let decoded = 0x2211;
+        let prefetched = 0x4433;
+
+        let mut aligned = CpuOpenBusLatch::from_word(Some(0x8877_6655));
+        aligned.update_halfword(IWRAM_ADDR + 0x1004, prefetched);
+        assert_eq!(
+            thumb_open_bus_value(
+                PAGE_IWRAM,
+                IWRAM_ADDR + 0x1004,
+                decoded,
+                prefetched,
+                aligned,
+            ),
+            0x8877_4433
+        );
+
+        let mut non_aligned = CpuOpenBusLatch::from_word(Some(0x8877_6655));
+        non_aligned.update_halfword(IWRAM_ADDR + 0x1006, prefetched);
+        assert_eq!(
+            thumb_open_bus_value(
+                PAGE_IWRAM,
+                IWRAM_ADDR + 0x1006,
+                decoded,
+                prefetched,
+                non_aligned,
+            ),
+            0x4433_6655
+        );
+    }
+
+    #[test]
     fn thumb_open_bus_uses_prefetch_pair_for_main_memory_regions() {
         let decoded = 0x2211;
         let prefetched = 0x4433;
