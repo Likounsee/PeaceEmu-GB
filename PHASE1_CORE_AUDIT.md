@@ -117,8 +117,12 @@ The GBA `WAITCNT` decoder now stores only writable GBA bits 0–12 and 14 (`0x5F
 References: [GBATEK — WAITCNT](https://mgba-emu.github.io/gbatek/#gba-system-control), [GBATEK — POSTFLG](https://mgba-emu.github.io/gbatek/#gba-system-control).
 
 
-## WAITCNT and POSTFLG register masks
 
-The GBA `WAITCNT` decoder now stores only writable GBA bits 0–12 and 14 (`0x5FFF`). Bit 13 is unused and bit 15 is a read-only cartridge-type signal; on a normal GBA it is not writable. Readback also applies the writable mask so stale serialized values cannot expose reserved bits. The `POSTFLG` write path now consumes only bit 0 instead of treating any nonzero halfword as true; byte and halfword writes are covered. Regression tests exercise reserved WAITCNT bits and POSTFLG values with only reserved bits set.
 
-References: [GBATEK — WAITCNT](https://mgba-emu.github.io/gbatek/#gba-system-control), [GBATEK — POSTFLG](https://mgba-emu.github.io/gbatek/#gba-system-control).
+## Extended WRAM control register bit masks
+
+The `0x04000800` register's low halfword retains bits 0–3 and 5 (`0x002F`): bit 0 is associated with WRAM remapping/disable behavior, bits 1–3 are undocumented/read-write fields, bit 4 is unused, and bit 5 controls the 256 KiB EWRAM mapping. The high halfword retains bits 8–15 (`0xFF00`), corresponding to register bits 24–31: bits 24–27 select EWRAM wait states, while bits 28–31 are undocumented but documented as read/write-able. Bits 16–23 are unused.
+
+The implementation now names and unit-tests these low/high halfword masks independently. This is a register-storage/readback guarantee only: the low control bits still do not remap or disable memory. GBATEK describes the intended mapping, while mGBA's issue #1276 explicitly notes that its wait-state implementation did not add low-bit remapping. Do not infer the exact address routing from the stored register value alone; implement it only with dedicated bus mapping tests covering CPU and DMA accesses, BIOS protection, aliases, and save-state restore.
+
+References: [GBATEK — Internal Memory Control](https://mgba-emu.github.io/gbatek/#gba-system-control), [mGBA issue #1276](https://github.com/mgba-emu/mgba/issues/1276).
