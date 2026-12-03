@@ -357,6 +357,10 @@ impl EepromController {
         }
     }
 
+    pub(crate) fn is_detected(&self) -> bool {
+        self.detect
+    }
+
     pub(crate) fn save_snapshot(&self) -> Vec<u8> {
         self.chip.borrow().memory.bytes().to_vec()
     }
