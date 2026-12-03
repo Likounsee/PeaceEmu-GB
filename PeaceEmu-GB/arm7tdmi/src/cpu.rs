@@ -402,9 +402,9 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
     /// 2S + 1N
     #[inline(always)]
     pub fn reload_pipeline16(&mut self) {
-        self.pipeline[0] = self.load_16(self.pc, NonSeq) as u32;
+        self.pipeline[0] = self.bus.fetch_16(self.pc & !1, NonSeq) as u32;
         self.advance_thumb();
-        self.pipeline[1] = self.load_16(self.pc, Seq) as u32;
+        self.pipeline[1] = self.bus.fetch_16(self.pc & !1, Seq) as u32;
         self.advance_thumb();
         self.next_fetch_access = Seq;
     }
@@ -412,9 +412,9 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
     /// 2S + 1N
     #[inline(always)]
     pub fn reload_pipeline32(&mut self) {
-        self.pipeline[0] = self.load_32(self.pc, NonSeq);
+        self.pipeline[0] = self.bus.fetch_32(self.pc & !3, NonSeq);
         self.advance_arm();
-        self.pipeline[1] = self.load_32(self.pc, Seq);
+        self.pipeline[1] = self.bus.fetch_32(self.pc & !3, Seq);
         self.advance_arm();
         self.next_fetch_access = Seq;
     }
@@ -447,7 +447,7 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
             CpuState::ARM => {
                 let pc = self.pc & !3;
 
-                let fetched_now = self.load_32(pc, self.next_fetch_access);
+                let fetched_now = self.bus.fetch_32(pc, self.next_fetch_access);
                 let insn = self.pipeline[0];
                 self.pipeline[0] = self.pipeline[1];
                 self.pipeline[1] = fetched_now;
@@ -469,7 +469,7 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
             CpuState::THUMB => {
                 let pc = self.pc & !1;
 
-                let fetched_now = self.load_16(pc, self.next_fetch_access);
+                let fetched_now = self.bus.fetch_16(pc, self.next_fetch_access);
                 let insn = self.pipeline[0];
                 self.pipeline[0] = self.pipeline[1];
                 self.pipeline[1] = fetched_now as u32;
