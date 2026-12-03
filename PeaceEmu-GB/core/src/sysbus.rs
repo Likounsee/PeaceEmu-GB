@@ -119,7 +119,9 @@ fn io_read_access_is_mapped(offset: Addr, width: MemoryAccessWidth) -> bool {
     let last_register = (offset + byte_count - 1) & !1;
 
     (first_register..=last_register).step_by(2).all(|register| {
-        register <= 0x03fe || DebugPort::is_debug_access(IOMEM_ADDR + register)
+        register <= 0x03fe
+            || (0x0800..=0x0802).contains(&register)
+            || DebugPort::is_debug_access(IOMEM_ADDR + register)
     })
 }
 
@@ -1188,9 +1190,13 @@ mod tests {
         assert!(io_read_access_is_mapped(0x03fc, MemoryAccessWidth::MemoryAccess32));
         assert!(!io_read_access_is_mapped(0x0400, MemoryAccessWidth::MemoryAccess32));
 
-        // Preserve the explicitly decoded mGBA debug-port aperture.
+        // Preserve the undocumented 0x04000800 register and the mGBA
+        // debug port, whose registers live in the 0x04FF_Fxxx mirror.
         assert!(io_read_access_is_mapped(0x0800, MemoryAccessWidth::MemoryAccess16));
-        assert!(io_read_access_is_mapped(0x0804, MemoryAccessWidth::MemoryAccess32));
+        assert!(io_read_access_is_mapped(0x0800, MemoryAccessWidth::MemoryAccess32));
+        assert!(io_read_access_is_mapped(0x00ff_f600, MemoryAccessWidth::MemoryAccess16));
+        assert!(io_read_access_is_mapped(0x00ff_f700, MemoryAccessWidth::MemoryAccess16));
+        assert!(!io_read_access_is_mapped(0x0804, MemoryAccessWidth::MemoryAccess16));
         assert!(!io_read_access_is_mapped(0x0404, MemoryAccessWidth::MemoryAccess16));
         assert!(!io_read_access_is_mapped(0x0904, MemoryAccessWidth::MemoryAccess16));
     }
