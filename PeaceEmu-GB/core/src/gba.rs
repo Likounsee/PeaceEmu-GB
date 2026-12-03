@@ -657,7 +657,7 @@ mod dma_execution_tests {
             write_source,
             EEPROM_BASE_ADDR,
             write_request.len() as u16,
-            1 << 5, // fixed EEPROM destination
+            1 << 6, // fixed EEPROM destination
         );
 
         let read_request = eeprom_read_request(block);
@@ -683,7 +683,7 @@ mod dma_execution_tests {
             EEPROM_BASE_ADDR,
             readback_destination,
             68,
-            1 << 7, // fixed EEPROM source
+            1 << 8, // fixed EEPROM source
         );
 
         let mut actual = [0u8; 8];
@@ -699,7 +699,7 @@ mod dma_execution_tests {
 
         assert_eq!(actual, payload);
         assert!(matches!(
-            gba.sysbus.cartridge.backup,
+            &gba.sysbus.cartridge.backup,
             crate::cartridge::BackupMedia::Eeprom(_)
         ));
     }
