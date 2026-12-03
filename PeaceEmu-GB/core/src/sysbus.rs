@@ -596,6 +596,16 @@ impl SysBus {
         self.cpu_open_bus_latch = latch;
     }
 
+    #[inline]
+    pub(crate) fn dma_bus_value(&self) -> u32 {
+        self.dma_bus_value
+    }
+
+    #[inline]
+    pub(crate) fn set_dma_bus_value(&mut self, value: u32) {
+        self.dma_bus_value = value;
+    }
+
     pub fn get_ewram(&self) -> &[u8] {
         &self.ewram
     }
