@@ -714,6 +714,21 @@ mod dma_execution_tests {
         assert_eq!(gba.scheduler.timestamp() - start, 6);
     }
 
+    #[test]
+    fn cpu_data_reads_update_the_open_bus_latch_with_width_masking() {
+        let mut gba = test_gba();
+        let address = 0x0200_0000;
+        gba.sysbus.store_32(address, 0x89ab_cdef, MemoryAccess::NonSeq);
+
+        assert_eq!(gba.sysbus.cpu_data_bus_latch(), None);
+        assert_eq!(gba.sysbus.load_8(address, MemoryAccess::NonSeq), 0xef);
+        assert_eq!(gba.sysbus.cpu_data_bus_latch(), Some(0xef));
+        assert_eq!(gba.sysbus.load_16(address, MemoryAccess::NonSeq), 0xcdef);
+        assert_eq!(gba.sysbus.cpu_data_bus_latch(), Some(0xcdef));
+        assert_eq!(gba.sysbus.load_32(address, MemoryAccess::NonSeq), 0x89ab_cdef);
+        assert_eq!(gba.sysbus.cpu_data_bus_latch(), Some(0x89ab_cdef));
+    }
+
     fn test_gba_with_sram(save_path: Option<&std::path::Path>) -> GameBoyAdvance {
         let mut rom = vec![0; 0x200];
         rom[0xa0..0xac].copy_from_slice(b"SRAM TEST   ");
@@ -1587,6 +1602,58 @@ mod dma_execution_tests {
 
         gba.restore_state(&legacy_bytes)
             .expect("legacy save state without appended snapshot should decode");
+    }
+
+    #[test]
+    fn save_state_v1_migrates_without_cpu_data_latch() {
+        #[derive(Serialize)]
+        struct SaveStateV1 {
+            scheduler: Scheduler,
+            io_devs: IoDevices,
+            cartridge: Cartridge,
+            ewram: Box<[u8]>,
+            iwram: Box<[u8]>,
+            interrupt_flags: u16,
+            cpu_state: arm7tdmi::SavedCpuState,
+            backup_save_snapshot: Option<Vec<u8>>,
+        }
+
+        let mut gba = test_gba_with_sram(None);
+        gba.sysbus.set_cpu_data_bus_latch(Some(0x8877_6655));
+        let current = gba.save_state().expect("save state should encode");
+        let decoded = decode_save_state(&current).expect("current save state should decode");
+        let previous = SaveStateV1 {
+            scheduler: decoded.scheduler.clone(),
+            io_devs: decoded.io_devs.clone(),
+            cartridge: decoded.cartridge.clone(),
+            ewram: decoded.ewram.clone(),
+            iwram: decoded.iwram.clone(),
+            interrupt_flags: decoded.interrupt_flags,
+            cpu_state: decoded.cpu_state.clone(),
+            backup_save_snapshot: decoded.backup_save_snapshot.clone(),
+        };
+        let previous_bytes = bincode::serde::encode_to_vec(&previous, CONFIG)
+            .expect("previous save-state layout should encode");
+        let migrated = decode_save_state(&previous_bytes)
+            .expect("previous save-state layout should migrate");
+
+        assert_eq!(migrated.cpu_data_bus_latch, None);
+        assert_eq!(
+            migrated.backup_save_snapshot,
+            decoded.backup_save_snapshot
+        );
+    }
+
+    #[test]
+    fn cpu_data_bus_latch_survives_current_save_state_roundtrip() {
+        let mut gba = test_gba();
+        gba.sysbus.set_cpu_data_bus_latch(Some(0x8877_6655));
+        let bytes = gba.save_state().expect("save state should encode");
+
+        gba.sysbus.set_cpu_data_bus_latch(None);
+        gba.restore_state(&bytes)
+            .expect("save state should restore");
+        assert_eq!(gba.sysbus.cpu_data_bus_latch(), Some(0x8877_6655));
     }
 
     #[test]
