@@ -1943,6 +1943,43 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn dma_transfer_from_unmapped_io_uses_cpu_prefetch_opcode() {
+        let mut gba = test_gba();
+        let source = 0x0400_0ff0;
+        let destination = 0x0200_0000;
+        let prefetch_opcode = 0xe353_0000;
+
+        // Put a known ARM opcode in the CPU pipeline. Hades' dma-latch test
+        // expects this value when DMA reads from an unmapped I/O address.
+        gba.sysbus.store_32(0x0300_0000, 0xe1a0_0000, MemoryAccess::NonSeq);
+        gba.sysbus.store_32(0x0300_0004, prefetch_opcode, MemoryAccess::NonSeq);
+        gba.cpu.pc = 0x0300_0000;
+        gba.cpu.reload_pipeline32();
+        assert_eq!(gba.cpu.get_prefetched_opcode(), prefetch_opcode);
+
+        // Execute an actual immediate DMA0 transfer rather than calling the
+        // bus helper directly, so the DMA controller, scheduler and destination
+        // write path are covered together.
+        gba.io_devs.dmac.write_16(0, 0, source as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 2, (source >> 16) as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 4, destination as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 6, (destination >> 16) as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 8, 1, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 10, 0x8400, &mut gba.scheduler);
+
+        gba.scheduler.update(3);
+        assert!(!gba.handle_events());
+        assert!(gba.io_devs.dmac.is_active());
+
+        gba.single_step();
+
+        assert_eq!(
+            gba.sysbus.load_32(destination, MemoryAccess::NonSeq),
+            prefetch_opcode
+        );
+    }
+
+    #[test]
     fn dma_channels_keep_independent_open_bus_latches() {
         let mut gba = test_gba();
         let dma0_source = 0x0200_0000;
