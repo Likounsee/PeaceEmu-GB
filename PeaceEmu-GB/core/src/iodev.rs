@@ -364,6 +364,7 @@ impl BusIO for IoDevices {
             REG_EXTWAITCNT_LO => {
                 io.extended_waitcnt =
                     (io.extended_waitcnt & 0xffff_0000) | mask_extended_waitcnt_low(value) as u32;
+                (*io.sysbus_ptr).on_extended_waitcnt_written(io.extended_waitcnt);
             }
             REG_EXTWAITCNT_HI => {
                 io.extended_waitcnt = (io.extended_waitcnt & 0x0000_ffff)
