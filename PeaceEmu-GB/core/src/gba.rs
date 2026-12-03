@@ -2770,6 +2770,8 @@ mod dma_execution_tests {
         const SOURCE: u32 = 0x0200_0000;
         const SOURCE_WORD: u32 = 0xfeed_c0de;
         const ARM_NOP: u32 = 0xe1a0_0000;
+        const MOV_R0_80: u32 = 0xe3a0_0080;
+        const STRH_R0_R1_PLUS_2: u32 = 0xe1c1_00b2;
         const LDR_R0_FROM_R2: u32 = 0xe592_0000;
 
         for nop_count in [4usize, 5] {
@@ -2792,28 +2794,34 @@ mod dma_execution_tests {
                 &mut gba.scheduler,
             );
 
-            // Hades marks this routine IWRAM_CODE. Execute real ARM instructions
-            // from IWRAM rather than simulating the PC after an instruction count.
+            // Hades marks this routine IWRAM_CODE. Execute the timer-enable
+            // STRH, NOP sequence, and invalid LDR as real ARM instructions.
+            gba.sysbus.store_32(IWRAM_BASE, MOV_R0_80, MemoryAccess::NonSeq);
+            gba.sysbus.store_32(
+                IWRAM_BASE + 4,
+                STRH_R0_R1_PLUS_2,
+                MemoryAccess::NonSeq,
+            );
             for index in 0..nop_count {
                 gba.sysbus.store_32(
-                    IWRAM_BASE + (index as u32 * 4),
+                    IWRAM_BASE + 8 + (index as u32 * 4),
                     ARM_NOP,
                     MemoryAccess::NonSeq,
                 );
             }
-            let load_pc = IWRAM_BASE + (nop_count as u32 * 4);
+            let load_pc = IWRAM_BASE + 8 + (nop_count as u32 * 4);
             gba.sysbus.store_32(load_pc, LDR_R0_FROM_R2, MemoryAccess::NonSeq);
             gba.cpu.set_reg(0, 0x1357_9bdf);
+            gba.cpu.set_reg(1, 0x0400_0100);
             gba.cpu.set_reg(2, INVALID_IO);
             gba.cpu.pc = IWRAM_BASE;
             gba.cpu.reload_pipeline32();
 
+            // The reload value is prepared before the CPU executes the actual
+            // STRH that enables Timer0, matching the inline-assembly ordering.
             gba.io_devs
                 .timers
                 .handle_write(REG_TM0CNT_L, 0xffff, &mut gba.scheduler);
-            gba.io_devs
-                .timers
-                .write_timer_ctl(0, 1 << 7, &mut gba.scheduler);
 
             let mut captured_pc = None;
             let mut first_dma_bus_value = None;
