@@ -108,3 +108,10 @@ The `TMxCNT_H` control registers now mask reserved bits on writes and reads. Tim
 The interrupt I/O register decoder now enforces the hardware bit layout: `IE` and `IF` expose only IRQ bits 0–13 (`0x3FFF`), and `IME` responds only to bit 0. Previously, any nonzero value written to IME enabled master interrupts, and reserved IE bits could be retained and read back. Regression coverage verifies reserved-bit masking, IF write-one-to-clear behavior, and that writing `0x0002` to IME does not enable IRQs while `0x8001` enables only bit 0. This is a register-level fix and does not change interrupt scheduling or exception entry.
 
 Reference: [GBATEK — Interrupt Control](https://mgba-emu.github.io/gbatek/#gba-interrupt-control).
+
+
+## WAITCNT and POSTFLG register masks
+
+The GBA `WAITCNT` decoder now stores only writable GBA bits 0–12 and 14 (`0x5FFF`). Bit 13 is unused and bit 15 is a read-only cartridge-type signal; on a normal GBA it is not writable. Readback also applies the writable mask so stale serialized values cannot expose reserved bits. The `POSTFLG` write path now consumes only bit 0 instead of treating any nonzero halfword as true; byte and halfword writes are covered. Regression tests exercise reserved WAITCNT bits and POSTFLG values with only reserved bits set.
+
+References: [GBATEK — WAITCNT](https://mgba-emu.github.io/gbatek/#gba-system-control), [GBATEK — POSTFLG](https://mgba-emu.github.io/gbatek/#gba-system-control).

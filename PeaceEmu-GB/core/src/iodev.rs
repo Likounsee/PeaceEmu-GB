@@ -20,6 +20,12 @@ use self::consts::*;
 
 const DEFAULT_EXTENDED_WAITCNT: u32 = 0x0d00_0020;
 const INTERRUPT_REGISTER_MASK: u16 = 0x3fff;
+const WAITCNT_WRITABLE_MASK: u16 = 0x5fff;
+
+#[inline]
+fn mask_waitcnt_write(value: u16) -> u16 {
+    value & WAITCNT_WRITABLE_MASK
+}
 fn default_extended_waitcnt() -> u32 { DEFAULT_EXTENDED_WAITCNT }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,7 +162,7 @@ impl BusIO for IoDevices {
                 io.dmac.read_16(channel_id, ofs % 12)
             }
 
-            REG_WAITCNT => io.waitcnt.0,
+            REG_WAITCNT => io.waitcnt.0 & WAITCNT_WRITABLE_MASK,
             REG_EXTWAITCNT_LO => io.extended_waitcnt as u16,
             REG_EXTWAITCNT_HI => (io.extended_waitcnt >> 16) as u16,
 
@@ -340,7 +346,7 @@ impl BusIO for IoDevices {
             }
 
             REG_WAITCNT => {
-                io.waitcnt.0 = value;
+                io.waitcnt.0 = mask_waitcnt_write(value);
                 (*io.sysbus_ptr).on_waitcnt_written(io.waitcnt);
             }
             REG_EXTWAITCNT_LO => {
@@ -352,7 +358,7 @@ impl BusIO for IoDevices {
                 (*io.sysbus_ptr).on_extended_waitcnt_written(io.extended_waitcnt);
             }
 
-            REG_POSTFLG => io.post_boot_flag = value != 0,
+            REG_POSTFLG => io.post_boot_flag = value & 1 != 0,
             REG_KEYCNT => io.keycnt = value & 0xc3ff,
             REG_HALTCNT => {
                 if value & 0x80 != 0 {
@@ -695,6 +701,32 @@ mod haltcnt_tests {
 
         assert_eq!(io.sound.sample_period(), 64);
         assert_eq!(io.scheduler.get_cycles_to_next_event(), 64);
+    }
+
+    #[test]
+    fn waitcnt_write_mask_discards_reserved_and_read_only_bits() {
+        assert_eq!(mask_waitcnt_write(u16::MAX), 0x5fff);
+        assert_eq!(mask_waitcnt_write(0x8000), 0);
+        assert_eq!(mask_waitcnt_write(0x2000), 0);
+        assert_eq!(mask_waitcnt_write(0x4000), 0x4000);
+    }
+
+    #[test]
+    fn post_boot_flag_uses_only_bit_zero() {
+        let mut io = test_io_devices();
+
+        io.write_16(0x0300, 0x0002);
+        assert!(!io.post_boot_flag);
+        assert_eq!(io.read_16(0x0300), 0);
+
+        io.write_16(0x0300, 0xffff);
+        assert!(io.post_boot_flag);
+        assert_eq!(io.read_16(0x0300), 1);
+
+        io.write_8(0x0300, 0x02);
+        assert!(!io.post_boot_flag);
+        io.write_8(0x0300, 0xff);
+        assert!(io.post_boot_flag);
     }
 
     #[test]
