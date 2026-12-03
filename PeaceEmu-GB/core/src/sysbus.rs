@@ -927,14 +927,33 @@ mod tests {
 
         // Aligned executing instruction: [$+4] in LSW, OldHI in MSW.
         assert_eq!(
-            thumb_open_bus_value(PAGE_IWRAM, IWRAM_ADDR + 0x1004, decoded, prefetched),
+            thumb_open_bus_value(PAGE_IWRAM, IWRAM_ADDR + 0x1004, decoded, prefetched, None),
             0x2211_4433
         );
 
         // Non-aligned executing instruction: OldLO in LSW, [$+4] in MSW.
         assert_eq!(
-            thumb_open_bus_value(PAGE_IWRAM, IWRAM_ADDR + 0x1006, decoded, prefetched),
+            thumb_open_bus_value(PAGE_IWRAM, IWRAM_ADDR + 0x1006, decoded, prefetched, None),
             0x4433_2211
+        );
+    }
+
+    #[test]
+    fn thumb_open_bus_uses_latched_data_for_iwram_oldlo_and_oldhi() {
+        let decoded = 0x2211;
+        let prefetched = 0x4433;
+        let data = 0x8877_6655;
+
+        // Aligned code takes OldHI from the upper half of the data latch.
+        assert_eq!(
+            thumb_open_bus_value(PAGE_IWRAM, IWRAM_ADDR + 0x1004, decoded, prefetched, Some(data)),
+            0x8877_4433
+        );
+
+        // Non-aligned code takes OldLO from the lower half of the data latch.
+        assert_eq!(
+            thumb_open_bus_value(PAGE_IWRAM, IWRAM_ADDR + 0x1006, decoded, prefetched, Some(data)),
+            0x4433_6655
         );
     }
 
@@ -946,7 +965,7 @@ mod tests {
 
         for page in [PAGE_EWRAM, PAGE_PALRAM, PAGE_VRAM, PAGE_GAMEPAK_WS0] {
             assert_eq!(
-                thumb_open_bus_value(page, (page as u32) << 24, decoded, prefetched),
+                thumb_open_bus_value(page, (page as u32) << 24, decoded, prefetched, None),
                 expected,
                 "page={page:#x}"
             );
@@ -962,7 +981,7 @@ mod tests {
         for page in [PAGE_BIOS, PAGE_OAM] {
             // r15 points four bytes beyond the executing instruction.
             assert_eq!(
-                thumb_open_bus_value(page, ((page as u32) << 24) + 0x1006, decoded, prefetched),
+                thumb_open_bus_value(page, ((page as u32) << 24) + 0x1006, decoded, prefetched, None),
                 expected,
                 "page={page:#x}"
             );
