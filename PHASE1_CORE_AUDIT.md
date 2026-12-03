@@ -27,7 +27,7 @@ The core remains an internal component developed for PeaceEmu. Its existing Rust
 
 1. **Open-bus writes are unfinished.** The 8-, 16- and 32-bit invalid-address write paths in `sysbus.rs` still contain TODOs. Expected latch behavior must be established from hardware documentation and tested before implementation; silently inventing a value would risk regressions.
 2. **Thumb open-bus reads have an unresolved pipeline detail.** In `SysBus::read_invalid`, the BIOS/OAM Thumb path contains a TODO about the expected `$+6` value versus the currently available prefetch state. This needs a documented pipeline model and targeted tests.
-3. **Memory mirroring needs systematic validation.** EWRAM and IWRAM accesses are masked to implement mirroring. Preserve the existing mapping until address boundaries, access widths and mirror behavior are covered by regression tests.
+3. **Memory mirroring is partially validated.** Regression coverage now checks EWRAM and IWRAM byte, halfword and word accesses across physical-memory mirror boundaries, including the end of each 16 MiB address page. Palette RAM, VRAM and OAM mirror boundaries and access-width behavior still need systematic coverage.
 4. ~~Scheduler unchecked access needs an invariant audit.~~ **Resolved:** STOP wakeup now restores the run-limit event, and the CPU run loop reads the next timestamp through a safe `Option`-returning accessor.
 
 ### Medium priority
