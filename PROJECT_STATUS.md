@@ -33,14 +33,16 @@ Latest work on `main`:
 - Routed reads outside the 1 KiB GBA I/O register aperture through the CPU's existing unused-memory/open-bus path instead of the generic zero fallback.
 - Added partial support for the 64 KiB-mirrored `0x04000800` extended WRAM wait-state register, including EWRAM timing and save-state migration. WRAM disable/swap behavior remains unimplemented; mGBA debug-port registers remain preserved.
 - Timer control writes now mask reserved bits and timer control reads return only implemented bits: bits 0–1 and 6–7 on Timer 0, plus bit 2 on Timers 1–3. Regression coverage includes all four timers.
+- Interrupt I/O now masks IE/IF to bits 0–13 and IME to bit 0; tests cover reserved bits, IF write-one-to-clear, and IME enable semantics.
 - Added 8-, 16- and 32-bit I/O boundary tests and retained the real-CPU Hades timer/FIFO fixture.
 - DMA shared-bus residue is still not exposed to CPU reads: the Hades timing discrepancy is unresolved, so no hardware behavior is being guessed.
 - WRAM disable/swap behavior for the extended memory-control register remains an open audit item.
 
 Validation:
 - Code commit `b06455f`: workspace check, workspace tests and debugger-feature check passed on Ubuntu, Windows and macOS in CI run [47216736816](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47216736816).
-- Latest implementation commit: `c0f53c5` (timer-control reserved-bit masks and regression coverage), following `b06455f` (extended WRAM wait-state register decode, cycle timing and save-state coverage).
-- Timer-control follow-up CI run [47217500353](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47217500353): Ubuntu and macOS workspace checks/tests/debugger checks passed; Windows workspace check passed and workspace tests were still running at this snapshot.
+- Latest implementation commit: `f6b44b5` (interrupt register masks), following `c0f53c5` (timer-control reserved-bit masks) and `b06455f` (extended WRAM wait-state register decode and timing).
+- Timer-control CI run [47217500353](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47217500353): all three platforms passed workspace checks, workspace tests and debugger-feature checks.
+- Interrupt-register follow-up CI run [47217916877](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47217916877): queued/running at this snapshot; do not treat the latest interrupt-register changes as validated until all three platforms finish.
 - No open pull requests or issues; development continues directly on `main`.
 
 
