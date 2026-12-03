@@ -791,6 +791,49 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn dma3_32bit_transfers_do_not_trigger_eeprom_size_detection() {
+        use crate::cartridge::{BackupMedia, EEPROM_BASE_ADDR};
+
+        let mut gba = test_gba_with_eeprom();
+        let source = 0x0200_0000;
+        let destination = 0x0200_0400;
+
+        for index in 0..73 {
+            gba.sysbus.store_32(
+                source + index * 4,
+                0xa500_0000 | index,
+                MemoryAccess::NonSeq,
+            );
+        }
+
+        // EEPROM serial commands are halfword transfers. A 32-bit DMA3
+        // access must not be interpreted as a chip-size detection request.
+        run_dma3(
+            &mut gba,
+            source,
+            EEPROM_BASE_ADDR,
+            73,
+            (1 << 6) | (1 << 10),
+        );
+        assert!(matches!(
+            &gba.sysbus.cartridge.backup,
+            BackupMedia::Eeprom(eeprom) if eeprom.is_detected()
+        ));
+
+        run_dma3(
+            &mut gba,
+            EEPROM_BASE_ADDR,
+            destination,
+            68,
+            (1 << 8) | (1 << 10),
+        );
+        assert!(matches!(
+            &gba.sysbus.cartridge.backup,
+            BackupMedia::Eeprom(eeprom) if eeprom.is_detected()
+        ));
+    }
+
+    #[test]
     fn dma3_detects_eeprom_and_round_trips_a_page_through_the_real_bus() {
         use crate::cartridge::EEPROM_BASE_ADDR;
 
