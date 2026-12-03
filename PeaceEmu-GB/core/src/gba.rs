@@ -676,7 +676,7 @@ mod dma_execution_tests {
             read_request_source,
             EEPROM_BASE_ADDR,
             read_request.len() as u16,
-            1 << 5,
+            1 << 6, // fixed EEPROM destination
         );
         run_dma3(
             &mut gba,
