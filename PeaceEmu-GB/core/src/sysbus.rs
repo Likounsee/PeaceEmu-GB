@@ -306,6 +306,11 @@ fn sram_access_cycles(byte_cycles: usize, width: MemoryAccessWidth) -> usize {
         }
 }
 
+#[inline]
+fn ewram_is_enabled(extended_waitcnt: u32) -> bool {
+    extended_waitcnt & (1 << 5) != 0
+}
+
 /// Read a cycle-table entry without assuming deserialized save-state data has
 /// retained the expected table length. Missing entries use the open-bus
 /// default of one cycle rather than invoking undefined behaviour.
@@ -360,8 +365,23 @@ impl CycleLookupTables {
     }
 
     pub fn update_extended_waitcnt(&mut self, value: u32) {
+        // With bit 5 clear, the EWRAM window mirrors the 32 KiB IWRAM.
+        // It therefore uses the IWRAM's one-cycle access timing.
+        if !ewram_is_enabled(value) {
+            self.n_cycles16[PAGE_EWRAM] = 1;
+            self.s_cycles16[PAGE_EWRAM] = 1;
+            self.n_cycles32[PAGE_EWRAM] = 1;
+            self.s_cycles32[PAGE_EWRAM] = 1;
+            return;
+        }
+
         let wait_states = 15 - ((value >> 24) & 0x0f) as usize;
-        if wait_states == 0 { return; }
+        // Encoding 0xF locks the hardware bus. The scheduler cannot model a
+        // permanent lock yet, so preserve the last finite EWRAM timing.
+        if wait_states == 0 {
+            return;
+        }
+
         let halfword_cycles = wait_states + 1;
         self.n_cycles16[PAGE_EWRAM] = halfword_cycles;
         self.s_cycles16[PAGE_EWRAM] = halfword_cycles;
@@ -702,7 +722,10 @@ impl SysBus {
 
     #[inline]
     fn update_iwram_open_bus(&mut self, addr: Addr, width: MemoryAccessWidth, value: u32) {
-        if addr & 0xff00_0000 != IWRAM_ADDR {
+        let is_iwram_bus = addr & 0xff00_0000 == IWRAM_ADDR
+            || (addr & 0xff00_0000 == EWRAM_ADDR
+                && !ewram_is_enabled(self.io.extended_waitcnt));
+        if !is_iwram_bus {
             return;
         }
 
@@ -880,7 +903,13 @@ impl BusIO for SysBus {
                     self.read_invalid(addr)
                 }
             }
-            EWRAM_ADDR => self.ewram.read_32(addr & 0x3_fffc),
+            EWRAM_ADDR => {
+                if ewram_is_enabled(self.io.extended_waitcnt) {
+                    self.ewram.read_32(addr & 0x3_fffc)
+                } else {
+                    self.iwram.read_32(addr & 0x7ffc)
+                }
+            },
             IWRAM_ADDR => self.iwram.read_32(addr & 0x7ffc),
             IOMEM_ADDR => {
                 let io_offset = addr & 0x00ff_ffff;
@@ -910,7 +939,13 @@ impl BusIO for SysBus {
                     self.read_invalid(addr) as u16
                 }
             }
-            EWRAM_ADDR => self.ewram.read_16(addr & 0x3_fffe),
+            EWRAM_ADDR => {
+                if ewram_is_enabled(self.io.extended_waitcnt) {
+                    self.ewram.read_16(addr & 0x3_fffe)
+                } else {
+                    self.iwram.read_16(addr & 0x7ffe)
+                }
+            },
             IWRAM_ADDR => self.iwram.read_16(addr & 0x7ffe),
             IOMEM_ADDR => {
                 let io_offset = addr & 0x00ff_ffff;
@@ -940,7 +975,13 @@ impl BusIO for SysBus {
                     self.read_invalid(addr) as u8
                 }
             }
-            EWRAM_ADDR => self.ewram.read_8(addr & 0x3_ffff),
+            EWRAM_ADDR => {
+                if ewram_is_enabled(self.io.extended_waitcnt) {
+                    self.ewram.read_8(addr & 0x3_ffff)
+                } else {
+                    self.iwram.read_8(addr & 0x7fff)
+                }
+            },
             IWRAM_ADDR => self.iwram.read_8(addr & 0x7fff),
             IOMEM_ADDR => {
                 let io_offset = addr & 0x00ff_ffff;
@@ -964,7 +1005,13 @@ impl BusIO for SysBus {
     fn write_32(&mut self, addr: Addr, value: u32) {
         match addr & 0xff000000 {
             BIOS_ADDR => {}
-            EWRAM_ADDR => self.ewram.write_32(addr & 0x3_fffc, value),
+            EWRAM_ADDR => {
+                if ewram_is_enabled(self.io.extended_waitcnt) {
+                    self.ewram.write_32(addr & 0x3_fffc, value)
+                } else {
+                    self.iwram.write_32(addr & 0x7ffc, value)
+                }
+            },
             IWRAM_ADDR => self.iwram.write_32(addr & 0x7ffc, value),
             IOMEM_ADDR => {
                 let addr = addr & 0x00ff_ffff;
@@ -985,7 +1032,13 @@ impl BusIO for SysBus {
     fn write_16(&mut self, addr: Addr, value: u16) {
         match addr & 0xff000000 {
             BIOS_ADDR => {}
-            EWRAM_ADDR => self.ewram.write_16(addr & 0x3_fffe, value),
+            EWRAM_ADDR => {
+                if ewram_is_enabled(self.io.extended_waitcnt) {
+                    self.ewram.write_16(addr & 0x3_fffe, value)
+                } else {
+                    self.iwram.write_16(addr & 0x7ffe, value)
+                }
+            },
             IWRAM_ADDR => self.iwram.write_16(addr & 0x7ffe, value),
             IOMEM_ADDR => {
                 let addr = addr & 0x00ff_ffff;
@@ -1006,7 +1059,13 @@ impl BusIO for SysBus {
     fn write_8(&mut self, addr: Addr, value: u8) {
         match addr & 0xff000000 {
             BIOS_ADDR => {}
-            EWRAM_ADDR => self.ewram.write_8(addr & 0x3_ffff, value),
+            EWRAM_ADDR => {
+                if ewram_is_enabled(self.io.extended_waitcnt) {
+                    self.ewram.write_8(addr & 0x3_ffff, value)
+                } else {
+                    self.iwram.write_8(addr & 0x7fff, value)
+                }
+            },
             IWRAM_ADDR => self.iwram.write_8(addr & 0x7fff, value),
             IOMEM_ADDR => {
                 let addr = addr & 0x00ff_ffff;
@@ -1153,6 +1212,36 @@ impl DmaNotifer for SysBus {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn extended_waitcnt_disables_ewram_and_restores_its_waitstates() {
+        let mut tables = CycleLookupTables::default();
+        tables.init();
+
+        tables.update_extended_waitcnt(0x0d00_0000);
+        assert_eq!(tables.n_cycles16[PAGE_EWRAM], 1);
+        assert_eq!(tables.s_cycles16[PAGE_EWRAM], 1);
+        assert_eq!(tables.n_cycles32[PAGE_EWRAM], 1);
+        assert_eq!(tables.s_cycles32[PAGE_EWRAM], 1);
+
+        tables.update_extended_waitcnt(0x0d00_0020);
+        assert_eq!(tables.n_cycles16[PAGE_EWRAM], 3);
+        assert_eq!(tables.s_cycles16[PAGE_EWRAM], 3);
+        assert_eq!(tables.n_cycles32[PAGE_EWRAM], 6);
+        assert_eq!(tables.s_cycles32[PAGE_EWRAM], 6);
+
+        tables.update_extended_waitcnt(0x0e00_0020);
+        assert_eq!(tables.n_cycles16[PAGE_EWRAM], 2);
+        assert_eq!(tables.n_cycles32[PAGE_EWRAM], 4);
+    }
+
+    #[test]
+    fn ewram_enable_bit_controls_the_256k_memory_window() {
+        assert!(!ewram_is_enabled(0x0d00_0000));
+        assert!(ewram_is_enabled(0x0d00_0020));
+        // Other writable/unknown bits do not enable EWRAM by themselves.
+        assert!(!ewram_is_enabled(0x0d00_000f));
+    }
+
     #[test]
     fn cycle_table_lookup_handles_short_deserialized_tables_safely() {
         let table = [2, 3, 5];
