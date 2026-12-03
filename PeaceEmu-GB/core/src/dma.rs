@@ -1,5 +1,5 @@
 use super::arm7tdmi::memory::MemoryAccess;
-use super::cartridge::BackupMedia;
+use super::cartridge::{BackupMedia, EEPROM_BASE_ADDR};
 use super::interrupt::{self, Interrupt, InterruptConnect, SharedInterruptFlags};
 use super::iodev::consts::{REG_FIFO_A, REG_FIFO_B};
 use super::sched::{EventType, Scheduler};
@@ -7,6 +7,12 @@ use super::sysbus::SysBus;
 
 use num::FromPrimitive;
 use serde::{Deserialize, Serialize};
+
+#[inline]
+fn is_eeprom_dma_address(rom_size: usize, address: u32) -> bool {
+    (0x0d00_0000..=0x0dff_ffff).contains(&address)
+        && (rom_size <= 16 * 1024 * 1024 || address >= EEPROM_BASE_ADDR)
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct DmaChannel {
@@ -138,14 +144,21 @@ impl DmaChannel {
             MemoryAccess::NonSeq
         };
 
-        // EEPROM identifies its transfer protocol from the complete DMA3 request.
+        // EEPROM is mapped throughout WS2 only for ROMs up to 16 MiB.
+        // Larger cartridges expose it solely in the final 256 bytes of WS2;
+        // do not let an unrelated ROM DMA accidentally lock in EEPROM geometry.
         if !self.internal.eeprom_notified && self.id == 3 && word_size == 2 {
-            if let BackupMedia::Eeprom(eeprom) = &mut sb.cartridge.backup {
-                eeprom.on_dma3_transfer(
-                    self.internal.src_addr,
-                    self.internal.dst_addr,
-                    self.internal.remaining as usize,
-                );
+            let rom_size = sb.cartridge.get_rom_bytes().len();
+            if is_eeprom_dma_address(rom_size, self.internal.src_addr)
+                || is_eeprom_dma_address(rom_size, self.internal.dst_addr)
+            {
+                if let BackupMedia::Eeprom(eeprom) = &mut sb.cartridge.backup {
+                    eeprom.on_dma3_transfer(
+                        self.internal.src_addr,
+                        self.internal.dst_addr,
+                        self.internal.remaining as usize,
+                    );
+                }
             }
             self.internal.eeprom_notified = true;
         }
@@ -428,6 +441,22 @@ mod tests {
 
         assert_eq!(dmac.read_16(0, 0), 0);
         assert_eq!(dmac.read_16(0, 10), 0);
+    }
+
+    #[test]
+    fn eeprom_dma_address_mapping_depends_on_rom_capacity() {
+        let small_rom_size = 16 * 1024 * 1024;
+        let large_rom_size = small_rom_size + 1;
+
+        assert!(is_eeprom_dma_address(small_rom_size, 0x0d00_0000));
+        assert!(is_eeprom_dma_address(small_rom_size, 0x0dff_ff00));
+        assert!(!is_eeprom_dma_address(small_rom_size, 0x0cff_ffff));
+        assert!(!is_eeprom_dma_address(small_rom_size, 0x0e00_0000));
+
+        assert!(!is_eeprom_dma_address(large_rom_size, 0x0d00_0000));
+        assert!(!is_eeprom_dma_address(large_rom_size, 0x0dff_feff));
+        assert!(is_eeprom_dma_address(large_rom_size, 0x0dff_ff00));
+        assert!(is_eeprom_dma_address(large_rom_size, 0x0dff_ffff));
     }
 
     #[test]
