@@ -86,6 +86,10 @@ pub trait MemoryInterface {
         self.load_16(addr, access)
     }
 
+    /// Report the CPU-visible value of a completed data read.
+    #[inline]
+    fn update_open_bus_latch(&mut self, _value: u32) {}
+
     /// Write a byte
     fn store_8(&mut self, addr: u32, value: u8, access: MemoryAccess);
     /// Write a halfword
@@ -123,6 +127,11 @@ impl<I: MemoryInterface> MemoryInterface for Arm7tdmiCore<I> {
     }
 
     #[inline]
+    fn update_open_bus_latch(&mut self, value: u32) {
+        self.bus.update_open_bus_latch(value);
+    }
+
+    #[inline]
     fn store_8(&mut self, addr: u32, value: u8, access: MemoryAccess) {
         self.bus.store_8(addr, value, access);
     }
@@ -157,31 +166,35 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
     /// Helper function for "ldr" instruction that handles misaligned addresses
     #[inline]
     pub(super) fn ldr_word(&mut self, addr: Addr, access: MemoryAccess) -> u32 {
-        if addr & 0x3 != 0 {
+        let value = if addr & 0x3 != 0 {
             let rotation = (addr & 0x3) << 3;
             let value = self.load_32(addr & !0x3, access);
             let mut carry = self.cpsr.C();
-            let v = self.ror(value, rotation, &mut carry, false, false);
+            let rotated = self.ror(value, rotation, &mut carry, false, false);
             self.cpsr.set_C(carry);
-            v
+            rotated
         } else {
             self.load_32(addr, access)
-        }
+        };
+        self.update_open_bus_latch(value);
+        value
     }
 
     /// Helper function for "ldrh" instruction that handles misaligned addresses
     #[inline]
     pub(super) fn ldr_half(&mut self, addr: Addr, access: MemoryAccess) -> u32 {
-        if addr & 0x1 != 0 {
+        let value = if addr & 0x1 != 0 {
             let rotation = (addr & 0x1) << 3;
             let value = self.load_16(addr & !0x1, access);
             let mut carry = self.cpsr.C();
-            let v = self.ror(value as u32, rotation, &mut carry, false, false);
+            let rotated = self.ror(value as u32, rotation, &mut carry, false, false);
             self.cpsr.set_C(carry);
-            v
+            rotated
         } else {
             self.load_16(addr, access) as u32
-        }
+        };
+        self.update_open_bus_latch(value);
+        value
     }
 
     /// Helper function for "ldrsh" instruction that handles misaligned addresses
