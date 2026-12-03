@@ -811,7 +811,7 @@ mod dma_execution_tests {
             source,
             0x0cff_fff0,
             request.len() as u16,
-            1 << 6,
+            0, // increment source and destination across the WS2 boundary
         );
 
         assert!(matches!(
