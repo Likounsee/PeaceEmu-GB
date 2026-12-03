@@ -779,7 +779,10 @@ impl GameBoyAdvance {
                 EventType::Gpu(gpu_event) => Some(io.gpu.on_event(gpu_event, &mut *self.sysbus)),
                 EventType::Apu(event) => io.sound.on_event(event, &mut self.audio_interface),
             };
-            if !is_delayed_immediate_dma_activation && !dma_was_active && io.dmac.is_active() {
+            if !dma_was_active
+                && io.dmac.is_active()
+                && (!is_delayed_immediate_dma_activation || self.sysbus.dma_start_pc().is_none())
+            {
                 self.sysbus.set_dma_start_pc(self.cpu.pc);
             }
             if let Some((new_event, when)) = new_event {
