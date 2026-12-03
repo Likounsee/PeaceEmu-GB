@@ -300,6 +300,39 @@ mod tests {
     }
 
     #[test]
+    fn restoring_snapshot_updates_memory_and_persistent_storage() {
+        let path = test_save_path();
+        let _ = fs::remove_file(&path);
+        let mut save = BackupFile::new(16, Some(path.clone()));
+        save.bytes_mut().fill(0x42);
+        save.flush();
+
+        let snapshot = [0xA5; 16];
+        assert!(save.restore_snapshot(&snapshot));
+        assert_eq!(save.bytes(), &snapshot);
+
+        let reopened = BackupFile::new(16, Some(path.clone()));
+        assert_eq!(reopened.bytes(), &snapshot);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn invalid_snapshot_is_rejected_without_mutating_memory_or_disk() {
+        let path = test_save_path();
+        let _ = fs::remove_file(&path);
+        let mut save = BackupFile::new(16, Some(path.clone()));
+        save.bytes_mut().fill(0x37);
+        save.flush();
+
+        assert!(!save.restore_snapshot(&[0xA5; 15]));
+        assert_eq!(save.bytes(), &[0x37; 16]);
+
+        let reopened = BackupFile::new(16, Some(path.clone()));
+        assert_eq!(reopened.bytes(), &[0x37; 16]);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn save_file_is_resized_to_the_detected_hardware_size() {
         let path = test_save_path();
         fs::write(&path, [0x12; 8]).unwrap();
