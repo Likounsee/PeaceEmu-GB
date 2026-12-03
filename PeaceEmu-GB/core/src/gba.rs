@@ -633,16 +633,19 @@ mod dma_execution_tests {
         GameBoyAdvance::new(vec![0; 0x4000].into_boxed_slice(), cartridge, NullAudio::new())
     }
 
-    fn test_gba_with_flash64k() -> GameBoyAdvance {
+    fn test_gba_with_flash64k(save_path: Option<&std::path::Path>) -> GameBoyAdvance {
         let mut rom = vec![0; 0x200];
         rom[0xa0..0xac].copy_from_slice(b"FLASH TEST  ");
         rom[0xac..0xb0].copy_from_slice(b"FLSH");
         rom[0xb0..0xb2].copy_from_slice(b"01");
         rom[0xb2] = 0x96;
-        let cartridge = GamepakBuilder::new()
-            .buffer(&rom)
-            .with_flash64k()
-            .without_backup_to_file()
+        let builder = GamepakBuilder::new().buffer(&rom).with_flash64k();
+        let builder = if let Some(path) = save_path {
+            builder.save_path(path)
+        } else {
+            builder.without_backup_to_file()
+        };
+        let cartridge = builder
             .build()
             .expect("minimal Flash test ROM should load");
 
@@ -650,19 +653,26 @@ mod dma_execution_tests {
     }
 
     fn test_gba_with_eeprom() -> GameBoyAdvance {
-        test_gba_with_eeprom_rom_size(0x200)
+        test_gba_with_eeprom_save_path(None)
     }
 
-    fn test_gba_with_eeprom_rom_size(rom_size: usize) -> GameBoyAdvance {
+    fn test_gba_with_eeprom_save_path(save_path: Option<&std::path::Path>) -> GameBoyAdvance {
+        test_gba_with_eeprom_rom_size(0x200, save_path)
+    }
+
+    fn test_gba_with_eeprom_rom_size(rom_size: usize, save_path: Option<&std::path::Path>) -> GameBoyAdvance {
         let mut rom = vec![0; rom_size.max(0x200)];
         rom[0xa0..0xac].copy_from_slice(b"EEPROM TEST ");
         rom[0xac..0xb0].copy_from_slice(b"EPRM");
         rom[0xb0..0xb2].copy_from_slice(b"01");
         rom[0xb2] = 0x96;
-        let cartridge = GamepakBuilder::new()
-            .buffer(&rom)
-            .with_eeprom()
-            .without_backup_to_file()
+        let builder = GamepakBuilder::new().buffer(&rom).with_eeprom();
+        let builder = if let Some(path) = save_path {
+            builder.save_path(path)
+        } else {
+            builder.without_backup_to_file()
+        };
+        let cartridge = builder
             .build()
             .expect("minimal EEPROM test ROM should load");
 
@@ -747,7 +757,7 @@ mod dma_execution_tests {
     fn dma3_only_detects_eeprom_inside_large_roms_mapped_window() {
         use crate::cartridge::{BackupMedia, EEPROM_BASE_ADDR};
 
-        let mut gba = test_gba_with_eeprom_rom_size(16 * 1024 * 1024 + 1);
+        let mut gba = test_gba_with_eeprom_rom_size(16 * 1024 * 1024 + 1, None);
         let source = 0x0200_0000;
         let request = eeprom_read_request(0);
         for (index, bit) in request.iter().copied().enumerate() {
@@ -984,7 +994,7 @@ mod dma_execution_tests {
             flash.write(address, value);
         }
 
-        let mut gba = test_gba_with_flash64k();
+        let mut gba = test_gba_with_flash64k(None);
         let address = 0x0e00_1234;
 
         program(&mut gba, address, 0x42);
@@ -1008,7 +1018,12 @@ mod dma_execution_tests {
     fn save_state_restores_eeprom_contents_after_a_later_dma_write() {
         use crate::cartridge::{BackupMedia, EEPROM_BASE_ADDR};
 
-        let mut gba = test_gba_with_eeprom();
+        let path = std::env::temp_dir().join(format!(
+            "peaceemu-gba-eeprom-state-{}.sav",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let mut gba = test_gba_with_eeprom_save_path(Some(&path));
         let write_source = 0x0200_0000;
         let read_request_source = 0x0200_0200;
         let readback_destination = 0x0200_0400;
@@ -1036,6 +1051,7 @@ mod dma_execution_tests {
             &gba.sysbus.cartridge.backup,
             BackupMedia::Eeprom(_)
         ));
+        assert_eq!(&std::fs::read(&path).unwrap()[block * 8..block * 8 + 8], &original);
         let state = gba.save_state().expect("save state should encode");
 
         let changed_request = eeprom_write_request(block, changed);
@@ -1053,6 +1069,7 @@ mod dma_execution_tests {
             changed_request.len() as u16,
             1 << 6,
         );
+        assert_eq!(&std::fs::read(&path).unwrap()[block * 8..block * 8 + 8], &changed);
 
         gba.restore_state(&state)
             .expect("save state should restore");
@@ -1092,6 +1109,8 @@ mod dma_execution_tests {
         }
 
         assert_eq!(actual, original);
+        assert_eq!(&std::fs::read(&path).unwrap()[block * 8..block * 8 + 8], &original);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
