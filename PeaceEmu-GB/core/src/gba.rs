@@ -1013,10 +1013,7 @@ mod dma_execution_tests {
 
     #[test]
     fn save_state_restores_persistent_sram_snapshot_to_memory_and_disk() {
-        let path = std::env::temp_dir().join(format!(
-            "peaceemu-save-state-sram-{}.sav",
-            std::process::id()
-        ));
+        let path = test_save_path("sram-state");
         let _ = std::fs::remove_file(&path);
         let mut gba = test_gba_with_sram(Some(&path));
         let save_address = 0x0e00_0029;
