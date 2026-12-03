@@ -248,15 +248,8 @@ macro_rules! arm_decode_helper_impl {
 
             #[inline(always)]
             fn opcode(&self) -> AluOpCode {
-                use std::hint::unreachable_unchecked;
-
-                unsafe {
-                    if let Some(opc) = AluOpCode::from_u16(self.bit_range(21..25) as u16) {
-                        opc
-                    } else {
-                        unreachable_unchecked()
-                    }
-                }
+                AluOpCode::from_u16(self.bit_range(21..25) as u16)
+                    .expect("4-bit ARM data-processing opcode must map to AluOpCode")
             }
 
             #[inline(always)]
@@ -618,5 +611,15 @@ mod condition_code_tests {
             );
         }
         assert_eq!(ArmCond::from_u8(0x0f), Some(ArmCond::Invalid));
+    }
+
+    #[test]
+    fn every_arm_data_processing_opcode_has_a_defined_variant() {
+        for opcode in 0..=0x0f {
+            assert!(
+                super::AluOpCode::from_u16(opcode).is_some(),
+                "missing ARM ALU opcode variant for {opcode:#x}"
+            );
+        }
     }
 }
