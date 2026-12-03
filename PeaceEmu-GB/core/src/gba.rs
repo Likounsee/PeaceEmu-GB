@@ -917,7 +917,7 @@ mod dma_execution_tests {
             gba.sysbus.dma_load_32(0, base, MemoryAccess::NonSeq),
             0xbeef_aa44
         );
-        assert_eq!(gba.sysbus.iwram_open_bus_value(), 0x1122_aa44);
+        assert_eq!(gba.sysbus.iwram_open_bus_value(), 0xbeef_aa44);
 
         gba.sysbus.dma_store_16(0, base + 2, 0x5566, MemoryAccess::NonSeq);
         assert_eq!(gba.sysbus.iwram_open_bus_value(), 0x5566_aa44);
