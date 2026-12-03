@@ -602,3 +602,21 @@ arm_decode_helper_impl!(u32);
 //         assert_eq!(mem.read_32(core.get_reg(REG_SP) + 0x10), 0x12345678);
 //     }
 // }
+
+
+#[cfg(test)]
+mod condition_code_tests {
+    use super::ArmCond;
+    use num::FromPrimitive;
+
+    #[test]
+    fn every_arm_condition_nibble_has_a_defined_variant() {
+        for condition in 0..=0x0f {
+            assert!(
+                ArmCond::from_u8(condition).is_some(),
+                "missing ARM condition variant for {condition:#x}"
+            );
+        }
+        assert_eq!(ArmCond::from_u8(0x0f), Some(ArmCond::Invalid));
+    }
+}
