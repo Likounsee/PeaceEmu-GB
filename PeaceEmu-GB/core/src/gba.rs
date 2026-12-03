@@ -87,7 +87,10 @@ fn decode_save_state(
     bytes: &[u8],
 ) -> Result<Box<SaveState>, bincode::error::DecodeError> {
     match bincode::serde::borrow_decode_from_slice::<Box<SaveState>, _>(bytes, CONFIG) {
-        Ok((decoded, _)) => Ok(decoded),
+        Ok((decoded, consumed)) if consumed == bytes.len() => Ok(decoded),
+        Ok(_) => Err(bincode::error::DecodeError::Other(
+            "trailing bytes in save state",
+        )),
         Err(current_error) => {
             match bincode::serde::borrow_decode_from_slice::<Box<LegacySaveState>, _>(
                 bytes, CONFIG,
@@ -1500,6 +1503,20 @@ mod dma_execution_tests {
 
         gba.restore_state(&legacy_bytes)
             .expect("legacy save state without appended snapshot should decode");
+    }
+
+    #[test]
+    fn save_state_decoder_rejects_trailing_bytes() {
+        let gba = test_gba_with_sram(None);
+        let mut bytes = gba.save_state().expect("save state should encode");
+        bytes.push(0xa5);
+
+        assert!(matches!(
+            decode_save_state(&bytes),
+            Err(bincode::error::DecodeError::Other(
+                "trailing bytes in save state"
+            ))
+        ));
     }
 
     #[test]
