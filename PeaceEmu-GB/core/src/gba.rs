@@ -2592,6 +2592,87 @@ mod dma_execution_tests {
 
 
     #[test]
+    fn timer_fifo_dma_start_pc_tracks_dispatch_pc_after_four_or_five_instruction_advance() {
+        use crate::iodev::consts::{REG_FIFO_A, REG_SOUNDCNT_X, REG_TM0CNT_L};
+
+        for instruction_count in [4u32, 5] {
+            let mut gba = test_gba();
+            let source = 0x0200_0000;
+            let source_word = 0xfeed_c0de;
+
+            gba.io_devs.sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+            for sample in 0..17 {
+                gba.io_devs.sound.write_fifo(0, sample);
+            }
+            gba.sysbus
+                .store_32(source, source_word, MemoryAccess::NonSeq);
+
+            // DMA1 special timing, repeat, fixed FIFO destination, 32-bit burst.
+            gba.io_devs.dmac.write_16(
+                1,
+                0,
+                source as u16,
+                &mut gba.scheduler,
+            );
+            gba.io_devs.dmac.write_16(
+                1,
+                2,
+                (source >> 16) as u16,
+                &mut gba.scheduler,
+            );
+            gba.io_devs.dmac.write_16(
+                1,
+                4,
+                REG_FIFO_A as u16,
+                &mut gba.scheduler,
+            );
+            gba.io_devs.dmac.write_16(
+                1,
+                6,
+                (REG_FIFO_A >> 16) as u16,
+                &mut gba.scheduler,
+            );
+            gba.io_devs.dmac.write_16(
+                1,
+                10,
+                (1 << 15) | (1 << 9) | (3 << 12),
+                &mut gba.scheduler,
+            );
+
+            // Timer0 overflows one cycle after being enabled. Advance to its
+            // exact deadline, then model the PC reached after four/five ARM
+            // instruction slots. This isolates capture timing from CPU fetch
+            // timing; it does not claim to execute the Hades NOP sequence.
+            gba.io_devs
+                .timers
+                .handle_write(REG_TM0CNT_L, 0xffff, &mut gba.scheduler);
+            gba.io_devs
+                .timers
+                .write_timer_ctl(0, 1 << 7, &mut gba.scheduler);
+            let event_deadline = gba.scheduler.peek_next_timestamp().unwrap();
+            let timestamp_before_dispatch = gba.scheduler.timestamp();
+            assert!(event_deadline > timestamp_before_dispatch);
+            gba.scheduler
+                .update(event_deadline - timestamp_before_dispatch);
+
+            let dispatch_pc = 0x0800_0100 + instruction_count * 4;
+            gba.cpu.pc = dispatch_pc;
+            let dispatch_timestamp = gba.scheduler.timestamp();
+            assert!(!gba.handle_events());
+
+            assert_eq!(dispatch_timestamp, event_deadline);
+            assert!(gba.io_devs.dmac.is_active());
+            assert_eq!(gba.sysbus.dma_start_pc(), Some(dispatch_pc));
+
+            let first_transfer_start = gba.scheduler.timestamp();
+            gba.single_step();
+            let first_transfer_end = gba.scheduler.timestamp();
+            assert!(first_transfer_end > first_transfer_start);
+            assert_eq!(gba.sysbus.dma_shared_bus_value(), source_word);
+        }
+    }
+
+    #[test]
     fn waking_from_stop_restores_the_run_limit_event() {
         let mut gba = test_gba();
         let previous_keyinput = keypad::KEYINPUT_ALL_RELEASED;
