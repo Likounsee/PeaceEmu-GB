@@ -1328,6 +1328,115 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn from_saved_state_restores_persistent_eeprom_snapshot_to_memory_and_disk() {
+        use crate::cartridge::{BackupMedia, EEPROM_BASE_ADDR};
+
+        let path = test_save_path("from-state-eeprom");
+        let _ = std::fs::remove_file(&path);
+        let mut gba = test_gba_with_eeprom_save_path(Some(&path));
+        let write_source = 0x0200_0000;
+        let read_request_source = 0x0200_0200;
+        let readback_destination = 0x0200_0400;
+        let block = 2usize;
+        let original = *b"STATE-OK";
+        let changed = *b"STATE-NO";
+
+        let write_request = eeprom_write_request(block, original);
+        for (index, bit) in write_request.iter().copied().enumerate() {
+            gba.sysbus.store_16(
+                write_source + index as u32 * 2,
+                bit,
+                MemoryAccess::NonSeq,
+            );
+        }
+        run_dma3(
+            &mut gba,
+            write_source,
+            EEPROM_BASE_ADDR,
+            write_request.len() as u16,
+            1 << 6,
+        );
+
+        assert!(matches!(
+            &gba.sysbus.cartridge.backup,
+            BackupMedia::Eeprom(_)
+        ));
+        assert_eq!(&std::fs::read(&path).unwrap()[block * 8..block * 8 + 8], &original);
+        let state = gba.save_state().expect("save state should encode");
+
+        let changed_request = eeprom_write_request(block, changed);
+        for (index, bit) in changed_request.iter().copied().enumerate() {
+            gba.sysbus.store_16(
+                write_source + index as u32 * 2,
+                bit,
+                MemoryAccess::NonSeq,
+            );
+        }
+        run_dma3(
+            &mut gba,
+            write_source,
+            EEPROM_BASE_ADDR,
+            changed_request.len() as u16,
+            1 << 6,
+        );
+        assert_eq!(&std::fs::read(&path).unwrap()[block * 8..block * 8 + 8], &changed);
+
+        let mut rom = vec![0; 0x200];
+        rom[0xa0..0xac].copy_from_slice(b"EEPROM TEST ");
+        rom[0xac..0xb0].copy_from_slice(b"EPRM");
+        rom[0xb0..0xb2].copy_from_slice(b"01");
+        rom[0xb2] = 0x96;
+
+        let mut restored = GameBoyAdvance::from_saved_state(
+            &state,
+            vec![0; 0x4000].into_boxed_slice(),
+            rom.into_boxed_slice(),
+            NullAudio::new(),
+        )
+        .expect("saved state should reconstruct a GBA instance");
+
+        assert_eq!(&std::fs::read(&path).unwrap()[block * 8..block * 8 + 8], &original);
+
+        let read_request = eeprom_read_request(block);
+        for (index, bit) in read_request.iter().copied().enumerate() {
+            restored.sysbus.store_16(
+                read_request_source + index as u32 * 2,
+                bit,
+                MemoryAccess::NonSeq,
+            );
+        }
+        run_dma3(
+            &mut restored,
+            read_request_source,
+            EEPROM_BASE_ADDR,
+            read_request.len() as u16,
+            1 << 6,
+        );
+        run_dma3(
+            &mut restored,
+            EEPROM_BASE_ADDR,
+            readback_destination,
+            68,
+            1 << 8,
+        );
+
+        let mut actual = [0u8; 8];
+        for (byte_index, byte) in actual.iter_mut().enumerate() {
+            for bit in 0..8 {
+                let value = restored.sysbus.load_16(
+                    readback_destination + (4 + byte_index as u32 * 8 + bit) * 2,
+                    MemoryAccess::NonSeq,
+                );
+                *byte = (*byte << 1) | (value as u8 & 1);
+            }
+        }
+
+        assert_eq!(actual, original);
+        assert_eq!(&std::fs::read(&path).unwrap()[block * 8..block * 8 + 8], &original);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn legacy_save_state_without_backup_snapshot_still_decodes() {
         #[derive(Serialize)]
         struct LegacySaveState {
