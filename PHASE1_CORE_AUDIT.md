@@ -82,3 +82,8 @@ A separate, real mismatch remains for **immediate-start DMA**: mGBA calls `GBADM
 
 
 **Unused I/O address routing corrected:** The bus now distinguishes the 1 KiB hardware I/O aperture from unmapped addresses in the 0x04000000 page. Reads outside the aperture use CPU open bus, while the mGBA debug-port range remains separately decoded. Regression tests cover byte, halfword and word boundaries plus debug-port preservation. This does not yet model mixed readable/write-only 32-bit fragments within the aperture, nor DMA-to-CPU residue visibility. Reference: [GBATEK — Reading from Unused or Write-Only I/O Ports](https://mgba-emu.github.io/gbatek/#gba-unpredictable-things).
+
+
+**Extended WRAM wait-state register:** The 32-bit register at `0x04000800` is decoded and mirrored every 64 KiB. Its upper wait-state nibble updates EWRAM halfword/word cycle costs (default `0xD` remains 3/6 cycles). Encoding `0xF` is a hardware lock-up setting; this implementation retains the previous finite timing rather than overflowing the scheduler. The register is stored outside the serialized `IoDevices` layout and added to the current save-state envelope; the immediately previous format migrates with hardware default `0x0D000020`. **Still incomplete:** WRAM disable/swap behavior and undocumented bits are not implemented.
+
+References: [GBATEK — GBA System Control](https://mgba-emu.github.io/gbatek/#gba-system-control); [mGBA I/O implementation](https://github.com/mgba-emu/mgba/blob/master/src/gba/io.c).

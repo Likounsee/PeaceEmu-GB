@@ -31,9 +31,10 @@ This is an estimate against the goal of a reliable, integrated, release-ready Pe
 
 Latest work on `main`:
 - Routed reads outside the 1 KiB GBA I/O register aperture through the CPU's existing unused-memory/open-bus path instead of the generic zero fallback.
-- Preserved the separately decoded undocumented `0x04000800` register and mGBA debug-port registers.
+- Added partial support for the 64 KiB-mirrored `0x04000800` extended WRAM wait-state register, including EWRAM timing and save-state migration. WRAM disable/swap behavior remains unimplemented; mGBA debug-port registers remain preserved.
 - Added 8-, 16- and 32-bit I/O boundary tests and retained the real-CPU Hades timer/FIFO fixture.
 - DMA shared-bus residue is still not exposed to CPU reads: the Hades timing discrepancy is unresolved, so no hardware behavior is being guessed.
+- WRAM disable/swap behavior for the extended memory-control register remains an open audit item.
 
 Validation:
 - Code commit `1ec796f`: Ubuntu workspace check, workspace tests and debugger-feature check passed in CI run [47215401948](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47215401948).
