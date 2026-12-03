@@ -645,6 +645,29 @@ mod dma_execution_tests {
         GameBoyAdvance::new(vec![0; 0x4000].into_boxed_slice(), cartridge, NullAudio::new())
     }
 
+    #[test]
+    fn sysbus_instruction_fetches_preserve_data_values_and_bus_timing() {
+        let mut gba = test_gba();
+        let address = 0x0200_0000;
+        gba.sysbus.store_32(address, 0x89ab_cdef, MemoryAccess::NonSeq);
+
+        let start = gba.scheduler.timestamp();
+        assert_eq!(gba.sysbus.fetch_16(address, MemoryAccess::NonSeq), 0xcdef);
+        assert_eq!(gba.scheduler.timestamp() - start, 3);
+
+        let start = gba.scheduler.timestamp();
+        assert_eq!(gba.sysbus.load_16(address, MemoryAccess::NonSeq), 0xcdef);
+        assert_eq!(gba.scheduler.timestamp() - start, 3);
+
+        let start = gba.scheduler.timestamp();
+        assert_eq!(gba.sysbus.fetch_32(address, MemoryAccess::NonSeq), 0x89ab_cdef);
+        assert_eq!(gba.scheduler.timestamp() - start, 6);
+
+        let start = gba.scheduler.timestamp();
+        assert_eq!(gba.sysbus.load_32(address, MemoryAccess::NonSeq), 0x89ab_cdef);
+        assert_eq!(gba.scheduler.timestamp() - start, 6);
+    }
+
     fn test_gba_with_sram(save_path: Option<&std::path::Path>) -> GameBoyAdvance {
         let mut rom = vec![0; 0x200];
         rom[0xa0..0xac].copy_from_slice(b"SRAM TEST   ");
