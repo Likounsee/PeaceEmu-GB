@@ -95,7 +95,7 @@ The register at `0x04000800` is a 32-bit I/O register mirrored at offsets ending
 
 The extended register value is kept out of the serialized `IoDevices` layout and appended to the current save-state envelope. The previous current layout is decoded as `SaveStateV6` and migrates with hardware default `0x0D000020`. Regression coverage exercises the base address, 64 KiB mirrors, EWRAM cycle changes, lock-up fallback and save-state round trip.
 
-**Known incomplete behavior:** bits controlling WRAM disable/swap and undocumented bits are not implemented. This register work is partial and does not close the Phase 1 memory-map audit.
+**Known incomplete behavior:** bit 0 (disable/remap of the 32 KiB and 256 KiB WRAM windows) and bit 3 (CGB boot-ROM behavior) are retained in the register but do not yet alter address decoding. GBATEK notes a possible swap of the low 32 MiB and WRAM address windows for bit 0, while also describing WRAM as disabled; this needs a hardware-backed test before choosing a mapping. Bit 5 is now implemented: when clear, the EWRAM address window mirrors the 32 KiB IWRAM backing store and uses IWRAM timing; when set, normal 256 KiB EWRAM and the selected wait-state timing are restored. DMA accesses use the same bus mapping because they pass through the shared read/write methods. This remains partial and does not close the Phase 1 memory-map audit.
 
 
 ## Timer register read/write masks
@@ -126,3 +126,14 @@ The `0x04000800` register's low halfword retains bits 0–3 and 5 (`0x002F`): bi
 The implementation now names and unit-tests these low/high halfword masks independently. This is a register-storage/readback guarantee only: the low control bits still do not remap or disable memory. GBATEK describes the intended mapping, while mGBA's issue #1276 explicitly notes that its wait-state implementation did not add low-bit remapping. Do not infer the exact address routing from the stored register value alone; implement it only with dedicated bus mapping tests covering CPU and DMA accesses, BIOS protection, aliases, and save-state restore.
 
 References: [GBATEK — Internal Memory Control](https://mgba-emu.github.io/gbatek/#gba-system-control), [mGBA issue #1276](https://github.com/mgba-emu/mgba/issues/1276).
+
+
+## Extended WRAM enable mapping (bit 5)
+
+The extended memory-control register's bit 5 selects whether the 256 KiB EWRAM window is enabled. When clear, accesses in `0x02000000–0x02FFFFFF` now read/write the 32 KiB IWRAM backing store using the IWRAM mirror mask; when set, they use the EWRAM backing store and the wait-state nibble. The EWRAM cycle-table entries switch to one-cycle IWRAM timing while the mirror is active and are recalculated from the wait-state nibble when EWRAM is re-enabled. The same mapping is used by CPU and DMA because both paths use the shared bus read/write implementation. IWRAM open-bus residue tracking also treats the disabled-EWRAM window as IWRAM.
+
+Regression tests cover the bit-5 enable predicate and timing transitions (disabled 1/1 cycles, default enabled 3/6 cycles, fast enabled 2/4 cycles). A full end-to-end memory read/write test with an instantiated SysBus is still desirable and should be added alongside broader WRAM remapping tests.
+
+Bit 0 remains deliberately unresolved: GBATEK describes it as disabling both WRAM windows and includes an endrift note about swapping `0x00000000–0x01FFFFFF` with `0x02000000–0x03FFFFFF` while retaining BIOS protection. Those descriptions are not sufficiently precise to implement safely without a hardware-backed test. Bit 3 is documented as disabling the CGB boot ROM; its GBA relevance also remains unverified.
+
+References: [GBATEK — Internal Memory Control](https://mgba-emu.github.io/gbatek/#gba-system-control), [GBATEK archived technical notes](https://archive.ph/Ws1cO).
