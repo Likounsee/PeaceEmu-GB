@@ -696,6 +696,40 @@ mod tests {
     }
 
     #[test]
+    fn restoring_eeprom_save_state_snapshot_updates_persistent_storage() {
+        let path = std::env::temp_dir().join(format!(
+            "peaceemu-eeprom-snapshot-{}.sav",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&path);
+        let mut eeprom =
+            EepromController::new_with_type(Some(path.clone()), EepromType::Eeprom8k);
+
+        {
+            let mut chip = eeprom.chip.borrow_mut();
+            chip.memory.bytes_mut()[0x1ff8..0x2000].copy_from_slice(b"SNAPSHOT");
+            chip.memory.flush();
+        }
+        let snapshot = eeprom.save_snapshot();
+
+        {
+            let mut chip = eeprom.chip.borrow_mut();
+            chip.memory.bytes_mut()[0x1ff8..0x2000].fill(0x00);
+            chip.memory.flush();
+        }
+        assert_eq!(&fs::read(&path).unwrap()[0x1ff8..0x2000], &[0x00; 8]);
+
+        assert!(eeprom.restore_snapshot(&snapshot));
+        assert_eq!(
+            &eeprom.chip.borrow().memory.bytes()[0x1ff8..0x2000],
+            b"SNAPSHOT"
+        );
+        assert_eq!(&fs::read(&path).unwrap()[0x1ff8..0x2000], b"SNAPSHOT");
+
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn test_spi_read_write() {
         let mut spi = EepromController::new_with_type(None, EepromType::Eeprom512);
         // hacky way to initialize the backup file with contents.
