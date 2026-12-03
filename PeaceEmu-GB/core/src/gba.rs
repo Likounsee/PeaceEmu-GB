@@ -739,7 +739,7 @@ mod dma_execution_tests {
         let start = gba.scheduler.timestamp();
         assert_eq!(gba.sysbus.fetch_16(address, MemoryAccess::NonSeq), 0xcdef);
         assert_eq!(gba.scheduler.timestamp() - start, 3);
-        assert_eq!(gba.sysbus.cpu_data_bus_latch(), None);
+        assert_eq!(gba.sysbus.cpu_open_bus_latch(), CpuOpenBusLatch::from_lanes(Some(0xcdef), None));
 
         let start = gba.scheduler.timestamp();
         assert_eq!(gba.sysbus.load_16(address, MemoryAccess::NonSeq), 0xcdef);
@@ -748,7 +748,7 @@ mod dma_execution_tests {
         let start = gba.scheduler.timestamp();
         assert_eq!(gba.sysbus.fetch_32(address, MemoryAccess::NonSeq), 0x89ab_cdef);
         assert_eq!(gba.scheduler.timestamp() - start, 6);
-        assert_eq!(gba.sysbus.cpu_data_bus_latch(), Some(0xcdef));
+        assert_eq!(gba.sysbus.cpu_open_bus_latch(), CpuOpenBusLatch::from_word(Some(0xcdef)));
 
         let start = gba.scheduler.timestamp();
         assert_eq!(gba.sysbus.load_32(address, MemoryAccess::NonSeq), 0x89ab_cdef);
@@ -761,13 +761,13 @@ mod dma_execution_tests {
         let address = 0x0200_0000;
         gba.sysbus.store_32(address, 0x89ab_cdef, MemoryAccess::NonSeq);
 
-        assert_eq!(gba.sysbus.cpu_data_bus_latch(), None);
+        assert_eq!(gba.sysbus.cpu_open_bus_latch(), CpuOpenBusLatch::from_lanes(Some(0xcdef), None));
         assert_eq!(gba.sysbus.load_8(address, MemoryAccess::NonSeq), 0xef);
-        assert_eq!(gba.sysbus.cpu_data_bus_latch(), Some(0xef));
+        assert_eq!(gba.sysbus.cpu_open_bus_latch(), CpuOpenBusLatch::from_word(Some(0xef)));
         assert_eq!(gba.sysbus.load_16(address, MemoryAccess::NonSeq), 0xcdef);
-        assert_eq!(gba.sysbus.cpu_data_bus_latch(), Some(0xcdef));
+        assert_eq!(gba.sysbus.cpu_open_bus_latch(), CpuOpenBusLatch::from_word(Some(0xcdef)));
         assert_eq!(gba.sysbus.load_32(address, MemoryAccess::NonSeq), 0x89ab_cdef);
-        assert_eq!(gba.sysbus.cpu_data_bus_latch(), Some(0x89ab_cdef));
+        assert_eq!(gba.sysbus.cpu_open_bus_latch(), CpuOpenBusLatch::from_word(Some(0x89ab_cdef)));
     }
 
     fn test_gba_with_sram(save_path: Option<&std::path::Path>) -> GameBoyAdvance {
@@ -1660,7 +1660,7 @@ mod dma_execution_tests {
         }
 
         let mut gba = test_gba_with_sram(None);
-        gba.sysbus.set_cpu_data_bus_latch(Some(0x8877_6655));
+        gba.sysbus.set_cpu_open_bus_latch(CpuOpenBusLatch::from_word(Some(0x8877_6655)));
         let current = gba.save_state().expect("save state should encode");
         let decoded = decode_save_state(&current).expect("current save state should decode");
         let previous = SaveStateV1 {
@@ -1678,7 +1678,7 @@ mod dma_execution_tests {
         let migrated = decode_save_state(&previous_bytes)
             .expect("previous save-state layout should migrate");
 
-        assert_eq!(migrated.cpu_data_bus_latch, None);
+        assert_eq!(migrated.cpu_open_bus_latch, CpuOpenBusLatch::default());
         assert_eq!(
             migrated.backup_save_snapshot,
             decoded.backup_save_snapshot
@@ -1688,13 +1688,13 @@ mod dma_execution_tests {
     #[test]
     fn cpu_data_bus_latch_survives_current_save_state_roundtrip() {
         let mut gba = test_gba();
-        gba.sysbus.set_cpu_data_bus_latch(Some(0x8877_6655));
+        gba.sysbus.set_cpu_open_bus_latch(CpuOpenBusLatch::from_word(Some(0x8877_6655)));
         let bytes = gba.save_state().expect("save state should encode");
 
-        gba.sysbus.set_cpu_data_bus_latch(None);
+        gba.sysbus.set_cpu_open_bus_latch(CpuOpenBusLatch::default());
         gba.restore_state(&bytes)
             .expect("save state should restore");
-        assert_eq!(gba.sysbus.cpu_data_bus_latch(), Some(0x8877_6655));
+        assert_eq!(gba.sysbus.cpu_open_bus_latch(), CpuOpenBusLatch::from_word(Some(0x8877_6655)));
     }
 
     #[test]
