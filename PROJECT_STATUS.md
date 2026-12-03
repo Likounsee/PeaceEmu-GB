@@ -17,13 +17,30 @@ This is an estimate against the goal of a reliable, integrated, release-ready Pe
 | Upstream GBA code imported | 100% | RustBoyAdvance-NG CPU, GBA core, GPU/PPU, audio, cartridge and utility crates are present. |
 | Repository cleanup and workspace layout | 90% | Root workspace and build configuration exist; CI and dependency/lockfile policy still need final hardening. |
 | Source attribution and license separation | 85% | PeaceEmu license and upstream MIT license are separate; dependency license audit remains. |
-| Backend build validation | 85% | Recent Windows and Ubuntu CI jobs passed on the save-state/FIFO hardening batch; macOS was cancelled. The latest ARM condition-code changes are awaiting a complete CI run. |
+| Backend build validation | 85% | On commit `1ec796f`, Ubuntu workspace check, full workspace tests and debugger-feature check passed; Windows and macOS jobs were still running/queued at the latest check. The current `main` head adds only a documentation comment after that code commit. |
 | Hardware accuracy and compatibility validation | 10% | Imported tests exist, but no complete verified ROM compatibility matrix or hardware-accuracy audit is recorded. |
 | PeaceEmu internal core integration | 0% | Internal handoff and lifecycle still need to be stabilized for PeaceEmu. |
 | GhostEngine integration | 0% | No production integration has been completed. |
 | Release packaging and user-facing delivery | 0% | No release-ready package or validated end-to-end flow exists. |
 
 **Why only 15% overall?** The repository already contains a substantial emulator implementation, but it is upstream code. The key PeaceEmu work—auditing and validating it, stabilizing the internal integration boundary, connecting GhostEngine, testing real games and preparing a release—has barely started. The percentage is deliberately conservative.
+
+## Current development checkpoint — 2026-12-03
+
+**Current stage: Phase 1 — GBA core audit and hardware hardening.** The audit is not complete. Phase 2 (stabilizing the PeaceEmu integration boundary and connecting the backend to the frontend) must wait until the core's critical correctness and compatibility gates are sufficiently covered.
+
+Latest work on `main`:
+- Routed reads outside the 1 KiB GBA I/O register aperture through the CPU's existing unused-memory/open-bus path instead of the generic zero fallback.
+- Preserved the separately decoded undocumented `0x04000800` register and mGBA debug-port registers.
+- Added 8-, 16- and 32-bit I/O boundary tests and retained the real-CPU Hades timer/FIFO fixture.
+- DMA shared-bus residue is still not exposed to CPU reads: the Hades timing discrepancy is unresolved, so no hardware behavior is being guessed.
+
+Validation:
+- Code commit `1ec796f`: Ubuntu workspace check, workspace tests and debugger-feature check passed in CI run [47215401948](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47215401948).
+- Windows and macOS jobs were not complete at the latest status check.
+- Current `main` head: `ec038b4` (documentation-only clarification on top of the tested code).
+- No open pull requests or issues; development continues directly on `main`.
+
 
 ## 2. What the code currently does
 
