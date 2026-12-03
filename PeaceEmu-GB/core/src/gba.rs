@@ -167,7 +167,7 @@ impl From<SaveStateV1> for SaveState {
             cpu_state: previous.cpu_state,
             backup_save_snapshot: previous.backup_save_snapshot,
             cpu_open_bus_latch: CpuOpenBusLatch::from_word(previous.cpu_data_bus_latch),
-            dma_bus_value: 0,
+            dma_bus_values: [0; 4],
         }
     }
 }
@@ -184,7 +184,7 @@ impl From<SaveStateV0> for SaveState {
             cpu_state: previous.cpu_state,
             backup_save_snapshot: previous.backup_save_snapshot,
             cpu_open_bus_latch: CpuOpenBusLatch::default(),
-            dma_bus_value: 0,
+            dma_bus_values: [0; 4],
         }
     }
 }
@@ -201,7 +201,7 @@ impl From<LegacySaveState> for SaveState {
             cpu_state: legacy.cpu_state,
             backup_save_snapshot: None,
             cpu_open_bus_latch: CpuOpenBusLatch::default(),
-            dma_bus_value: 0,
+            dma_bus_values: [0; 4],
         }
     }
 }
@@ -387,7 +387,7 @@ impl GameBoyAdvance {
     pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), bincode::error::DecodeError> {
         let decoded = decode_save_state(bytes)?;
         let cpu_open_bus_latch = decoded.cpu_open_bus_latch;
-        let dma_bus_value = decoded.dma_bus_value;
+        let dma_bus_values = decoded.dma_bus_values;
 
         let mut cartridge = decoded.cartridge;
         cartridge.restore_backup_save_snapshot(decoded.backup_save_snapshot);
@@ -405,7 +405,7 @@ impl GameBoyAdvance {
         self.sysbus.set_iwram(decoded.iwram);
         self.sysbus.set_ewram(decoded.ewram);
         self.sysbus.set_cpu_open_bus_latch(cpu_open_bus_latch);
-        self.sysbus.set_dma_bus_value(dma_bus_value);
+        self.sysbus.set_dma_bus_values(dma_bus_values);
         // Redistribute shared pointers
         self.io_devs.connect_irq(self.interrupt_flags.clone());
         self.sysbus.connect_scheduler(self.scheduler.clone());
@@ -1841,7 +1841,7 @@ mod dma_execution_tests {
             .expect("previous save-state layout should migrate");
 
         assert_eq!(migrated.cpu_open_bus_latch, CpuOpenBusLatch::default());
-        assert_eq!(migrated.dma_bus_value, 0);
+        assert_eq!(migrated.dma_bus_values, [0; 4]);
         assert_eq!(migrated.backup_save_snapshot, decoded.backup_save_snapshot);
     }
 
@@ -1883,7 +1883,7 @@ mod dma_execution_tests {
             migrated.cpu_open_bus_latch,
             CpuOpenBusLatch::from_word(Some(0x8877_6655))
         );
-        assert_eq!(migrated.dma_bus_value, 0);
+        assert_eq!(migrated.dma_bus_values, [0; 4]);
     }
 
     #[test]
@@ -1980,10 +1980,10 @@ mod dma_execution_tests {
         assert_eq!(gba.sysbus.dma_bus_value(0), 0xa55a_a55a);
 
         let save_state = gba.save_state().expect("save state should encode");
-        gba.sysbus.set_dma_bus_value(0);
+        gba.sysbus.set_dma_bus_value(0, 0);
         gba.restore_state(&save_state)
             .expect("save state should restore");
-        assert_eq!(gba.sysbus.dma_bus_value(), 0xa55a_a55a);
+        assert_eq!(gba.sysbus.dma_bus_value(0), 0xa55a_a55a);
 
         assert!(!gba.io_devs.dmac.is_active());
         assert_eq!(gba.io_devs.dmac.channels[0].ctrl.0 & (1 << 15), 0);
