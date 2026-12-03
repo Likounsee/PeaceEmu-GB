@@ -214,7 +214,12 @@ impl Scheduler {
     }
 
     #[inline]
-    /// Safety - Onyl safe to call when we know the event queue is not empty
+    pub fn peek_next_timestamp(&self) -> Option<usize> {
+        self.events.peek().map(|event| event.time)
+    }
+
+    #[inline]
+    /// Safety - Only safe to call when we know the event queue is not empty.
     pub unsafe fn timestamp_of_next_event_unchecked(&self) -> usize {
         self.events
             .peek()
