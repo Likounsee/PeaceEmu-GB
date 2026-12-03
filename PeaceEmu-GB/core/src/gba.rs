@@ -2762,6 +2762,106 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn timer_fifo_dma_executes_real_arm_nops_before_invalid_io_load() {
+        use crate::iodev::consts::{REG_FIFO_A, REG_SOUNDCNT_X, REG_TM0CNT_L};
+
+        const IWRAM_BASE: u32 = 0x0300_0000;
+        const INVALID_IO: u32 = 0x0400_0ff0;
+        const SOURCE: u32 = 0x0200_0000;
+        const SOURCE_WORD: u32 = 0xfeed_c0de;
+        const ARM_NOP: u32 = 0xe1a0_0000;
+        const LDR_R0_FROM_R2: u32 = 0xe592_0000;
+
+        for nop_count in [4usize, 5] {
+            let mut gba = test_gba();
+            gba.io_devs.sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+            for sample in 0..17 {
+                gba.io_devs.sound.write_fifo(0, sample);
+            }
+            gba.sysbus.store_32(SOURCE, SOURCE_WORD, MemoryAccess::NonSeq);
+
+            // Configure the same Timer0 -> FIFO A DMA request as Hades #4.
+            gba.io_devs.dmac.write_16(1, 0, SOURCE as u16, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(1, 2, (SOURCE >> 16) as u16, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(1, 4, REG_FIFO_A as u16, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(1, 6, (REG_FIFO_A >> 16) as u16, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(
+                1,
+                10,
+                (1 << 15) | (1 << 9) | (3 << 12),
+                &mut gba.scheduler,
+            );
+
+            // Hades marks this routine IWRAM_CODE. Execute real ARM instructions
+            // from IWRAM rather than simulating the PC after an instruction count.
+            for index in 0..nop_count {
+                gba.sysbus.store_32(
+                    IWRAM_BASE + (index as u32 * 4),
+                    ARM_NOP,
+                    MemoryAccess::NonSeq,
+                );
+            }
+            let load_pc = IWRAM_BASE + (nop_count as u32 * 4);
+            gba.sysbus.store_32(load_pc, LDR_R0_FROM_R2, MemoryAccess::NonSeq);
+            gba.cpu.set_reg(0, 0x1357_9bdf);
+            gba.cpu.set_reg(2, INVALID_IO);
+            gba.cpu.pc = IWRAM_BASE;
+            gba.cpu.reload_pipeline32();
+
+            gba.io_devs
+                .timers
+                .handle_write(REG_TM0CNT_L, 0xffff, &mut gba.scheduler);
+            gba.io_devs
+                .timers
+                .write_timer_ctl(0, 1 << 7, &mut gba.scheduler);
+
+            let mut captured_pc = None;
+            let mut first_dma_bus_value = None;
+            let mut invalid_load_result = None;
+            for _ in 0..128 {
+                if gba.cpu.get_next_pc() == load_pc && !gba.io_devs.dmac.is_active() {
+                    gba.single_step();
+                    invalid_load_result = Some(gba.cpu.get_reg(0));
+                    break;
+                }
+
+                let next_event = gba.scheduler.peek_next_timestamp().unwrap();
+                gba.single_step();
+                if gba.scheduler.timestamp() >= next_event {
+                    gba.handle_events();
+                }
+
+                if captured_pc.is_none() {
+                    captured_pc = gba.sysbus.dma_start_pc();
+                }
+                if first_dma_bus_value.is_none()
+                    && gba.sysbus.dma_shared_bus_value() == SOURCE_WORD
+                {
+                    first_dma_bus_value = Some(gba.sysbus.dma_shared_bus_value());
+                }
+            }
+
+            assert!(
+                captured_pc.is_some(),
+                "Timer0 FIFO request never captured a DMA start PC (NOP count {nop_count})"
+            );
+            assert_eq!(
+                first_dma_bus_value,
+                Some(SOURCE_WORD),
+                "FIFO DMA never transferred its source word (NOP count {nop_count})"
+            );
+            assert!(
+                invalid_load_result.is_some(),
+                "CPU did not execute the invalid I/O load after {nop_count} NOPs"
+            );
+
+            // Keep the measurements visible in the assertion context while
+            // deliberately not asserting an unverified hardware open-bus value.
+            assert_eq!(gba.cpu.get_next_pc(), load_pc + 4);
+        }
+    }
+
+    #[test]
     fn timer_fifo_dma_start_pc_tracks_dispatch_pc_after_four_or_five_instruction_advance() {
         use crate::iodev::consts::{REG_FIFO_A, REG_SOUNDCNT_X, REG_TM0CNT_L};
 
