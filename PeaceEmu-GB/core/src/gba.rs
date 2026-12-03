@@ -193,16 +193,6 @@ fn decode_save_state(
                 )),
                 Err(_) => {
                     match bincode::serde::borrow_decode_from_slice::<Box<SaveStateV1>, _>(
-                bytes, CONFIG,
-            ) {
-                Ok((previous, consumed)) if consumed == bytes.len() => {
-                    Ok(Box::new((*previous).into()))
-                }
-                Ok(_) => Err(bincode::error::DecodeError::Other(
-                    "trailing bytes in save state",
-                )),
-                Err(_) => {
-                    match bincode::serde::borrow_decode_from_slice::<Box<SaveStateV0>, _>(
                         bytes, CONFIG,
                     ) {
                         Ok((previous, consumed)) if consumed == bytes.len() => {
@@ -212,23 +202,33 @@ fn decode_save_state(
                             "trailing bytes in save state",
                         )),
                         Err(_) => {
-                            match bincode::serde::borrow_decode_from_slice::<Box<LegacySaveState>, _>(
+                            match bincode::serde::borrow_decode_from_slice::<Box<SaveStateV0>, _>(
                                 bytes, CONFIG,
                             ) {
-                                Ok((legacy, consumed)) if consumed == bytes.len() => {
-                                    Ok(Box::new((*legacy).into()))
+                                Ok((previous, consumed)) if consumed == bytes.len() => {
+                                    Ok(Box::new((*previous).into()))
                                 }
-                                _ => Err(current_error),
+                                Ok(_) => Err(bincode::error::DecodeError::Other(
+                                    "trailing bytes in save state",
+                                )),
+                                Err(_) => {
+                                    match bincode::serde::borrow_decode_from_slice::<Box<LegacySaveState>, _>(
+                                        bytes, CONFIG,
+                                    ) {
+                                        Ok((legacy, consumed)) if consumed == bytes.len() => {
+                                            Ok(Box::new((*legacy).into()))
+                                        }
+                                        _ => Err(current_error),
+                                    }
+                                }
                             }
                         }
-                    }
                     }
                 }
             }
         }
     }
 }
-
 #[derive(Debug, PartialEq)]
 enum BusMaster {
     Dma,
