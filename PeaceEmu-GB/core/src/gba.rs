@@ -650,7 +650,11 @@ mod dma_execution_tests {
     }
 
     fn test_gba_with_eeprom() -> GameBoyAdvance {
-        let mut rom = vec![0; 0x200];
+        test_gba_with_eeprom_rom_size(0x200)
+    }
+
+    fn test_gba_with_eeprom_rom_size(rom_size: usize) -> GameBoyAdvance {
+        let mut rom = vec![0; rom_size.max(0x200)];
         rom[0xa0..0xac].copy_from_slice(b"EEPROM TEST ");
         rom[0xac..0xb0].copy_from_slice(b"EPRM");
         rom[0xb0..0xb2].copy_from_slice(b"01");
@@ -737,6 +741,43 @@ mod dma_execution_tests {
             bits[2 + bit] = ((block >> (13 - bit)) & 1) as u16;
         }
         bits
+    }
+
+    #[test]
+    fn dma3_only_detects_eeprom_inside_large_roms_mapped_window() {
+        use crate::cartridge::{BackupMedia, EEPROM_BASE_ADDR};
+
+        let mut gba = test_gba_with_eeprom_rom_size(16 * 1024 * 1024 + 1);
+        let source = 0x0200_0000;
+        let request = eeprom_read_request(0);
+        for (index, bit) in request.iter().copied().enumerate() {
+            gba.sysbus.store_16(
+                source + index as u32 * 2,
+                bit,
+                MemoryAccess::NonSeq,
+            );
+        }
+
+        // A large ROM occupies the lower part of WS2; this address is not
+        // mapped to EEPROM and must not lock in a guessed chip geometry.
+        run_dma3(&mut gba, source, 0x0d00_0000, request.len() as u16, 1 << 6);
+        assert!(matches!(
+            &gba.sysbus.cartridge.backup,
+            BackupMedia::Eeprom(eeprom) if eeprom.detect
+        ));
+
+        // The final 256 bytes are the actual EEPROM window for ROMs > 16 MiB.
+        run_dma3(
+            &mut gba,
+            source,
+            EEPROM_BASE_ADDR,
+            request.len() as u16,
+            1 << 6,
+        );
+        assert!(matches!(
+            &gba.sysbus.cartridge.backup,
+            BackupMedia::Eeprom(eeprom) if !eeprom.detect
+        ));
     }
 
     #[test]
