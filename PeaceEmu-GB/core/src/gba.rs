@@ -599,7 +599,7 @@ mod dma_execution_tests {
     use crate::cartridge::GamepakBuilder;
     use crate::sound::interface::NullAudio;
     use arm7tdmi::memory::{MemoryAccess, MemoryInterface};
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static NEXT_TEST_SAVE_ID: AtomicUsize = AtomicUsize::new(0);
