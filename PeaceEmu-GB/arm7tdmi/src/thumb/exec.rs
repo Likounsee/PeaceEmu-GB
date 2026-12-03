@@ -289,7 +289,7 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
             (true, false) =>
             /* ldself */
             {
-                let val = self.load_8(addr, NonSeq) as i8 as i32 as u32;
+                let val = self.ldr_sign_byte(addr, NonSeq);
                 self.gpr[rd] = val;
                 self.idle_cycle();
             }
