@@ -357,7 +357,7 @@ impl EepromController {
         }
     }
 
-    pub(crate) fn is_detected(&self) -> bool {
+    pub(crate) fn is_awaiting_size_detection(&self) -> bool {
         self.detect
     }
 
