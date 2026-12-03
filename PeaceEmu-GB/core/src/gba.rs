@@ -1949,4 +1949,39 @@ mod dma_execution_tests {
         assert_eq!(gba.io_devs.haltcnt, HaltState::Running);
         assert_eq!(gba.scheduler.num_pending_events(), pending_events);
     }
+
+    #[test]
+    fn ewram_and_iwram_mirrors_preserve_byte_halfword_and_word_accesses() {
+        let mut gba = test_gba();
+        let access = MemoryAccess::NonSeq;
+
+        // EWRAM is 256 KiB and mirrors throughout its 16 MiB address region.
+        gba.sysbus.store_8(0x0203_ffff, 0xa5, access);
+        assert_eq!(gba.sysbus.load_8(0x0207_ffff, access), 0xa5);
+
+        gba.sysbus.store_16(0x0203_fffe, 0xbeef, access);
+        assert_eq!(gba.sysbus.load_16(0x0207_fffe, access), 0xbeef);
+
+        gba.sysbus.store_32(0x0203_fffc, 0x1234_5678, access);
+        assert_eq!(gba.sysbus.load_32(0x0207_fffc, access), 0x1234_5678);
+
+        // The last aligned word in the 16 MiB EWRAM page aliases the final
+        // word of the physical 256 KiB RAM.
+        gba.sysbus.store_32(0x0203_fffc, 0xcafe_babe, access);
+        assert_eq!(gba.sysbus.load_32(0x02ff_fffc, access), 0xcafe_babe);
+
+        // IWRAM is 32 KiB and follows the same page-wide mirror rule.
+        gba.sysbus.store_8(0x0300_7fff, 0x5a, access);
+        assert_eq!(gba.sysbus.load_8(0x0300_ffff, access), 0x5a);
+
+        gba.sysbus.store_16(0x0300_7ffe, 0xface, access);
+        assert_eq!(gba.sysbus.load_16(0x0300_fffe, access), 0xface);
+
+        gba.sysbus.store_32(0x0300_7ffc, 0x8765_4321, access);
+        assert_eq!(gba.sysbus.load_32(0x0300_fffc, access), 0x8765_4321);
+
+        gba.sysbus.store_32(0x0300_7ffc, 0x0bad_f00d, access);
+        assert_eq!(gba.sysbus.load_32(0x03ff_fffc, access), 0x0bad_f00d);
+    }
+
 }
