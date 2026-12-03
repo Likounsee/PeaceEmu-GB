@@ -10,6 +10,15 @@ use serde::{Deserialize, Serialize};
 const SHIFT_LUT: [usize; 4] = [0, 6, 8, 10];
 const TIMER_CONTROL_WRITABLE_MASK: u16 = 0x00c7;
 
+#[inline]
+fn timer_control_mask(id: usize) -> u16 {
+    if id == 0 {
+        TIMER_CONTROL_WRITABLE_MASK & !(1 << 2)
+    } else {
+        TIMER_CONTROL_WRITABLE_MASK
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Timer {
     // registers
@@ -196,7 +205,7 @@ impl Timers {
     pub fn write_timer_ctl(&mut self, id: usize, value: u16, sched: &mut Scheduler) {
         // TMxCNT_H only implements prescaler, cascade, IRQ and enable bits.
         // Reserved bits always read as zero and must not leak into save states.
-        let new_ctl = TimerCtl(value & TIMER_CONTROL_WRITABLE_MASK);
+        let new_ctl = TimerCtl(value & timer_control_mask(id));
         #[cfg(feature = "debugger")]
         let old_enabled = self.timers[id].ctl.enabled();
         let was_enabled = self.timers[id].ctl.enabled();
@@ -364,10 +373,10 @@ impl Timers {
 
     pub fn handle_read(&mut self, io_addr: u32, sched: &Scheduler) -> u16 {
         match io_addr {
-            REG_TM0CNT_H => self.timers[0].ctl.0 & TIMER_CONTROL_WRITABLE_MASK,
-            REG_TM1CNT_H => self.timers[1].ctl.0 & TIMER_CONTROL_WRITABLE_MASK,
-            REG_TM2CNT_H => self.timers[2].ctl.0 & TIMER_CONTROL_WRITABLE_MASK,
-            REG_TM3CNT_H => self.timers[3].ctl.0 & TIMER_CONTROL_WRITABLE_MASK,
+            REG_TM0CNT_H => self.timers[0].ctl.0 & timer_control_mask(0),
+            REG_TM1CNT_H => self.timers[1].ctl.0 & timer_control_mask(1),
+            REG_TM2CNT_H => self.timers[2].ctl.0 & timer_control_mask(2),
+            REG_TM3CNT_H => self.timers[3].ctl.0 & timer_control_mask(3),
             REG_TM0CNT_L => self.read_timer_data(0, sched),
             REG_TM1CNT_L => self.read_timer_data(1, sched),
             REG_TM2CNT_L => self.read_timer_data(2, sched),
@@ -436,8 +445,9 @@ mod tests {
 
         for (id, register) in control_registers.into_iter().enumerate() {
             timers.write_timer_ctl(id, u16::MAX, &mut sched);
-            assert_eq!(timers[id].ctl.0, TIMER_CONTROL_WRITABLE_MASK);
-            assert_eq!(timers.handle_read(register, &sched), TIMER_CONTROL_WRITABLE_MASK);
+            let expected = timer_control_mask(id);
+            assert_eq!(timers[id].ctl.0, expected);
+            assert_eq!(timers.handle_read(register, &sched), expected);
         }
     }
 
@@ -522,6 +532,7 @@ mod tests {
 
         assert!(timers[0].is_scheduled);
         assert_eq!(timers.running_timers & 1, 1);
+        assert_eq!(timers.handle_read(REG_TM0CNT_H, &sched) & (1 << 2), 0);
     }
 
     #[test]
