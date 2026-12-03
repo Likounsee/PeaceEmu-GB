@@ -788,6 +788,39 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn dma3_detects_eeprom_when_incrementing_destination_enters_mapped_window() {
+        use crate::cartridge::BackupMedia;
+
+        let mut gba = test_gba_with_eeprom();
+        let source = 0x0200_0000;
+        let request = eeprom_read_request(0);
+        for (index, bit) in request.iter().copied().enumerate() {
+            gba.sysbus.store_16(
+                source + index as u32 * 2,
+                bit,
+                MemoryAccess::NonSeq,
+            );
+        }
+
+        // The DMA starts just before WS2. Its final halfword reaches the
+        // EEPROM mapping; detection must use the original 9-unit count and
+        // must not be permanently marked complete by the first out-of-window
+        // units.
+        run_dma3(
+            &mut gba,
+            source,
+            0x0cff_fff0,
+            request.len() as u16,
+            1 << 6,
+        );
+
+        assert!(matches!(
+            &gba.sysbus.cartridge.backup,
+            BackupMedia::Eeprom(eeprom) if !eeprom.is_awaiting_size_detection()
+        ));
+    }
+
+    #[test]
     fn dma3_only_detects_eeprom_inside_large_roms_mapped_window() {
         use crate::cartridge::{BackupMedia, EEPROM_BASE_ADDR};
 
