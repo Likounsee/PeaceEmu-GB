@@ -994,12 +994,20 @@ mod dma_execution_tests {
             flash.write(address, value);
         }
 
-        let mut gba = test_gba_with_flash64k(None);
+        let path = std::env::temp_dir().join(format!(
+            "peaceemu-gba-flash-state-{}.sav",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let mut gba = test_gba_with_flash64k(Some(&path));
         let address = 0x0e00_1234;
+        let save_offset = (address & 0xffff) as usize;
 
         program(&mut gba, address, 0x42);
+        assert_eq!(std::fs::read(&path).unwrap()[save_offset], 0x42);
         let state = gba.save_state().expect("save state should encode");
         program(&mut gba, address, 0x00);
+        assert_eq!(std::fs::read(&path).unwrap()[save_offset], 0x00);
         assert!(matches!(
             &gba.sysbus.cartridge.backup,
             BackupMedia::Flash(flash) if flash.read(address) == 0x00
@@ -1012,6 +1020,8 @@ mod dma_execution_tests {
             &gba.sysbus.cartridge.backup,
             BackupMedia::Flash(flash) if flash.read(address) == 0x42
         ));
+        assert_eq!(std::fs::read(&path).unwrap()[save_offset], 0x42);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
