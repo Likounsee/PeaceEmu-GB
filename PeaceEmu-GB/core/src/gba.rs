@@ -763,7 +763,7 @@ mod dma_execution_tests {
         run_dma3(&mut gba, source, 0x0d00_0000, request.len() as u16, 1 << 6);
         assert!(matches!(
             &gba.sysbus.cartridge.backup,
-            BackupMedia::Eeprom(eeprom) if eeprom.detect
+            BackupMedia::Eeprom(eeprom) if eeprom.is_detected()
         ));
 
         // The final 256 bytes are the actual EEPROM window for ROMs > 16 MiB.
@@ -776,7 +776,7 @@ mod dma_execution_tests {
         );
         assert!(matches!(
             &gba.sysbus.cartridge.backup,
-            BackupMedia::Eeprom(eeprom) if !eeprom.detect
+            BackupMedia::Eeprom(eeprom) if !eeprom.is_detected()
         ));
     }
 
