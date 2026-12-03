@@ -633,6 +633,22 @@ mod dma_execution_tests {
         GameBoyAdvance::new(vec![0; 0x4000].into_boxed_slice(), cartridge, NullAudio::new())
     }
 
+    fn test_gba_with_flash64k() -> GameBoyAdvance {
+        let mut rom = vec![0; 0x200];
+        rom[0xa0..0xac].copy_from_slice(b"FLASH TEST  ");
+        rom[0xac..0xb0].copy_from_slice(b"FLSH");
+        rom[0xb0..0xb2].copy_from_slice(b"01");
+        rom[0xb2] = 0x96;
+        let cartridge = GamepakBuilder::new()
+            .buffer(&rom)
+            .with_flash64k()
+            .without_backup_to_file()
+            .build()
+            .expect("minimal Flash test ROM should load");
+
+        GameBoyAdvance::new(vec![0; 0x4000].into_boxed_slice(), cartridge, NullAudio::new())
+    }
+
     fn test_gba_with_eeprom() -> GameBoyAdvance {
         let mut rom = vec![0; 0x200];
         rom[0xa0..0xac].copy_from_slice(b"EEPROM TEST ");
@@ -911,6 +927,130 @@ mod dma_execution_tests {
         );
         assert_eq!(std::fs::read(&path).unwrap()[save_offset], 0x37);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn save_state_restores_flash64k_contents() {
+        use crate::cartridge::BackupMedia;
+
+        fn program(gba: &mut GameBoyAdvance, address: u32, value: u8) {
+            let BackupMedia::Flash(flash) = &mut gba.sysbus.cartridge.backup else {
+                panic!("test cartridge must use Flash");
+            };
+            flash.write(0x0e00_5555, 0xaa);
+            flash.write(0x0e00_2aaa, 0x55);
+            flash.write(0x0e00_5555, 0xa0);
+            flash.write(address, value);
+        }
+
+        let mut gba = test_gba_with_flash64k();
+        let address = 0x0e00_1234;
+
+        program(&mut gba, address, 0x42);
+        let state = gba.save_state().expect("save state should encode");
+        program(&mut gba, address, 0x00);
+        assert!(matches!(
+            &gba.sysbus.cartridge.backup,
+            BackupMedia::Flash(flash) if flash.read(address) == 0x00
+        ));
+
+        gba.restore_state(&state)
+            .expect("save state should restore");
+
+        assert!(matches!(
+            &gba.sysbus.cartridge.backup,
+            BackupMedia::Flash(flash) if flash.read(address) == 0x42
+        ));
+    }
+
+    #[test]
+    fn save_state_restores_eeprom_contents_after_a_later_dma_write() {
+        use crate::cartridge::{BackupMedia, EEPROM_BASE_ADDR};
+
+        let mut gba = test_gba_with_eeprom();
+        let write_source = 0x0200_0000;
+        let read_request_source = 0x0200_0200;
+        let readback_destination = 0x0200_0400;
+        let block = 2usize;
+        let original = *b"STATE-OK";
+        let changed = *b"STATE-NO";
+
+        let write_request = eeprom_write_request(block, original);
+        for (index, bit) in write_request.iter().copied().enumerate() {
+            gba.sysbus.store_16(
+                write_source + index as u32 * 2,
+                bit,
+                MemoryAccess::NonSeq,
+            );
+        }
+        run_dma3(
+            &mut gba,
+            write_source,
+            EEPROM_BASE_ADDR,
+            write_request.len() as u16,
+            1 << 6,
+        );
+
+        assert!(matches!(
+            &gba.sysbus.cartridge.backup,
+            BackupMedia::Eeprom(_)
+        ));
+        let state = gba.save_state().expect("save state should encode");
+
+        let changed_request = eeprom_write_request(block, changed);
+        for (index, bit) in changed_request.iter().copied().enumerate() {
+            gba.sysbus.store_16(
+                write_source + index as u32 * 2,
+                bit,
+                MemoryAccess::NonSeq,
+            );
+        }
+        run_dma3(
+            &mut gba,
+            write_source,
+            EEPROM_BASE_ADDR,
+            changed_request.len() as u16,
+            1 << 6,
+        );
+
+        gba.restore_state(&state)
+            .expect("save state should restore");
+
+        let read_request = eeprom_read_request(block);
+        for (index, bit) in read_request.iter().copied().enumerate() {
+            gba.sysbus.store_16(
+                read_request_source + index as u32 * 2,
+                bit,
+                MemoryAccess::NonSeq,
+            );
+        }
+        run_dma3(
+            &mut gba,
+            read_request_source,
+            EEPROM_BASE_ADDR,
+            read_request.len() as u16,
+            1 << 6,
+        );
+        run_dma3(
+            &mut gba,
+            EEPROM_BASE_ADDR,
+            readback_destination,
+            68,
+            1 << 8,
+        );
+
+        let mut actual = [0u8; 8];
+        for (byte_index, byte) in actual.iter_mut().enumerate() {
+            for bit in 0..8 {
+                let value = gba.sysbus.load_16(
+                    readback_destination + (4 + byte_index as u32 * 8 + bit) * 2,
+                    MemoryAccess::NonSeq,
+                );
+                *byte = (*byte << 1) | (value as u8 & 1);
+            }
+        }
+
+        assert_eq!(actual, original);
     }
 
     #[test]
