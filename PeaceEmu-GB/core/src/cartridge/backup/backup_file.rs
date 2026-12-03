@@ -18,8 +18,12 @@ pub struct BackupFile {
 
 impl Clone for BackupFile {
     fn clone(&self) -> Self {
-        // Re-open the same save path so the cloned cartridge retains persistent storage.
-        BackupFile::new(self.size, self.path.clone())
+        // Re-open persistent storage, but preserve the exact in-memory snapshot.
+        // In-memory saves have no backing file, so constructing a fresh BackupFile
+        // alone would silently reset all data to the erased (0xff) state.
+        let mut cloned = BackupFile::new(self.size, self.path.clone());
+        cloned.buffer.clone_from(&self.buffer);
+        cloned
     }
 }
 
@@ -222,6 +226,21 @@ mod tests {
         save.write(3, 0x42);
         assert_eq!(save.read(3), 0x42);
         assert_eq!(save.read(16), 0xff);
+    }
+
+    #[test]
+    fn cloning_in_memory_save_preserves_its_contents_and_is_independent() {
+        let mut original = BackupFile::new(16, None);
+        original.write(3, 0x42);
+        original.write(12, 0xA5);
+
+        let mut cloned = original.clone();
+        assert_eq!(cloned.bytes(), original.bytes());
+
+        cloned.write(3, 0x11);
+        assert_eq!(cloned.read(3), 0x11);
+        assert_eq!(original.read(3), 0x42);
+        assert_eq!(original.read(12), 0xA5);
     }
 
     #[test]
