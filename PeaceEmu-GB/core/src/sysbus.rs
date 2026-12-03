@@ -458,7 +458,7 @@ impl SysBus {
         }
 
         let value = self.read_16(addr);
-        self.dma_bus_value = (value as u32) | ((value as u32) << 16);
+        self.set_dma_bus_value(channel_id, (value as u32) | ((value as u32) << 16));
         value
     }
 
