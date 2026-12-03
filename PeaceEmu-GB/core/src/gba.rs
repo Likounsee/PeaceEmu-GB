@@ -51,9 +51,54 @@ struct SaveState {
     iwram: Box<[u8]>,
     interrupt_flags: u16,
     cpu_state: arm7tdmi::SavedCpuState,
-    // Appended with a default so older positional bincode save states still decode.
-    #[serde(default)]
     backup_save_snapshot: Option<Vec<u8>>,
+}
+
+// The previous positional bincode layout ended after cpu_state. Bincode does not
+// treat a missing trailing field as an absent Option, so decode that exact legacy
+// shape separately instead of changing the existing field order.
+#[derive(Serialize, Deserialize)]
+struct LegacySaveState {
+    scheduler: Scheduler,
+    io_devs: IoDevices,
+    cartridge: Cartridge,
+    ewram: Box<[u8]>,
+    iwram: Box<[u8]>,
+    interrupt_flags: u16,
+    cpu_state: arm7tdmi::SavedCpuState,
+}
+
+impl From<LegacySaveState> for SaveState {
+    fn from(legacy: LegacySaveState) -> Self {
+        Self {
+            scheduler: legacy.scheduler,
+            io_devs: legacy.io_devs,
+            cartridge: legacy.cartridge,
+            ewram: legacy.ewram,
+            iwram: legacy.iwram,
+            interrupt_flags: legacy.interrupt_flags,
+            cpu_state: legacy.cpu_state,
+            backup_save_snapshot: None,
+        }
+    }
+}
+
+fn decode_save_state(
+    bytes: &[u8],
+) -> Result<Box<SaveState>, bincode::error::DecodeError> {
+    match bincode::serde::borrow_decode_from_slice::<Box<SaveState>, _>(bytes, CONFIG) {
+        Ok((decoded, _)) => Ok(decoded),
+        Err(current_error) => {
+            match bincode::serde::borrow_decode_from_slice::<Box<LegacySaveState>, _>(
+                bytes, CONFIG,
+            ) {
+                Ok((legacy, consumed)) if consumed == bytes.len() => {
+                    Ok(Box::new((*legacy).into()))
+                }
+                _ => Err(current_error),
+            }
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -139,8 +184,7 @@ impl GameBoyAdvance {
         rom: Box<[u8]>,
         audio_interface: DynAudioInterface,
     ) -> Result<GameBoyAdvance, bincode::error::DecodeError> {
-        let (decoded, _n): (Box<SaveState>, usize) =
-            bincode::serde::borrow_decode_from_slice(savestate, CONFIG)?;
+        let decoded = decode_save_state(savestate)?;
 
         let interrupts = Rc::new(Cell::new(IrqBitmask(decoded.interrupt_flags)));
         let scheduler = decoded.scheduler.make_shared();
@@ -196,8 +240,7 @@ impl GameBoyAdvance {
     }
 
     pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), bincode::error::DecodeError> {
-        let (decoded, _n): (Box<SaveState>, usize) =
-            bincode::serde::borrow_decode_from_slice(bytes, CONFIG)?;
+        let decoded = decode_save_state(bytes)?;
 
         let mut cartridge = decoded.cartridge;
         cartridge.restore_backup_save_snapshot(decoded.backup_save_snapshot);
@@ -763,7 +806,7 @@ mod dma_execution_tests {
         let read_request_source = 0x0200_0300;
         let readback_destination = 0x0200_0500;
         let payload = *b"EEPROM-8";
-        let block = 0x1234usize;
+        let block = 0x0234usize;
 
         let write_request = eeprom_write_request_8k(block, payload);
         for (index, bit) in write_request.iter().copied().enumerate() {
@@ -885,9 +928,7 @@ mod dma_execution_tests {
 
         let mut gba = test_gba_with_sram(None);
         let current = gba.save_state().expect("save state should encode");
-        let (decoded, _): (Box<SaveState>, usize) =
-            bincode::serde::borrow_decode_from_slice(&current, CONFIG)
-                .expect("new save state should decode");
+        let decoded = decode_save_state(&current).expect("new save state should decode");
 
         let legacy = LegacySaveState {
             scheduler: decoded.scheduler.clone(),
