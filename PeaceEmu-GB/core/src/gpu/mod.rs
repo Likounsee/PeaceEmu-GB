@@ -450,19 +450,23 @@ impl Gpu {
     }
 }
 
+#[inline]
+fn vram_offset(addr: Addr) -> u32 {
+    let mut offset = addr & ((VIDEO_RAM_SIZE as u32) - 1);
+    // The 32 KiB region at 0x0601_8000..=0x0601_FFFF mirrors
+    // 0x0601_0000..=0x0601_7FFF on GBA hardware.
+    if offset >= 0x18000 {
+        offset -= 0x8000;
+    }
+    offset
+}
+
 impl BusIO for Gpu {
     fn read_8(&mut self, addr: Addr) -> u8 {
         let page = (addr >> 24) as usize;
         match page {
             PAGE_PALRAM => self.palette_ram.read_8(addr & 0x3ff),
-            PAGE_VRAM => {
-                // complicated
-                let mut ofs = addr & ((VIDEO_RAM_SIZE as u32) - 1);
-                if ofs >= 0x18000 {
-                    ofs -= 0x8000;
-                }
-                self.vram.read_8(ofs)
-            }
+            PAGE_VRAM => self.vram.read_8(vram_offset(addr))
             PAGE_OAM => self.oam.read_8(addr & 0x3ff),
             _ => unreachable!(),
         }
@@ -472,13 +476,7 @@ impl BusIO for Gpu {
         let page = (addr >> 24) as usize;
         match page {
             PAGE_PALRAM => self.palette_ram.write_16(addr & 0x3fe, value),
-            PAGE_VRAM => {
-                let mut ofs = addr & ((VIDEO_RAM_SIZE as u32) - 1);
-                if ofs >= 0x18000 {
-                    ofs -= 0x8000;
-                }
-                self.vram.write_16(ofs, value)
-            }
+            PAGE_VRAM => self.vram.write_16(vram_offset(addr), value)
             PAGE_OAM => self.oam.write_16(addr & 0x3fe, value),
             _ => unreachable!(),
         }
@@ -493,10 +491,7 @@ impl BusIO for Gpu {
         match page {
             PAGE_PALRAM => self.palette_ram.write_16(addr & 0x3fe, expand_value(value)),
             PAGE_VRAM => {
-                let mut ofs = addr & ((VIDEO_RAM_SIZE as u32) - 1);
-                if ofs >= 0x18000 {
-                    ofs -= 0x8000;
-                }
+                let ofs = vram_offset(addr);
                 if ofs < self.vram_obj_tiles_start {
                     self.vram.write_16(ofs & !1, expand_value(value));
                 }
@@ -512,7 +507,7 @@ impl DebugRead for Gpu {
         let page = (addr >> 24) as usize;
         match page {
             PAGE_PALRAM => self.palette_ram.read_8(addr & 0x3ff),
-            PAGE_VRAM => self.vram.read_8(addr & ((VIDEO_RAM_SIZE as u32) - 1)),
+            PAGE_VRAM => self.vram.read_8(vram_offset(addr)),
             PAGE_OAM => self.oam.read_8(addr & 0x3ff),
             _ => unreachable!(),
         }
@@ -559,6 +554,43 @@ mod tests {
                 .iter()
                 .all(|&pixel| pixel == backdrop));
         }
+    }
+
+    #[test]
+    fn video_memory_mirrors_are_consistent_across_bus_and_debug_reads() {
+        let mut sched = Scheduler::new();
+        let mut gpu = Gpu::new(&mut sched, Rc::new(Cell::new(Default::default())));
+
+        // Palette RAM mirrors every 1 KiB throughout its 16 MiB page.
+        gpu.write_16(PALRAM_ADDR + 0x3fe, 0x1234);
+        assert_eq!(gpu.read_8(PALRAM_ADDR + 0x3fe), 0x34);
+        assert_eq!(gpu.read_8(PALRAM_ADDR + 0x0040_03fe), 0x34);
+        assert_eq!(gpu.read_8(PALRAM_ADDR + 0x0040_03ff), 0x12);
+
+        // OAM has the same 1 KiB mirroring; byte writes are ignored.
+        gpu.write_16(OAM_ADDR + 0x3fe, 0x5678);
+        assert_eq!(gpu.read_8(OAM_ADDR + 0x3fe), 0x78);
+        assert_eq!(gpu.read_8(OAM_ADDR + 0x0040_03fe), 0x78);
+        gpu.write_8(OAM_ADDR + 0x3fe, 0xaa);
+        assert_eq!(gpu.read_8(OAM_ADDR + 0x3fe), 0x78);
+
+        // The final 32 KiB of the 128 KiB VRAM aperture mirrors the
+        // physical 32 KiB region at offsets 0x10000..0x17fff.
+        gpu.write_16(VRAM_ADDR + 0x10000, 0x9abc);
+        assert_eq!(gpu.read_8(VRAM_ADDR + 0x18000), 0xbc);
+        assert_eq!(gpu.read_8(VRAM_ADDR + 0x18001), 0x9a);
+        assert_eq!(gpu.read_8(VRAM_ADDR + 0x38000), 0xbc);
+        assert_eq!(gpu.debug_read_8(VRAM_ADDR + 0x18000), 0xbc);
+        assert_eq!(gpu.debug_read_8(VRAM_ADDR + 0x38001), 0x9a);
+
+        // Ordinary VRAM addresses remain distinct, and byte writes retain
+        // the hardware's replicated-byte behavior in BG character memory.
+        gpu.write_16(VRAM_ADDR + 0x7ffe, 0x1357);
+        assert_eq!(gpu.read_8(VRAM_ADDR + 0x7ffe), 0x57);
+        assert_eq!(gpu.read_8(VRAM_ADDR + 0x7fff), 0x13);
+        gpu.write_8(VRAM_ADDR + 0x7ffe, 0xa5);
+        assert_eq!(gpu.read_8(VRAM_ADDR + 0x7ffe), 0xa5);
+        assert_eq!(gpu.read_8(VRAM_ADDR + 0x7fff), 0xa5);
     }
 
     #[test]
