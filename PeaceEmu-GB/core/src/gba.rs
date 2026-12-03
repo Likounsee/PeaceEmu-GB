@@ -739,7 +739,7 @@ mod dma_execution_tests {
         let start = gba.scheduler.timestamp();
         assert_eq!(gba.sysbus.fetch_16(address, MemoryAccess::NonSeq), 0xcdef);
         assert_eq!(gba.scheduler.timestamp() - start, 3);
-        assert_eq!(gba.sysbus.cpu_open_bus_latch(), CpuOpenBusLatch::from_lanes(Some(0xcdef), None));
+        assert_eq!(gba.sysbus.cpu_open_bus_latch(), CpuOpenBusLatch::default());
 
         let start = gba.scheduler.timestamp();
         assert_eq!(gba.sysbus.load_16(address, MemoryAccess::NonSeq), 0xcdef);
@@ -748,7 +748,7 @@ mod dma_execution_tests {
         let start = gba.scheduler.timestamp();
         assert_eq!(gba.sysbus.fetch_32(address, MemoryAccess::NonSeq), 0x89ab_cdef);
         assert_eq!(gba.scheduler.timestamp() - start, 6);
-        assert_eq!(gba.sysbus.cpu_open_bus_latch(), CpuOpenBusLatch::from_word(Some(0xcdef)));
+        assert_eq!(gba.sysbus.cpu_open_bus_latch(), CpuOpenBusLatch::from_word(Some(0x89ab_cdef)));
 
         let start = gba.scheduler.timestamp();
         assert_eq!(gba.sysbus.load_32(address, MemoryAccess::NonSeq), 0x89ab_cdef);
@@ -1646,9 +1646,9 @@ mod dma_execution_tests {
     }
 
     #[test]
-    fn save_state_v1_migrates_without_cpu_data_latch() {
+    fn save_state_v0_migrates_without_cpu_data_latch() {
         #[derive(Serialize)]
-        struct SaveStateV1 {
+        struct SaveStateV0 {
             scheduler: Scheduler,
             io_devs: IoDevices,
             cartridge: Cartridge,
@@ -1663,7 +1663,7 @@ mod dma_execution_tests {
         gba.sysbus.set_cpu_open_bus_latch(CpuOpenBusLatch::from_word(Some(0x8877_6655)));
         let current = gba.save_state().expect("save state should encode");
         let decoded = decode_save_state(&current).expect("current save state should decode");
-        let previous = SaveStateV1 {
+        let previous = SaveStateV0 {
             scheduler: decoded.scheduler.clone(),
             io_devs: decoded.io_devs.clone(),
             cartridge: decoded.cartridge.clone(),
@@ -1679,9 +1679,46 @@ mod dma_execution_tests {
             .expect("previous save-state layout should migrate");
 
         assert_eq!(migrated.cpu_open_bus_latch, CpuOpenBusLatch::default());
+        assert_eq!(migrated.backup_save_snapshot, decoded.backup_save_snapshot);
+    }
+
+    #[test]
+    fn save_state_v1_migrates_the_previous_single_word_latch() {
+        #[derive(Serialize)]
+        struct SaveStateV1 {
+            scheduler: Scheduler,
+            io_devs: IoDevices,
+            cartridge: Cartridge,
+            ewram: Box<[u8]>,
+            iwram: Box<[u8]>,
+            interrupt_flags: u16,
+            cpu_state: arm7tdmi::SavedCpuState,
+            backup_save_snapshot: Option<Vec<u8>>,
+            cpu_data_bus_latch: Option<u32>,
+        }
+
+        let gba = test_gba_with_sram(None);
+        let current = gba.save_state().expect("save state should encode");
+        let decoded = decode_save_state(&current).expect("current save state should decode");
+        let previous = SaveStateV1 {
+            scheduler: decoded.scheduler.clone(),
+            io_devs: decoded.io_devs.clone(),
+            cartridge: decoded.cartridge.clone(),
+            ewram: decoded.ewram.clone(),
+            iwram: decoded.iwram.clone(),
+            interrupt_flags: decoded.interrupt_flags,
+            cpu_state: decoded.cpu_state.clone(),
+            backup_save_snapshot: decoded.backup_save_snapshot.clone(),
+            cpu_data_bus_latch: Some(0x8877_6655),
+        };
+        let previous_bytes = bincode::serde::encode_to_vec(&previous, CONFIG)
+            .expect("single-word save-state layout should encode");
+        let migrated = decode_save_state(&previous_bytes)
+            .expect("single-word save-state layout should migrate");
+
         assert_eq!(
-            migrated.backup_save_snapshot,
-            decoded.backup_save_snapshot
+            migrated.cpu_open_bus_latch,
+            CpuOpenBusLatch::from_word(Some(0x8877_6655))
         );
     }
 
