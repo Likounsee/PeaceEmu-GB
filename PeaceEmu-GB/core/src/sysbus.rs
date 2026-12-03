@@ -95,6 +95,13 @@ fn dma_source_uses_open_bus(channel_id: usize, addr: Addr) -> bool {
     !(internal_memory || accessible_gamepak_rom)
 }
 
+/// Unmapped I/O reads on the DMA source bus expose the CPU's prefetched
+/// instruction value. Other inaccessible DMA sources reuse that channel's latch.
+#[inline]
+fn dma_source_uses_cpu_prefetch(addr: Addr) -> bool {
+    (addr >> 24) as usize == PAGE_IOMEM && !is_dma_internal_source_address(addr)
+}
+
 #[inline]
 fn dma_open_bus_halfword(value: u32, addr: Addr) -> u16 {
     (value >> ((addr & 2) * 8)) as u16
@@ -436,6 +443,9 @@ impl SysBus {
     ) -> u16 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
         let gpu = &self.io.gpu;
+        if dma_source_uses_cpu_prefetch(addr) {
+            return self.read_invalid(addr) as u16;
+        }
         if dma_source_uses_open_bus(channel_id, addr)
             || !dma_video_access_allowed(
                 addr,
@@ -471,6 +481,9 @@ impl SysBus {
     ) -> u32 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
         let gpu = &self.io.gpu;
+        if dma_source_uses_cpu_prefetch(addr) {
+            return self.read_invalid(addr);
+        }
         if dma_source_uses_open_bus(channel_id, addr)
             || !dma_video_access_allowed(
                 addr,
@@ -1181,6 +1194,16 @@ mod tests {
                 ));
             }
         }
+    }
+
+    #[test]
+    fn unmapped_io_dma_sources_use_cpu_prefetch_open_bus() {
+        assert!(dma_source_uses_cpu_prefetch(0x0400_0ff0));
+        assert!(dma_source_uses_cpu_prefetch(0x0400_0400));
+        assert!(!dma_source_uses_cpu_prefetch(0x0400_0000));
+        assert!(!dma_source_uses_cpu_prefetch(0x0400_0800));
+        assert!(!dma_source_uses_cpu_prefetch(0x0000_0000));
+        assert!(!dma_source_uses_cpu_prefetch(0x1000_0000));
     }
 
     #[test]
