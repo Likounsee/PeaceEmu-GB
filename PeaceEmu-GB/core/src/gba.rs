@@ -51,6 +51,9 @@ struct SaveState {
     iwram: Box<[u8]>,
     interrupt_flags: u16,
     cpu_state: arm7tdmi::SavedCpuState,
+    // Appended with a default so older positional bincode save states still decode.
+    #[serde(default)]
+    backup_save_snapshot: Option<Vec<u8>>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -143,6 +146,7 @@ impl GameBoyAdvance {
         let scheduler = decoded.scheduler.make_shared();
         let mut io_devs = Shared::new(decoded.io_devs);
         let mut cartridge = decoded.cartridge;
+        cartridge.restore_backup_save_snapshot(decoded.backup_save_snapshot);
         cartridge.set_rom_bytes(rom);
         io_devs.connect_irq(interrupts.clone());
         io_devs.connect_scheduler(scheduler.clone());
@@ -185,6 +189,7 @@ impl GameBoyAdvance {
             ewram: Box::from(self.sysbus.get_ewram()),
             interrupt_flags: self.interrupt_flags.get().value(),
             scheduler: self.scheduler.clone_inner(),
+            backup_save_snapshot: self.sysbus.cartridge.backup_save_snapshot(),
         };
 
         bincode::serde::encode_to_vec(&s, CONFIG)
@@ -194,6 +199,8 @@ impl GameBoyAdvance {
         let (decoded, _n): (Box<SaveState>, usize) =
             bincode::serde::borrow_decode_from_slice(bytes, CONFIG)?;
 
+        let mut cartridge = decoded.cartridge;
+        cartridge.restore_backup_save_snapshot(decoded.backup_save_snapshot);
         self.cpu.restore_state(decoded.cpu_state);
         // The serialized format does not yet carry host frame-phase bookkeeping.
         // Reset it rather than leaking timing from the state that was just replaced.
@@ -211,7 +218,7 @@ impl GameBoyAdvance {
         self.io_devs.connect_irq(self.interrupt_flags.clone());
         self.sysbus.connect_scheduler(self.scheduler.clone());
         self.sysbus.set_io_devices(self.io_devs.clone());
-        self.sysbus.cartridge.update_from(decoded.cartridge);
+        self.sysbus.cartridge.update_from(cartridge);
         self.sysbus.init(self.cpu.weak_ptr());
 
         Ok(())
