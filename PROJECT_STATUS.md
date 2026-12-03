@@ -1,6 +1,6 @@
 # Project Status and Complete File Inventory
 
-**Status snapshot:** 2026-12-02  
+**Status snapshot:** 2026-12-03  
 **Repository:** https://github.com/Likounsee/PeaceEmu-GB  
 **Current direction:** GBA emulation backend for PeaceEmu, with GhostEngine as the production presentation frontend.
 
@@ -17,7 +17,7 @@ This is an estimate against the goal of a reliable, integrated, release-ready Pe
 | Upstream GBA code imported | 100% | RustBoyAdvance-NG CPU, GBA core, GPU/PPU, audio, cartridge and utility crates are present. |
 | Repository cleanup and workspace layout | 90% | Root workspace and build configuration exist; CI and dependency/lockfile policy still need final hardening. |
 | Source attribution and license separation | 85% | PeaceEmu license and upstream MIT license are separate; dependency license audit remains. |
-| Backend build validation | 85% | The frame-timing and cartridge-save code on `main` passed `cargo check --workspace`, `cargo test --workspace` and the debugger-feature check on Ubuntu (run 46932641488, commit `d832f4c`). Cross-platform CI remains outstanding. |
+| Backend build validation | 85% | Recent Windows and Ubuntu CI jobs passed on the save-state/FIFO hardening batch; macOS was cancelled. The latest ARM condition-code changes are awaiting a complete CI run. |
 | Hardware accuracy and compatibility validation | 10% | Imported tests exist, but no complete verified ROM compatibility matrix or hardware-accuracy audit is recorded. |
 | PeaceEmu internal core integration | 0% | Internal handoff and lifecycle still need to be stabilized for PeaceEmu. |
 | GhostEngine integration | 0% | No production integration has been completed. |
@@ -196,7 +196,14 @@ The CI workflow runs:
 2. `cargo test --workspace`
 3. `cargo check -p rustboyadvance-core --features debugger`
 
-The CI run after the documentation fix confirmed that `cargo check --workspace` and `cargo test --workspace` pass, including all 8 existing unit tests. The optional debugger-feature check then exposed two dependencies (`hexdump` and `nom-language`) that are used only by debugger modules but had been removed from the manifest. They have now been restored as optional dependencies and added to the `debugger` feature. The follow-up run is queued: https://github.com/Likounsee/PeaceEmu-GB/actions/runs/46928297998. Do not claim the repository is fully green until that run completes successfully.
+The CI workflow includes workspace compilation, the complete workspace test suite and the optional debugger-feature check. The recent hardening batch added regression coverage for cartridge save snapshots, EEPROM DMA window detection, corrupted Sound FIFO state and all ARM condition-code encodings.
+
+Latest CI observations:
+- Run [47144715687](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47144715687): Windows and Ubuntu succeeded; macOS was cancelled.
+- Run [47182116003](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47182116003), for commit `31a5a57`: still in progress at the last check; Ubuntu and macOS jobs were cancelled when a newer push arrived, while Windows was still running.
+- Run [47182125049](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47182125049), for commit `d5f3301`: pending at the last check.
+
+Do not claim the latest changes are fully validated until the CI run for the current `main` head completes successfully.
 
 Workflow: https://github.com/Likounsee/PeaceEmu-GB/actions
 
