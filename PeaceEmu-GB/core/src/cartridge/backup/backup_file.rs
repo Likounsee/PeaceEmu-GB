@@ -23,6 +23,9 @@ impl Clone for BackupFile {
         // alone would silently reset all data to the erased (0xff) state.
         let mut cloned = BackupFile::new(self.size, self.path.clone());
         cloned.buffer.clone_from(&self.buffer);
+        // Keep the persistent backing file consistent with the cloned snapshot,
+        // including bytes modified through bytes_mut() without an explicit flush.
+        cloned.flush();
         cloned
     }
 }
@@ -257,6 +260,23 @@ mod tests {
         let reopened = BackupFile::new(32, Some(path.clone()));
         assert_eq!(reopened.read(7), 0x5a);
         assert_eq!(fs::metadata(&path).unwrap().len(), 32);
+
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn cloning_persistent_save_flushes_the_exact_in_memory_snapshot() {
+        let path = test_save_path();
+        let _ = fs::remove_file(&path);
+
+        let mut original = BackupFile::new(16, Some(path.clone()));
+        original.bytes_mut()[5] = 0x37;
+
+        let cloned = original.clone();
+        let reopened = BackupFile::new(16, Some(path.clone()));
+
+        assert_eq!(cloned.bytes(), original.bytes());
+        assert_eq!(reopened.read(5), 0x37);
 
         fs::remove_file(path).unwrap();
     }
