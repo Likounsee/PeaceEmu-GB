@@ -599,6 +599,18 @@ mod dma_execution_tests {
     use crate::cartridge::GamepakBuilder;
     use crate::sound::interface::NullAudio;
     use arm7tdmi::memory::{MemoryAccess, MemoryInterface};
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static NEXT_TEST_SAVE_ID: AtomicUsize = AtomicUsize::new(0);
+
+    fn test_save_path(label: &str) -> PathBuf {
+        let id = NEXT_TEST_SAVE_ID.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "peaceemu-gba-{label}-{}-{id}.sav",
+            std::process::id()
+        ))
+    }
 
     fn test_gba() -> GameBoyAdvance {
         let mut rom = vec![0; 0x200];
@@ -776,7 +788,7 @@ mod dma_execution_tests {
         run_dma3(&mut gba, source, 0x0d00_0000, request.len() as u16, 1 << 6);
         assert!(matches!(
             &gba.sysbus.cartridge.backup,
-            BackupMedia::Eeprom(eeprom) if eeprom.is_detected()
+            BackupMedia::Eeprom(eeprom) if eeprom.is_awaiting_size_detection()
         ));
 
         // The final 256 bytes are the actual EEPROM window for ROMs > 16 MiB.
@@ -789,7 +801,7 @@ mod dma_execution_tests {
         );
         assert!(matches!(
             &gba.sysbus.cartridge.backup,
-            BackupMedia::Eeprom(eeprom) if !eeprom.is_detected()
+            BackupMedia::Eeprom(eeprom) if !eeprom.is_awaiting_size_detection()
         ));
     }
 
@@ -820,7 +832,7 @@ mod dma_execution_tests {
         );
         assert!(matches!(
             &gba.sysbus.cartridge.backup,
-            BackupMedia::Eeprom(eeprom) if eeprom.is_detected()
+            BackupMedia::Eeprom(eeprom) if eeprom.is_awaiting_size_detection()
         ));
 
         run_dma3(
@@ -832,7 +844,7 @@ mod dma_execution_tests {
         );
         assert!(matches!(
             &gba.sysbus.cartridge.backup,
-            BackupMedia::Eeprom(eeprom) if eeprom.is_detected()
+            BackupMedia::Eeprom(eeprom) if eeprom.is_awaiting_size_detection()
         ));
     }
 
@@ -1040,10 +1052,7 @@ mod dma_execution_tests {
             flash.write(address, value);
         }
 
-        let path = std::env::temp_dir().join(format!(
-            "peaceemu-gba-flash-state-{}.sav",
-            std::process::id()
-        ));
+        let path = test_save_path("flash-state");
         let _ = std::fs::remove_file(&path);
         let mut gba = test_gba_with_flash64k(Some(&path));
         let address = 0x0e00_1234;
@@ -1074,10 +1083,7 @@ mod dma_execution_tests {
     fn save_state_restores_eeprom_contents_after_a_later_dma_write() {
         use crate::cartridge::{BackupMedia, EEPROM_BASE_ADDR};
 
-        let path = std::env::temp_dir().join(format!(
-            "peaceemu-gba-eeprom-state-{}.sav",
-            std::process::id()
-        ));
+        let path = test_save_path("eeprom-state");
         let _ = std::fs::remove_file(&path);
         let mut gba = test_gba_with_eeprom_save_path(Some(&path));
         let write_source = 0x0200_0000;
