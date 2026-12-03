@@ -52,11 +52,23 @@ struct SaveState {
     interrupt_flags: u16,
     cpu_state: arm7tdmi::SavedCpuState,
     backup_save_snapshot: Option<Vec<u8>>,
+    cpu_data_bus_latch: Option<u32>,
 }
 
-// The previous positional bincode layout ended after cpu_state. Bincode does not
-// treat a missing trailing field as an absent Option, so decode that exact legacy
-// shape separately instead of changing the existing field order.
+// Version immediately before CPU data-latch persistence was added.
+#[derive(Serialize, Deserialize)]
+struct SaveStateV1 {
+    scheduler: Scheduler,
+    io_devs: IoDevices,
+    cartridge: Cartridge,
+    ewram: Box<[u8]>,
+    iwram: Box<[u8]>,
+    interrupt_flags: u16,
+    cpu_state: arm7tdmi::SavedCpuState,
+    backup_save_snapshot: Option<Vec<u8>>,
+}
+
+// The oldest positional layout ended after cpu_state.
 #[derive(Serialize, Deserialize)]
 struct LegacySaveState {
     scheduler: Scheduler,
@@ -66,6 +78,22 @@ struct LegacySaveState {
     iwram: Box<[u8]>,
     interrupt_flags: u16,
     cpu_state: arm7tdmi::SavedCpuState,
+}
+
+impl From<SaveStateV1> for SaveState {
+    fn from(previous: SaveStateV1) -> Self {
+        Self {
+            scheduler: previous.scheduler,
+            io_devs: previous.io_devs,
+            cartridge: previous.cartridge,
+            ewram: previous.ewram,
+            iwram: previous.iwram,
+            interrupt_flags: previous.interrupt_flags,
+            cpu_state: previous.cpu_state,
+            backup_save_snapshot: previous.backup_save_snapshot,
+            cpu_data_bus_latch: None,
+        }
+    }
 }
 
 impl From<LegacySaveState> for SaveState {
@@ -79,6 +107,7 @@ impl From<LegacySaveState> for SaveState {
             interrupt_flags: legacy.interrupt_flags,
             cpu_state: legacy.cpu_state,
             backup_save_snapshot: None,
+            cpu_data_bus_latch: None,
         }
     }
 }
@@ -92,13 +121,25 @@ fn decode_save_state(
             "trailing bytes in save state",
         )),
         Err(current_error) => {
-            match bincode::serde::borrow_decode_from_slice::<Box<LegacySaveState>, _>(
+            match bincode::serde::borrow_decode_from_slice::<Box<SaveStateV1>, _>(
                 bytes, CONFIG,
             ) {
-                Ok((legacy, consumed)) if consumed == bytes.len() => {
-                    Ok(Box::new((*legacy).into()))
+                Ok((previous, consumed)) if consumed == bytes.len() => {
+                    Ok(Box::new((*previous).into()))
                 }
-                _ => Err(current_error),
+                Ok(_) => Err(bincode::error::DecodeError::Other(
+                    "trailing bytes in save state",
+                )),
+                Err(_) => {
+                    match bincode::serde::borrow_decode_from_slice::<Box<LegacySaveState>, _>(
+                        bytes, CONFIG,
+                    ) {
+                        Ok((legacy, consumed)) if consumed == bytes.len() => {
+                            Ok(Box::new((*legacy).into()))
+                        }
+                        _ => Err(current_error),
+                    }
+                }
             }
         }
     }
@@ -188,6 +229,7 @@ impl GameBoyAdvance {
         audio_interface: DynAudioInterface,
     ) -> Result<GameBoyAdvance, bincode::error::DecodeError> {
         let decoded = decode_save_state(savestate)?;
+        let cpu_data_bus_latch = decoded.cpu_data_bus_latch;
 
         let interrupts = Rc::new(Cell::new(IrqBitmask(decoded.interrupt_flags)));
         let scheduler = decoded.scheduler.make_shared();
@@ -205,6 +247,7 @@ impl GameBoyAdvance {
             decoded.ewram,
             decoded.iwram,
         ));
+        sysbus.set_cpu_data_bus_latch(cpu_data_bus_latch);
         let mut arm7tdmi = Box::new(Arm7tdmiCore::from_saved_state(
             sysbus.clone(),
             decoded.cpu_state,
@@ -237,6 +280,7 @@ impl GameBoyAdvance {
             interrupt_flags: self.interrupt_flags.get().value(),
             scheduler: self.scheduler.clone_inner(),
             backup_save_snapshot: self.sysbus.cartridge.backup_save_snapshot(),
+            cpu_data_bus_latch: self.sysbus.cpu_data_bus_latch(),
         };
 
         bincode::serde::encode_to_vec(&s, CONFIG)
@@ -244,6 +288,7 @@ impl GameBoyAdvance {
 
     pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), bincode::error::DecodeError> {
         let decoded = decode_save_state(bytes)?;
+        let cpu_data_bus_latch = decoded.cpu_data_bus_latch;
 
         let mut cartridge = decoded.cartridge;
         cartridge.restore_backup_save_snapshot(decoded.backup_save_snapshot);
@@ -260,6 +305,7 @@ impl GameBoyAdvance {
         self.cpu.set_memory_interface(self.sysbus.clone());
         self.sysbus.set_iwram(decoded.iwram);
         self.sysbus.set_ewram(decoded.ewram);
+        self.sysbus.set_cpu_data_bus_latch(cpu_data_bus_latch);
         // Redistribute shared pointers
         self.io_devs.connect_irq(self.interrupt_flags.clone());
         self.sysbus.connect_scheduler(self.scheduler.clone());
