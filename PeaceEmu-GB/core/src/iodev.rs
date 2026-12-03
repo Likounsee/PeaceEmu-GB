@@ -18,6 +18,9 @@ use serde::{Deserialize, Serialize};
 
 use self::consts::*;
 
+const DEFAULT_EXTENDED_WAITCNT: u32 = 0x0d00_0020;
+fn default_extended_waitcnt() -> u32 { DEFAULT_EXTENDED_WAITCNT }
+
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HaltState {
     Running,
@@ -37,7 +40,9 @@ pub struct IoDevices {
     #[serde(skip)]
     pub keycnt: u16,
     pub post_boot_flag: bool,
-    pub waitcnt: WaitControl, // TODO also implement 4000800
+    pub waitcnt: WaitControl,
+    #[serde(skip, default = "default_extended_waitcnt")]
+    pub extended_waitcnt: u32,
     pub haltcnt: HaltState,
     pub debug: DebugPort,
 
@@ -71,6 +76,7 @@ impl IoDevices {
             keyinput: keypad::KEYINPUT_ALL_RELEASED,
             keycnt: 0,
             waitcnt: WaitControl(0),
+            extended_waitcnt: DEFAULT_EXTENDED_WAITCNT,
             debug: DebugPort::new(),
             scheduler,
             sysbus_ptr: Default::default(),
@@ -97,10 +103,19 @@ impl SchedulerConnect for IoDevices {
     }
 }
 
+#[inline]
+fn io_register_address(addr: Addr) -> Addr {
+    match addr & 0xffff {
+        0x0800 => REG_EXTWAITCNT_LO,
+        0x0802 => REG_EXTWAITCNT_HI,
+        _ => addr + IO_BASE,
+    }
+}
+
 impl BusIO for IoDevices {
     fn read_16(&mut self, addr: Addr) -> u16 {
         let io = self;
-        let io_addr = addr + IO_BASE;
+        let io_addr = io_register_address(addr);
         // if addr > 0x0800 {
         //     return 0;
         // }
@@ -141,6 +156,8 @@ impl BusIO for IoDevices {
             }
 
             REG_WAITCNT => io.waitcnt.0,
+            REG_EXTWAITCNT_LO => io.extended_waitcnt as u16,
+            REG_EXTWAITCNT_HI => (io.extended_waitcnt >> 16) as u16,
 
             REG_POSTFLG => io.post_boot_flag as u16,
             REG_HALTCNT => 0,
@@ -201,10 +218,7 @@ impl BusIO for IoDevices {
 
     fn write_16(&mut self, addr: Addr, value: u16) {
         let io = self;
-        // if addr > 0x0800 {
-        //     return;
-        // }
-        let io_addr = addr + IO_BASE;
+        let io_addr = io_register_address(addr);
 
         macro_rules! write_reference_point {
             (low bg $coord:ident $internal:ident) => {{
@@ -327,6 +341,14 @@ impl BusIO for IoDevices {
             REG_WAITCNT => {
                 io.waitcnt.0 = value;
                 (*io.sysbus_ptr).on_waitcnt_written(io.waitcnt);
+            }
+            REG_EXTWAITCNT_LO => {
+                io.extended_waitcnt = (io.extended_waitcnt & 0xffff_0000) | (value as u32 & 0x002f);
+            }
+            REG_EXTWAITCNT_HI => {
+                io.extended_waitcnt = (io.extended_waitcnt & 0x0000_ffff)
+                    | (((value & 0xff00) as u32) << 16);
+                (*io.sysbus_ptr).on_extended_waitcnt_written(io.extended_waitcnt);
             }
 
             REG_POSTFLG => io.post_boot_flag = value != 0,
@@ -515,6 +537,8 @@ pub mod consts {
     pub const REG_IME: Addr = 0x0400_0208;          //  2    R/W    Interrupt Master Enable Register
     pub const REG_POSTFLG: Addr = 0x0400_0300;      //  1    R/W    Undocumented - Post Boot Flag
     pub const REG_HALTCNT: Addr = 0x0400_0301;      //  1    W      Undocumented - Power Down Control
+    pub const REG_EXTWAITCNT_LO: Addr = 0x0400_0800;
+    pub const REG_EXTWAITCNT_HI: Addr = 0x0400_0802;
 
     pub const REG_DEBUG_STRING: Addr = 0x04FF_F600;
     pub const REG_DEBUG_FLAGS: Addr = 0x04FF_F700;
@@ -627,6 +651,8 @@ pub fn io_reg_string(addr: u32) -> &'static str {
         REG_IME => "REG_IME",
         REG_POSTFLG => "REG_POSTFLG",
         REG_HALTCNT => "REG_HALTCNT",
+        REG_EXTWAITCNT_LO => "REG_EXTWAITCNT_LO",
+        REG_EXTWAITCNT_HI => "REG_EXTWAITCNT_HI",
         REG_DEBUG_STRING => "REG_DEBUG_STRING",
         REG_DEBUG_FLAGS => "REG_DEBUG_FLAGS",
         REG_DEBUG_ENABLE => "REG_DEBUG_ENABLE",

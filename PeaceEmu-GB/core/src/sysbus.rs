@@ -103,11 +103,9 @@ fn dma_source_uses_cpu_prefetch(addr: Addr) -> bool {
     (addr >> 24) as usize == PAGE_IOMEM && !is_dma_internal_source_address(addr)
 }
 
-/// The GBA's ordinary I/O register aperture is exactly 1 KiB. The
-/// undocumented mGBA debug port is separately decoded at 0x04000800.
-/// An access wholly outside both decoded regions is unused memory and
-/// must follow the CPU open-bus path, not IoDevices' unimplemented-zero
-/// fallback.
+/// The GBA's ordinary I/O register aperture is exactly 1 KiB. The extended
+/// WRAM wait-state register is mirrored every 64 KiB at offsets ending in
+/// 0x0800..=0x0803; mGBA's debug port is separately decoded at 0x04FF_F600..=0x04FF_F781.
 #[inline]
 fn io_read_access_is_mapped(offset: Addr, width: MemoryAccessWidth) -> bool {
     let byte_count = match width {
@@ -120,7 +118,7 @@ fn io_read_access_is_mapped(offset: Addr, width: MemoryAccessWidth) -> bool {
 
     (first_register..=last_register).step_by(2).all(|register| {
         register <= 0x03fe
-            || (0x0800..=0x0802).contains(&register)
+            || matches!(register & 0xffff, 0x0800 | 0x0802)
             || DebugPort::is_debug_access(IOMEM_ADDR + register)
     })
 }
@@ -359,6 +357,16 @@ impl CycleLookupTables {
         self.s_cycles32[PAGE_PALRAM] = 2;
         self.n_cycles16[PAGE_PALRAM] = 1;
         self.s_cycles16[PAGE_PALRAM] = 1;
+    }
+
+    pub fn update_extended_waitcnt(&mut self, value: u32) {
+        let wait_states = 15 - ((value >> 24) & 0x0f) as usize;
+        if wait_states == 0 { return; }
+        let halfword_cycles = wait_states + 1;
+        self.n_cycles16[PAGE_EWRAM] = halfword_cycles;
+        self.s_cycles16[PAGE_EWRAM] = halfword_cycles;
+        self.n_cycles32[PAGE_EWRAM] = halfword_cycles * 2;
+        self.s_cycles32[PAGE_EWRAM] = halfword_cycles * 2;
     }
 
     pub fn update_gamepak_waitstates(&mut self, waitcnt: WaitControl) {
@@ -610,6 +618,7 @@ impl SysBus {
         let mut luts = CycleLookupTables::default();
         luts.init();
         luts.update_gamepak_waitstates(io.waitcnt);
+        luts.update_extended_waitcnt(io.extended_waitcnt);
 
         SysBus {
             io,
@@ -789,6 +798,10 @@ impl SysBus {
     pub fn on_waitcnt_written(&mut self, waitcnt: WaitControl) {
         self.cycle_luts.update_gamepak_waitstates(waitcnt);
     }
+
+    pub fn on_extended_waitcnt_written(&mut self, value: u32) {
+        self.cycle_luts.update_extended_waitcnt(value);
+    }
     pub fn idle_cycle(&mut self) {
         self.scheduler.update(1);
     }
@@ -870,11 +883,7 @@ impl BusIO for SysBus {
             EWRAM_ADDR => self.ewram.read_32(addr & 0x3_fffc),
             IWRAM_ADDR => self.iwram.read_32(addr & 0x7ffc),
             IOMEM_ADDR => {
-                let io_offset = if addr & 0xfffc == 0x8000 {
-                    0x800
-                } else {
-                    addr & 0x00fffffc
-                };
+                let io_offset = addr & 0x00ff_ffff;
                 if io_read_access_is_mapped(io_offset, MemoryAccessWidth::MemoryAccess32) {
                     self.io.read_32(io_offset)
                 } else {
@@ -904,11 +913,7 @@ impl BusIO for SysBus {
             EWRAM_ADDR => self.ewram.read_16(addr & 0x3_fffe),
             IWRAM_ADDR => self.iwram.read_16(addr & 0x7ffe),
             IOMEM_ADDR => {
-                let io_offset = if addr & 0xfffe == 0x8000 {
-                    0x800
-                } else {
-                    addr & 0x00fffffe
-                };
+                let io_offset = addr & 0x00ff_ffff;
                 if io_read_access_is_mapped(io_offset, MemoryAccessWidth::MemoryAccess16) {
                     self.io.read_16(io_offset)
                 } else {
@@ -938,11 +943,7 @@ impl BusIO for SysBus {
             EWRAM_ADDR => self.ewram.read_8(addr & 0x3_ffff),
             IWRAM_ADDR => self.iwram.read_8(addr & 0x7fff),
             IOMEM_ADDR => {
-                let io_offset = if addr & 0xffff == 0x8000 {
-                    0x800
-                } else {
-                    addr & 0x00ffffff
-                };
+                let io_offset = addr & 0x00ff_ffff;
                 if io_read_access_is_mapped(io_offset, MemoryAccessWidth::MemoryAccess8) {
                     self.io.read_8(io_offset)
                 } else {
@@ -966,11 +967,7 @@ impl BusIO for SysBus {
             EWRAM_ADDR => self.ewram.write_32(addr & 0x3_fffc, value),
             IWRAM_ADDR => self.iwram.write_32(addr & 0x7ffc, value),
             IOMEM_ADDR => {
-                let addr = if addr & 0xfffc == 0x8000 {
-                    0x800
-                } else {
-                    addr & 0x00fffffc
-                };
+                let addr = addr & 0x00ff_ffff;
                 self.io.write_32(addr, value)
             }
             PALRAM_ADDR | VRAM_ADDR | OAM_ADDR => self.io.gpu.write_32(addr, value),
@@ -991,11 +988,7 @@ impl BusIO for SysBus {
             EWRAM_ADDR => self.ewram.write_16(addr & 0x3_fffe, value),
             IWRAM_ADDR => self.iwram.write_16(addr & 0x7ffe, value),
             IOMEM_ADDR => {
-                let addr = if addr & 0xfffe == 0x8000 {
-                    0x800
-                } else {
-                    addr & 0x00fffffe
-                };
+                let addr = addr & 0x00ff_ffff;
                 self.io.write_16(addr, value)
             }
             PALRAM_ADDR | VRAM_ADDR | OAM_ADDR => self.io.gpu.write_16(addr, value),
@@ -1016,11 +1009,7 @@ impl BusIO for SysBus {
             EWRAM_ADDR => self.ewram.write_8(addr & 0x3_ffff, value),
             IWRAM_ADDR => self.iwram.write_8(addr & 0x7fff, value),
             IOMEM_ADDR => {
-                let addr = if addr & 0xffff == 0x8000 {
-                    0x800
-                } else {
-                    addr & 0x00ffffff
-                };
+                let addr = addr & 0x00ff_ffff;
                 self.io.write_8(addr, value)
             }
             PALRAM_ADDR | VRAM_ADDR | OAM_ADDR => self.io.gpu.write_8(addr, value),
@@ -1042,11 +1031,7 @@ impl DebugRead for SysBus {
             EWRAM_ADDR => self.ewram.debug_read_8(addr & 0x3_ffff),
             IWRAM_ADDR => self.iwram.debug_read_8(addr & 0x7fff),
             IOMEM_ADDR => {
-                let addr = if addr & 0xffff == 0x8000 {
-                    0x800
-                } else {
-                    addr & 0x00ffffff
-                };
+                let addr = addr & 0x00ff_ffff;
                 self.io.debug_read_8(addr)
             }
             PALRAM_ADDR | VRAM_ADDR | OAM_ADDR => self.io.gpu.debug_read_8(addr),
@@ -1190,13 +1175,14 @@ mod tests {
         assert!(io_read_access_is_mapped(0x03fc, MemoryAccessWidth::MemoryAccess32));
         assert!(!io_read_access_is_mapped(0x0400, MemoryAccessWidth::MemoryAccess32));
 
-        // Preserve the undocumented 0x04000800 register and the mGBA
-        // debug port, whose registers live in the 0x04FF_Fxxx mirror.
-        assert!(io_read_access_is_mapped(0x0800, MemoryAccessWidth::MemoryAccess16));
-        assert!(io_read_access_is_mapped(0x0800, MemoryAccessWidth::MemoryAccess32));
+        for mirror in [0x0800, 0x10800, 0xff0800] {
+            assert!(io_read_access_is_mapped(mirror, MemoryAccessWidth::MemoryAccess16));
+            assert!(io_read_access_is_mapped(mirror, MemoryAccessWidth::MemoryAccess32));
+        }
         assert!(io_read_access_is_mapped(0x00ff_f600, MemoryAccessWidth::MemoryAccess16));
         assert!(io_read_access_is_mapped(0x00ff_f700, MemoryAccessWidth::MemoryAccess16));
         assert!(!io_read_access_is_mapped(0x0804, MemoryAccessWidth::MemoryAccess16));
+        assert!(!io_read_access_is_mapped(0x10804, MemoryAccessWidth::MemoryAccess16));
         assert!(!io_read_access_is_mapped(0x0404, MemoryAccessWidth::MemoryAccess16));
         assert!(!io_read_access_is_mapped(0x0904, MemoryAccessWidth::MemoryAccess16));
     }

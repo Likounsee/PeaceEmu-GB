@@ -57,6 +57,16 @@ struct SaveState {
     dma_bus_values: [u32; 4],
     dma_shared_bus_value: u32,
     dma_start_pc: Option<u32>,
+    extended_waitcnt: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SaveStateV6 {
+    scheduler: Scheduler, io_devs: IoDevices, cartridge: Cartridge,
+    ewram: Box<[u8]>, iwram: Box<[u8]>, interrupt_flags: u16,
+    cpu_state: arm7tdmi::SavedCpuState, backup_save_snapshot: Option<Vec<u8>>,
+    cpu_open_bus_latch: CpuOpenBusLatch, iwram_open_bus: u32,
+    dma_bus_values: [u32; 4], dma_shared_bus_value: u32, dma_start_pc: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -152,6 +162,17 @@ struct LegacySaveState {
     cpu_state: arm7tdmi::SavedCpuState,
 }
 
+impl From<SaveStateV6> for SaveState {
+    fn from(p: SaveStateV6) -> Self {
+        Self { scheduler:p.scheduler, io_devs:p.io_devs, cartridge:p.cartridge, ewram:p.ewram,
+            iwram:p.iwram, interrupt_flags:p.interrupt_flags, cpu_state:p.cpu_state,
+            backup_save_snapshot:p.backup_save_snapshot, cpu_open_bus_latch:p.cpu_open_bus_latch,
+            iwram_open_bus:p.iwram_open_bus, dma_bus_values:p.dma_bus_values,
+            dma_shared_bus_value:p.dma_shared_bus_value, dma_start_pc:p.dma_start_pc,
+            extended_waitcnt:0x0d00_0020 }
+    }
+}
+
 impl From<SaveStateV5> for SaveState {
     fn from(previous: SaveStateV5) -> Self {
         Self {
@@ -168,6 +189,7 @@ impl From<SaveStateV5> for SaveState {
             dma_bus_values: previous.dma_bus_values,
             dma_shared_bus_value: previous.dma_shared_bus_value,
             dma_start_pc: previous.dma_start_pc,
+            extended_waitcnt: 0x0d00_0020,
         }
     }
 }
@@ -188,6 +210,7 @@ impl From<SaveStateV4> for SaveState {
             dma_bus_values: previous.dma_bus_values,
             dma_shared_bus_value: 0,
             dma_start_pc: None,
+            extended_waitcnt: 0x0d00_0020,
         }
     }
 }
@@ -210,6 +233,7 @@ impl From<SaveStateV3> for SaveState {
             dma_bus_values: [previous.dma_bus_value; 4],
             dma_shared_bus_value: 0,
             dma_start_pc: None,
+            extended_waitcnt: 0x0d00_0020,
         }
     }
 }
@@ -230,6 +254,7 @@ impl From<SaveStateV2> for SaveState {
             dma_bus_values: [0; 4],
             dma_shared_bus_value: 0,
             dma_start_pc: None,
+            extended_waitcnt: 0x0d00_0020,
         }
     }
 }
@@ -250,6 +275,7 @@ impl From<SaveStateV1> for SaveState {
             dma_bus_values: [0; 4],
             dma_shared_bus_value: 0,
             dma_start_pc: None,
+            extended_waitcnt: 0x0d00_0020,
         }
     }
 }
@@ -270,6 +296,7 @@ impl From<SaveStateV0> for SaveState {
             dma_bus_values: [0; 4],
             dma_shared_bus_value: 0,
             dma_start_pc: None,
+            extended_waitcnt: 0x0d00_0020,
         }
     }
 }
@@ -290,6 +317,7 @@ impl From<LegacySaveState> for SaveState {
             dma_bus_values: [0; 4],
             dma_shared_bus_value: 0,
             dma_start_pc: None,
+            extended_waitcnt: 0x0d00_0020,
         }
     }
 }
@@ -319,6 +347,7 @@ fn decode_save_state(
             "trailing bytes in save state",
         )),
         Err(current_error) => {
+            decode_previous!(SaveStateV6);
             decode_previous!(SaveStateV5);
             decode_previous!(SaveStateV4);
             decode_previous!(SaveStateV3);
@@ -413,7 +442,8 @@ impl GameBoyAdvance {
         rom: Box<[u8]>,
         audio_interface: DynAudioInterface,
     ) -> Result<GameBoyAdvance, bincode::error::DecodeError> {
-        let decoded = decode_save_state(savestate)?;
+        let mut decoded = decode_save_state(savestate)?;
+        decoded.io_devs.extended_waitcnt = decoded.extended_waitcnt;
         let cpu_open_bus_latch = decoded.cpu_open_bus_latch;
         let iwram_open_bus = decoded.iwram_open_bus;
         let dma_bus_values = decoded.dma_bus_values;
@@ -477,13 +507,15 @@ impl GameBoyAdvance {
             dma_bus_values: self.sysbus.dma_bus_values(),
             dma_shared_bus_value: self.sysbus.dma_shared_bus_value(),
             dma_start_pc: self.sysbus.dma_start_pc(),
+            extended_waitcnt: self.io_devs.extended_waitcnt,
         };
 
         bincode::serde::encode_to_vec(&s, CONFIG)
     }
 
     pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), bincode::error::DecodeError> {
-        let decoded = decode_save_state(bytes)?;
+        let mut decoded = decode_save_state(bytes)?;
+        decoded.io_devs.extended_waitcnt = decoded.extended_waitcnt;
         let cpu_open_bus_latch = decoded.cpu_open_bus_latch;
         let iwram_open_bus = decoded.iwram_open_bus;
         let dma_bus_values = decoded.dma_bus_values;
@@ -515,6 +547,7 @@ impl GameBoyAdvance {
         self.sysbus.set_io_devices(self.io_devs.clone());
         self.sysbus.cartridge.update_from(cartridge);
         self.sysbus.init(self.cpu.weak_ptr());
+        self.sysbus.on_extended_waitcnt_written(self.io_devs.extended_waitcnt);
 
         Ok(())
     }
