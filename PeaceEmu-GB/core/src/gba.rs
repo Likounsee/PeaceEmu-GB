@@ -921,7 +921,22 @@ mod dma_execution_tests {
 
         gba.sysbus.dma_store_16(0, base + 2, 0x5566, MemoryAccess::NonSeq);
         assert_eq!(gba.sysbus.iwram_open_bus_value(), 0x5566_aa44);
+
+        // Instruction fetches and CPU data reads update only the addressed
+        // IWRAM lanes; unrelated memory traffic must leave this residue alone.
+        gba.sysbus.set_iwram_open_bus_value(0xdead_beef);
+        assert_eq!(gba.sysbus.fetch_16(base + 2, MemoryAccess::NonSeq), 0x5566);
+        assert_eq!(gba.sysbus.iwram_open_bus_value(), 0x5566_beef);
+        assert_eq!(gba.sysbus.load_8(base + 1, MemoryAccess::NonSeq), 0xaa);
+        assert_eq!(gba.sysbus.iwram_open_bus_value(), 0x5566_aaef);
+        assert_eq!(gba.sysbus.load_16(base, MemoryAccess::NonSeq), 0xaa44);
+        assert_eq!(gba.sysbus.iwram_open_bus_value(), 0x5566_aa44);
         assert_eq!(gba.sysbus.load_32(base, MemoryAccess::NonSeq), 0x5566_aa44);
+        assert_eq!(gba.sysbus.iwram_open_bus_value(), 0x5566_aa44);
+
+        gba.sysbus.set_iwram_open_bus_value(0xdead_beef);
+        gba.sysbus.store_32(0x0200_0000, 0x1234_5678, MemoryAccess::NonSeq);
+        assert_eq!(gba.sysbus.iwram_open_bus_value(), 0xdead_beef);
     }
 
     #[test]
