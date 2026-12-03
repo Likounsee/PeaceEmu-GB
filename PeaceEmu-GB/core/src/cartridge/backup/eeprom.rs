@@ -357,6 +357,14 @@ impl EepromController {
         }
     }
 
+    pub(crate) fn save_snapshot(&self) -> Vec<u8> {
+        self.chip.borrow().memory.bytes().to_vec()
+    }
+
+    pub(crate) fn restore_snapshot(&mut self, snapshot: &[u8]) -> bool {
+        self.chip.borrow_mut().memory.restore_snapshot(snapshot)
+    }
+
     pub fn write_half(&mut self, address: u32, value: u16) {
         if self.detect {
             // The serial address width is not known until DMA3 identifies it.
