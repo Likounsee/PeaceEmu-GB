@@ -561,6 +561,7 @@ mod instruction_fetch_tests {
     struct CountingMemory {
         data_reads: Rc<Cell<usize>>,
         instruction_fetches: Rc<Cell<usize>>,
+        open_bus_latch: Rc<Cell<Option<u32>>>,
     }
 
     impl MemoryInterface for CountingMemory {
@@ -591,6 +592,10 @@ mod instruction_fetch_tests {
             0x89ab_cdef
         }
 
+        fn update_open_bus_latch(&mut self, value: u32) {
+            self.open_bus_latch.set(Some(value));
+        }
+
         fn store_8(&mut self, _addr: u32, _value: u8, _access: MemoryAccess) {}
         fn store_16(&mut self, _addr: u32, _value: u16, _access: MemoryAccess) {}
         fn store_32(&mut self, _addr: u32, _value: u32, _access: MemoryAccess) {}
@@ -617,9 +622,11 @@ mod instruction_fetch_tests {
     fn pipeline_fetches_are_distinct_from_cpu_data_reads() {
         let data_reads = Rc::new(Cell::new(0));
         let instruction_fetches = Rc::new(Cell::new(0));
+        let open_bus_latch = Rc::new(Cell::new(None));
         let bus = Shared::new(CountingMemory {
             data_reads: data_reads.clone(),
             instruction_fetches: instruction_fetches.clone(),
+            open_bus_latch: open_bus_latch.clone(),
         });
         let mut cpu = Arm7tdmiCore::new(bus);
 
@@ -639,6 +646,13 @@ mod instruction_fetch_tests {
             0x1234_5678
         );
         assert_eq!(data_reads.get(), 2);
+        assert_eq!(instruction_fetches.get(), 4);
+
+        // A misaligned LDR updates the latch with the CPU-visible rotated word,
+        // not the raw aligned value returned by the memory bus.
+        assert_eq!(cpu.ldr_word(0x101, NonSeq), 0x7812_3456);
+        assert_eq!(open_bus_latch.get(), Some(0x7812_3456));
+        assert_eq!(data_reads.get(), 3);
         assert_eq!(instruction_fetches.get(), 4);
     }
 }
