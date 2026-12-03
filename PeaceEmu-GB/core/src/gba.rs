@@ -660,7 +660,10 @@ mod dma_execution_tests {
         test_gba_with_eeprom_rom_size(0x200, save_path)
     }
 
-    fn test_gba_with_eeprom_rom_size(rom_size: usize, save_path: Option<&std::path::Path>) -> GameBoyAdvance {
+    fn test_gba_with_eeprom_rom_size(
+        rom_size: usize,
+        save_path: Option<&std::path::Path>,
+    ) -> GameBoyAdvance {
         let mut rom = vec![0; rom_size.max(0x200)];
         rom[0xa0..0xac].copy_from_slice(b"EEPROM TEST ");
         rom[0xac..0xb0].copy_from_slice(b"EPRM");
