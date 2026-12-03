@@ -87,3 +87,12 @@ A separate, real mismatch remains for **immediate-start DMA**: mGBA calls `GBADM
 **Extended WRAM wait-state register:** The 32-bit register at `0x04000800` is decoded and mirrored every 64 KiB. Its upper wait-state nibble updates EWRAM halfword/word cycle costs (default `0xD` remains 3/6 cycles). Encoding `0xF` is a hardware lock-up setting; this implementation retains the previous finite timing rather than overflowing the scheduler. The register is stored outside the serialized `IoDevices` layout and added to the current save-state envelope; the immediately previous format migrates with hardware default `0x0D000020`. **Still incomplete:** WRAM disable/swap behavior and undocumented bits are not implemented.
 
 References: [GBATEK — GBA System Control](https://mgba-emu.github.io/gbatek/#gba-system-control); [mGBA I/O implementation](https://github.com/mgba-emu/mgba/blob/master/src/gba/io.c).
+
+
+## Additional work — extended WRAM wait-state register
+
+The register at `0x04000800` is a 32-bit I/O register mirrored at offsets ending in `0x0800` every 64 KiB across the I/O address region. PeaceEmu now decodes both halfwords, retains documented writable bits, and applies the upper wait-state nibble to EWRAM cycle tables. The hardware default `0x0D000020` preserves the existing 3-cycle halfword / 6-cycle word EWRAM timing; `0x0E000020` selects 2/4 cycles. The `0xF` encoding is documented as a lock-up setting; until the scheduler can represent a bus lock, the implementation retains the previous finite timing rather than overflowing cycle arithmetic.
+
+The extended register value is kept out of the serialized `IoDevices` layout and appended to the current save-state envelope. The previous current layout is decoded as `SaveStateV6` and migrates with hardware default `0x0D000020`. Regression coverage exercises the base address, 64 KiB mirrors, EWRAM cycle changes, lock-up fallback and save-state round trip.
+
+**Known incomplete behavior:** bits controlling WRAM disable/swap and undocumented bits are not implemented. This register work is partial and does not close the Phase 1 memory-map audit.

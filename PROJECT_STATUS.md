@@ -35,11 +35,11 @@ Latest work on `main`:
 - Added 8-, 16- and 32-bit I/O boundary tests and retained the real-CPU Hades timer/FIFO fixture.
 - DMA shared-bus residue is still not exposed to CPU reads: the Hades timing discrepancy is unresolved, so no hardware behavior is being guessed.
 - WRAM disable/swap behavior for the extended memory-control register remains an open audit item.
+- WRAM disable/swap behavior for the extended memory-control register remains an open audit item.
 
 Validation:
-- Code commit `1ec796f`: Ubuntu workspace check, workspace tests and debugger-feature check passed in CI run [47215401948](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47215401948).
-- Windows and macOS jobs were not complete at the latest status check.
-- Current `main` head: `ec038b4` (documentation-only clarification on top of the tested code).
+- Code commit `b06455f`: Ubuntu workspace check, workspace tests and debugger-feature check passed in CI run [47216736816](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47216736816). Windows and macOS jobs were still running at the latest status check.
+- Current `main` head: `b06455f` (extended WRAM wait-state register decode, cycle timing and save-state coverage).
 - No open pull requests or issues; development continues directly on `main`.
 
 
