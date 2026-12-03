@@ -2833,6 +2833,14 @@ mod dma_execution_tests {
 
                 if captured_pc.is_none() {
                     captured_pc = gba.sysbus.dma_start_pc();
+                    if captured_pc.is_some() {
+                        // Isolate the first timer-triggered FIFO request so the
+                        // continuously reloading timer cannot starve the CPU
+                        // while this fixture executes the remaining NOPs.
+                        gba.io_devs
+                            .timers
+                            .write_timer_ctl(0, 0, &mut gba.scheduler);
+                    }
                 }
                 if first_dma_bus_value.is_none()
                     && gba.sysbus.dma_shared_bus_value() == SOURCE_WORD
