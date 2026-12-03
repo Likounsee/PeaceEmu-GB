@@ -466,7 +466,7 @@ impl BusIO for Gpu {
         let page = (addr >> 24) as usize;
         match page {
             PAGE_PALRAM => self.palette_ram.read_8(addr & 0x3ff),
-            PAGE_VRAM => self.vram.read_8(vram_offset(addr))
+            PAGE_VRAM => self.vram.read_8(vram_offset(addr)),
             PAGE_OAM => self.oam.read_8(addr & 0x3ff),
             _ => unreachable!(),
         }
@@ -476,7 +476,7 @@ impl BusIO for Gpu {
         let page = (addr >> 24) as usize;
         match page {
             PAGE_PALRAM => self.palette_ram.write_16(addr & 0x3fe, value),
-            PAGE_VRAM => self.vram.write_16(vram_offset(addr), value)
+            PAGE_VRAM => self.vram.write_16(vram_offset(addr), value),
             PAGE_OAM => self.oam.write_16(addr & 0x3fe, value),
             _ => unreachable!(),
         }
