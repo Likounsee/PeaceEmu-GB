@@ -954,17 +954,17 @@ mod dma_execution_tests {
         gba.sysbus.store_16(0x0200_0002, 0x5678, MemoryAccess::NonSeq);
         assert_eq!(gba.scheduler.timestamp() - start, 2);
 
-        // The 0xF encoding locks the WRAM bus on hardware. Until a lock-up
-        // state exists in the scheduler, keep the last valid timing unchanged.
-        gba.sysbus.store_16(0x0400_0802, 0x0f00, MemoryAccess::NonSeq);
+        let bytes = gba.save_state().expect("save state should encode");
+        gba.sysbus.store_16(0x0400_0802, 0x0d00, MemoryAccess::NonSeq);
+        gba.restore_state(&bytes).expect("save state should restore");
+        assert_eq!(gba.sysbus.load_16(0x0400_0802, MemoryAccess::NonSeq), 0x0e00);
         let start = gba.scheduler.timestamp();
         gba.sysbus.store_16(0x0200_0004, 0x9abc, MemoryAccess::NonSeq);
         assert_eq!(gba.scheduler.timestamp() - start, 2);
 
-        let bytes = gba.save_state().expect("save state should encode");
-        gba.sysbus.store_16(0x0400_0802, 0x0d00, MemoryAccess::NonSeq);
-        gba.restore_state(&bytes).expect("save state should restore");
-        assert_eq!(gba.sysbus.load_16(0x0400_0802, MemoryAccess::NonSeq), 0x0f00);
+        // The 0xF encoding locks the WRAM bus on hardware. Until a lock-up
+        // state exists in the scheduler, keep the last valid timing unchanged.
+        gba.sysbus.store_16(0x0400_0802, 0x0f00, MemoryAccess::NonSeq);
         let start = gba.scheduler.timestamp();
         gba.sysbus.store_16(0x0200_0006, 0xdef0, MemoryAccess::NonSeq);
         assert_eq!(gba.scheduler.timestamp() - start, 2);
