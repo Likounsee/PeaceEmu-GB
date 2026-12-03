@@ -595,7 +595,8 @@ impl SysBus {
     }
 }
 
-/// Todo - implement bound checks for EWRAM/IWRAM
+/// EWRAM and IWRAM offsets are masked to their physical capacities, implementing
+/// the hardware mirrors while keeping every backing-slice access in bounds.
 impl BusIO for SysBus {
     #[inline]
     fn read_32(&mut self, addr: Addr) -> u32 {
