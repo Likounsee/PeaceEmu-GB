@@ -1890,6 +1890,15 @@ mod dma_execution_tests {
             gba.sysbus.load_16(destination, MemoryAccess::NonSeq),
             expected
         );
+        // A 16-bit DMA source read drives both halves of the DMA data bus.
+        assert_eq!(gba.sysbus.dma_bus_value(), 0xa55a_a55a);
+
+        let save_state = gba.save_state().expect("save state should encode");
+        gba.sysbus.set_dma_bus_value(0);
+        gba.restore_state(&save_state)
+            .expect("save state should restore");
+        assert_eq!(gba.sysbus.dma_bus_value(), 0xa55a_a55a);
+
         assert!(!gba.io_devs.dmac.is_active());
         assert_eq!(gba.io_devs.dmac.channels[0].ctrl.0 & (1 << 15), 0);
         assert_ne!(gba.interrupt_flags.get().value() & (1 << 8), 0);
