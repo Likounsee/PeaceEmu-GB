@@ -26,6 +26,18 @@ const WAITCNT_WRITABLE_MASK: u16 = 0x5fff;
 fn mask_waitcnt_write(value: u16) -> u16 {
     value & WAITCNT_WRITABLE_MASK
 }
+
+#[inline]
+fn mask_extended_waitcnt_low(value: u16) -> u16 {
+    value & 0x002f
+}
+
+#[inline]
+fn mask_extended_waitcnt_high(value: u16) -> u16 {
+    // Bits 24-27 control EWRAM timing; bits 28-31 are undocumented but
+    // documented as read/write-able by GBATEK. Bits 16-23 are unused.
+    value & 0xff00
+}
 fn default_extended_waitcnt() -> u32 { DEFAULT_EXTENDED_WAITCNT }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -350,11 +362,12 @@ impl BusIO for IoDevices {
                 (*io.sysbus_ptr).on_waitcnt_written(io.waitcnt);
             }
             REG_EXTWAITCNT_LO => {
-                io.extended_waitcnt = (io.extended_waitcnt & 0xffff_0000) | (value as u32 & 0x002f);
+                io.extended_waitcnt =
+                    (io.extended_waitcnt & 0xffff_0000) | mask_extended_waitcnt_low(value) as u32;
             }
             REG_EXTWAITCNT_HI => {
                 io.extended_waitcnt = (io.extended_waitcnt & 0x0000_ffff)
-                    | (((value & 0xff00) as u32) << 16);
+                    | ((mask_extended_waitcnt_high(value) as u32) << 16);
                 (*io.sysbus_ptr).on_extended_waitcnt_written(io.extended_waitcnt);
             }
 
@@ -701,6 +714,18 @@ mod haltcnt_tests {
 
         assert_eq!(io.sound.sample_period(), 64);
         assert_eq!(io.scheduler.get_cycles_to_next_event(), 64);
+    }
+
+    #[test]
+    fn extended_waitcnt_halfword_masks_match_documented_bit_layout() {
+        // Low bits 0-3 and 5 are implemented/read-write; bit 4 and 6-15
+        // are reserved. In the high halfword, bits 8-15 map to register
+        // bits 24-31; bits 0-7 (register bits 16-23) are unused.
+        assert_eq!(mask_extended_waitcnt_low(u16::MAX), 0x002f);
+        assert_eq!(mask_extended_waitcnt_low(0xffff), 0x002f);
+        assert_eq!(mask_extended_waitcnt_high(u16::MAX), 0xff00);
+        assert_eq!(mask_extended_waitcnt_high(0x0f00), 0x0f00);
+        assert_eq!(mask_extended_waitcnt_high(0x00ff), 0);
     }
 
     #[test]
