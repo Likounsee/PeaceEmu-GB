@@ -311,6 +311,15 @@ fn ewram_is_enabled(extended_waitcnt: u32) -> bool {
     extended_waitcnt & (1 << 5) != 0
 }
 
+#[inline]
+fn pc_uses_iwram_open_bus(pc: Addr, extended_waitcnt: u32) -> bool {
+    match (pc >> 24) as usize {
+        PAGE_IWRAM => true,
+        PAGE_EWRAM => !ewram_is_enabled(extended_waitcnt),
+        _ => false,
+    }
+}
+
 /// Read a cycle-table entry without assuming deserialized save-state data has
 /// retained the expected table length. Missing entries use the open-bus
 /// default of one cycle rather than invoking undefined behaviour.
@@ -873,12 +882,17 @@ impl SysBus {
 
                 let decoded = self.arm_core.get_decoded_opcode() as u16; // [$+2]
                 let prefetched = self.arm_core.get_prefetched_opcode() as u16; // [$+4]
+                let pc_page = (self.arm_core.pc >> 24) as usize;
+                let iwram_mapped = pc_uses_iwram_open_bus(
+                    self.arm_core.pc,
+                    self.io.extended_waitcnt,
+                );
                 thumb_open_bus_value(
-                    (self.arm_core.pc >> 24) as usize,
+                    if iwram_mapped { PAGE_IWRAM } else { pc_page },
                     self.arm_core.pc,
                     decoded,
                     prefetched,
-                    if (self.arm_core.pc >> 24) as usize == PAGE_IWRAM {
+                    if iwram_mapped {
                         CpuOpenBusLatch::from_word(Some(self.iwram_open_bus))
                     } else {
                         self.cpu_open_bus_latch
@@ -1212,6 +1226,14 @@ impl DmaNotifer for SysBus {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ewram_mirror_uses_iwram_thumb_open_bus_lanes() {
+        assert!(pc_uses_iwram_open_bus(IWRAM_ADDR + 0x1004, 0x0d00_0020));
+        assert!(pc_uses_iwram_open_bus(EWRAM_ADDR + 0x1004, 0x0d00_0000));
+        assert!(!pc_uses_iwram_open_bus(EWRAM_ADDR + 0x1004, 0x0d00_0020));
+        assert!(!pc_uses_iwram_open_bus(0x0800_1004, 0x0d00_0000));
+    }
+
     #[test]
     fn extended_waitcnt_disables_ewram_and_restores_its_waitstates() {
         let mut tables = CycleLookupTables::default();
