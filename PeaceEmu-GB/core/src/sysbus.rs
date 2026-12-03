@@ -844,17 +844,13 @@ impl MemoryInterface for SysBus {
     #[inline]
     fn fetch_16(&mut self, addr: u32, access: MemoryAccess) -> u16 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
-        let value = self.read_16(addr);
-        self.cpu_data_bus_latch = Some(value as u32);
-        value
+        self.read_16(addr)
     }
 
     #[inline]
     fn fetch_32(&mut self, addr: u32, access: MemoryAccess) -> u32 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
-        let value = self.read_32(addr);
-        self.cpu_data_bus_latch = Some(value);
-        value
+        self.read_32(addr)
     }
 
     #[inline]
@@ -865,13 +861,17 @@ impl MemoryInterface for SysBus {
     #[inline]
     fn load_16(&mut self, addr: u32, access: MemoryAccess) -> u16 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
-        self.read_16(addr)
+        let value = self.read_16(addr);
+        self.cpu_data_bus_latch = Some(value as u32);
+        value
     }
 
     #[inline]
     fn load_32(&mut self, addr: u32, access: MemoryAccess) -> u32 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
-        self.read_32(addr)
+        let value = self.read_32(addr);
+        self.cpu_data_bus_latch = Some(value);
+        value
     }
 
     #[inline]
