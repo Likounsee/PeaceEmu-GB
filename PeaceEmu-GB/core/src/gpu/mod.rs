@@ -591,6 +591,15 @@ mod tests {
         gpu.write_8(VRAM_ADDR + 0x7ffe, 0xa5);
         assert_eq!(gpu.read_8(VRAM_ADDR + 0x7ffe), 0xa5);
         assert_eq!(gpu.read_8(VRAM_ADDR + 0x7fff), 0xa5);
+
+        // OBJ tile memory rejects byte writes, including through its mirror.
+        gpu.vram_obj_tiles_start = 0x10000;
+        gpu.write_16(VRAM_ADDR + 0x10000, 0x2468);
+        gpu.write_8(VRAM_ADDR + 0x10000, 0x5a);
+        gpu.write_8(VRAM_ADDR + 0x18000, 0xc3);
+        assert_eq!(gpu.read_8(VRAM_ADDR + 0x10000), 0x68);
+        assert_eq!(gpu.read_8(VRAM_ADDR + 0x10001), 0x24);
+        assert_eq!(gpu.read_8(VRAM_ADDR + 0x18000), 0x68);
     }
 
     #[test]
