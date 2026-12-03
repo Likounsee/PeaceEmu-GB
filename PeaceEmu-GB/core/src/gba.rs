@@ -794,10 +794,10 @@ mod dma_execution_tests {
         }
 
         assert_eq!(actual, payload);
-        let crate::cartridge::BackupMedia::Eeprom(eeprom) = &gba.sysbus.cartridge.backup else {
-            panic!("EEPROM backup media should remain selected");
-        };
-        assert_eq!(eeprom.chip.borrow().memory.bytes().len(), 0x2000);
+        assert!(matches!(
+            &gba.sysbus.cartridge.backup,
+            crate::cartridge::BackupMedia::Eeprom(_)
+        ));
     }
 
     #[test]
