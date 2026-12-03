@@ -2904,10 +2904,11 @@ mod dma_execution_tests {
                 Some(load_pc + 8),
                 "invalid-load pipeline PC mismatch for {nop_count} NOPs"
             );
-            assert_eq!(
-                invalid_load_result,
-                Some(0),
-                "unmapped I/O currently falls back to zero for {nop_count} NOPs"
+            // Keep the observed CPU result available for diagnostics, but do
+            // not freeze the current zero fallback as expected hardware behavior.
+            assert!(
+                invalid_load_result.is_some(),
+                "invalid I/O load did not produce a CPU result for {nop_count} NOPs"
             );
             assert_eq!(gba.cpu.get_next_pc(), load_pc + 4);
         }
