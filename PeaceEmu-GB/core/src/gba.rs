@@ -664,6 +664,25 @@ mod dma_execution_tests {
         GameBoyAdvance::new(vec![0; 0x4000].into_boxed_slice(), cartridge, NullAudio::new())
     }
 
+    fn test_gba_with_flash128k(save_path: Option<&std::path::Path>) -> GameBoyAdvance {
+        let mut rom = vec![0; 0x200];
+        rom[0xa0..0xac].copy_from_slice(b"FLASH 128K  ");
+        rom[0xac..0xb0].copy_from_slice(b"FL12");
+        rom[0xb0..0xb2].copy_from_slice(b"01");
+        rom[0xb2] = 0x96;
+        let builder = GamepakBuilder::new().buffer(&rom).with_flash128k();
+        let builder = if let Some(path) = save_path {
+            builder.save_path(path)
+        } else {
+            builder.without_backup_to_file()
+        };
+        let cartridge = builder
+            .build()
+            .expect("minimal 128 KiB Flash test ROM should load");
+
+        GameBoyAdvance::new(vec![0; 0x4000].into_boxed_slice(), cartridge, NullAudio::new())
+    }
+
     fn test_gba_with_eeprom() -> GameBoyAdvance {
         test_gba_with_eeprom_save_path(None)
     }
@@ -1064,6 +1083,55 @@ mod dma_execution_tests {
             &gba.sysbus.cartridge.backup,
             BackupMedia::Flash(flash) if flash.read(address) == 0x00
         ));
+
+        gba.restore_state(&state)
+            .expect("save state should restore");
+
+        assert!(matches!(
+            &gba.sysbus.cartridge.backup,
+            BackupMedia::Flash(flash) if flash.read(address) == 0x42
+        ));
+        assert_eq!(std::fs::read(&path).unwrap()[save_offset], 0x42);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn save_state_restores_flash128k_second_bank_to_memory_and_disk() {
+        use crate::cartridge::BackupMedia;
+
+        fn select_bank(gba: &mut GameBoyAdvance, bank: u8) {
+            let BackupMedia::Flash(flash) = &mut gba.sysbus.cartridge.backup else {
+                panic!("test cartridge must use Flash");
+            };
+            flash.write(0x0e00_5555, 0xaa);
+            flash.write(0x0e00_2aaa, 0x55);
+            flash.write(0x0e00_5555, 0xb0);
+            flash.write(0x0e00_0000, bank);
+        }
+
+        fn program(gba: &mut GameBoyAdvance, bank: u8, address: u32, value: u8) {
+            select_bank(gba, bank);
+            let BackupMedia::Flash(flash) = &mut gba.sysbus.cartridge.backup else {
+                unreachable!();
+            };
+            flash.write(0x0e00_5555, 0xaa);
+            flash.write(0x0e00_2aaa, 0x55);
+            flash.write(0x0e00_5555, 0xa0);
+            flash.write(address, value);
+        }
+
+        let path = test_save_path("flash128-state");
+        let _ = std::fs::remove_file(&path);
+        let mut gba = test_gba_with_flash128k(Some(&path));
+        let address = 0x0e00_1234;
+        let save_offset = 0x1_0000 + (address & 0xffff) as usize;
+
+        program(&mut gba, 1, address, 0x42);
+        assert_eq!(std::fs::read(&path).unwrap()[save_offset], 0x42);
+        let state = gba.save_state().expect("save state should encode");
+
+        program(&mut gba, 1, address, 0x00);
+        assert_eq!(std::fs::read(&path).unwrap()[save_offset], 0x00);
 
         gba.restore_state(&state)
             .expect("save state should restore");
