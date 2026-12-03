@@ -197,14 +197,26 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
         value
     }
 
-    /// Helper function for "ldrsh" instruction that handles misaligned addresses
+    /// Helper function for signed byte loads. The bus first exposes the
+    /// zero-extended byte; the CPU-visible signed result then replaces the
+    /// open-bus latch, just as rotated word and halfword loads do.
+    #[inline]
+    pub(super) fn ldr_sign_byte(&mut self, addr: Addr, access: MemoryAccess) -> u32 {
+        let value = self.load_8(addr, access) as i8 as i32 as u32;
+        self.update_open_bus_latch(value);
+        value
+    }
+
+    /// Helper function for "ldrsh" instruction that handles misaligned addresses.
     #[inline]
     pub(super) fn ldr_sign_half(&mut self, addr: Addr, access: MemoryAccess) -> u32 {
-        if addr & 0x1 != 0 {
+        let value = if addr & 0x1 != 0 {
             self.load_8(addr, access) as i8 as i32 as u32
         } else {
             self.load_16(addr, access) as i16 as i32 as u32
-        }
+        };
+        self.update_open_bus_latch(value);
+        value
     }
 }
 
