@@ -153,14 +153,16 @@ impl DmaChannel {
                 || is_eeprom_dma_address(rom_size, self.internal.dst_addr)
             {
                 if let BackupMedia::Eeprom(eeprom) = &mut sb.cartridge.backup {
+                    // Use the latched transfer length, not the remaining count:
+                    // a DMA may enter the EEPROM window after starting outside it.
                     eeprom.on_dma3_transfer(
                         self.internal.src_addr,
                         self.internal.dst_addr,
-                        self.internal.remaining as usize,
+                        self.internal.count as usize,
                     );
                 }
+                self.internal.eeprom_notified = true;
             }
-            self.internal.eeprom_notified = true;
         }
 
         if self.fifo_mode {
