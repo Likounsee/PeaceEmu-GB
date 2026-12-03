@@ -896,7 +896,9 @@ impl MemoryInterface for SysBus {
     #[inline]
     fn fetch_32(&mut self, addr: u32, access: MemoryAccess) -> u32 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
-        self.read_32(addr)
+        let value = self.read_32(addr);
+        self.cpu_open_bus_latch.update_word(value);
+        value
     }
 
     #[inline]
