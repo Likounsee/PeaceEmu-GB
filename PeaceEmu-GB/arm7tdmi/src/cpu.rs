@@ -452,7 +452,7 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
                 self.pipeline[0] = self.pipeline[1];
                 self.pipeline[1] = fetched_now;
                 let cond = ArmCond::from_u8(insn.bit_range(28..32) as u8)
-                    .unwrap_or_else(|| unsafe { std::hint::unreachable_unchecked() });
+                    .unwrap_or(ArmCond::Invalid);
                 if cond != ArmCond::AL && !self.check_arm_cond(cond) {
                     self.advance_arm();
                     self.next_fetch_access = MemoryAccess::NonSeq;
