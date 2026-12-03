@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use self::consts::*;
 
 const DEFAULT_EXTENDED_WAITCNT: u32 = 0x0d00_0020;
+const INTERRUPT_REGISTER_MASK: u16 = 0x3fff;
 fn default_extended_waitcnt() -> u32 { DEFAULT_EXTENDED_WAITCNT }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,8 +139,8 @@ impl BusIO for IoDevices {
             REG_BLDALPHA => io.gpu.bldalpha.read(),
 
             REG_IME => io.intc.interrupt_master_enable as u16,
-            REG_IE => io.intc.interrupt_enable.0,
-            REG_IF => io.intc.interrupt_flags.get().value(),
+            REG_IE => io.intc.interrupt_enable.0 & INTERRUPT_REGISTER_MASK,
+            REG_IF => io.intc.interrupt_flags.get().value() & INTERRUPT_REGISTER_MASK,
 
             REG_TM0CNT_L..=REG_TM3CNT_H => io.timers.handle_read_at_access(
                 io_addr,
@@ -305,9 +306,9 @@ impl BusIO for IoDevices {
             REG_BLDALPHA => io.gpu.bldalpha.write(value),
             REG_BLDY => io.gpu.bldy = cmp::min(value & 0b11111, 16),
 
-            REG_IME => io.intc.interrupt_master_enable = value != 0,
-            REG_IE => io.intc.interrupt_enable.0 = value,
-            REG_IF => io.intc.clear(value),
+            REG_IME => io.intc.interrupt_master_enable = value & 1 != 0,
+            REG_IE => io.intc.interrupt_enable.0 = value & INTERRUPT_REGISTER_MASK,
+            REG_IF => io.intc.clear(value & INTERRUPT_REGISTER_MASK),
 
             REG_TM0CNT_L..=REG_TM3CNT_H => {
                 io.timers.handle_write_at_access(
@@ -702,6 +703,34 @@ mod haltcnt_tests {
         io.write_16(0x0132, 0xffff);
         assert_eq!(io.keycnt, 0xc3ff);
         assert_eq!(io.read_16(0x0132), 0xc3ff);
+    }
+
+    #[test]
+    fn interrupt_registers_mask_reserved_bits_and_honor_ime_bit_zero() {
+        let mut io = test_io_devices();
+        io.write_16(0x0200, u16::MAX);
+        assert_eq!(io.read_16(0x0200), INTERRUPT_REGISTER_MASK);
+
+        crate::interrupt::signal_irq(
+            &io.intc.interrupt_flags,
+            crate::interrupt::Interrupt::Timer0_Overflow,
+        );
+        assert_eq!(io.read_16(0x0202), 1 << 3);
+        assert!(!io.intc.irq_pending());
+
+        // IME only implements bit 0; reserved bits must not enable IRQs.
+        io.write_16(0x0208, 0x0002);
+        assert_eq!(io.read_16(0x0208), 0);
+        assert!(!io.intc.irq_pending());
+
+        io.write_16(0x0208, 0x8001);
+        assert_eq!(io.read_16(0x0208), 1);
+        assert!(io.intc.irq_pending());
+
+        // IF is write-one-to-clear, with only the 14 defined IRQ bits decoded.
+        io.write_16(0x0202, u16::MAX);
+        assert_eq!(io.read_16(0x0202), 0);
+        assert!(!io.intc.irq_pending());
     }
 
     #[test]

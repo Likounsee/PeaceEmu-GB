@@ -101,3 +101,10 @@ The extended register value is kept out of the serialized `IoDevices` layout and
 ## Timer register read/write masks
 
 The `TMxCNT_H` control registers now mask reserved bits on writes and reads. Timers 1–3 retain bits 0–2 and 6–7 (`0x00C7`); Timer 0 retains only bits 0–1 and 6–7 (`0x00C3`) because count-up/cascade mode is explicitly unused on TM0. This also prevents stale reserved-bit values in legacy save states from leaking through register reads. Regression coverage writes all bits to all four timer controls and checks the per-timer masks. This closes a register-level correctness gap; it does not change timer scheduling or overflow timing. Reference: [GBATEK — GBA Timers](https://mgba-emu.github.io/gbatek/#gba-timers).
+
+
+## Interrupt control register masks
+
+The interrupt I/O register decoder now enforces the hardware bit layout: `IE` and `IF` expose only IRQ bits 0–13 (`0x3FFF`), and `IME` responds only to bit 0. Previously, any nonzero value written to IME enabled master interrupts, and reserved IE bits could be retained and read back. Regression coverage verifies reserved-bit masking, IF write-one-to-clear behavior, and that writing `0x0002` to IME does not enable IRQs while `0x8001` enables only bit 0. This is a register-level fix and does not change interrupt scheduling or exception entry.
+
+Reference: [GBATEK — Interrupt Control](https://mgba-emu.github.io/gbatek/#gba-interrupt-control).
