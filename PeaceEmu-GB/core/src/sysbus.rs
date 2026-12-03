@@ -170,6 +170,39 @@ fn dma_video_access_allowed(
     }
 }
 
+/// Reconstruct the Thumb open-bus word from the two instructions currently
+/// represented by the CPU pipeline.
+///
+/// r15 is the next-fetch PC (the executing instruction is at r15 - 4).
+/// The BIOS/OAM aligned case needs [$+6], which this two-slot pipeline does
+/// not expose; the returned value there is intentionally only a fallback.
+/// IWRAM's OldLO/OldHI can also be overwritten by a preceding data load.
+#[inline]
+fn thumb_open_bus_value(page: usize, r15: Addr, decoded: u16, prefetched: u16) -> u32 {
+    let mut value = prefetched as u32;
+    match page {
+        PAGE_BIOS | PAGE_OAM => {
+            // Non-aligned BIOS/OAM matches [$+2] in LSW and [$+4] in MSW.
+            // For aligned instructions GBATEK requires [$+4]/[$+6]; [$+6]
+            // is not available in the current CPU pipeline representation.
+            value <<= 16;
+            value |= decoded as u32;
+        }
+        PAGE_IWRAM => {
+            if r15 & 3 == 0 {
+                // LSW = [$+4], MSW = OldHI (normally [$+2]).
+                value |= (decoded as u32) << 16;
+            } else {
+                // LSW = OldLO (normally [$+2]), MSW = [$+4].
+                value <<= 16;
+                value |= decoded as u32;
+            }
+        }
+        _ => value |= value << 16,
+    }
+    value
+}
+
 #[inline]
 fn sram_access_cycles(byte_cycles: usize, width: MemoryAccessWidth) -> usize {
     byte_cycles
@@ -565,30 +598,14 @@ impl SysBus {
                 // For THUMB code the result consists of two 16bit fragments and depends on the address area
                 // and alignment where the opcode was stored.
 
-                let decoded = self.arm_core.get_decoded_opcode() & 0xffff; // [$+2]
-                let prefetched = self.arm_core.get_prefetched_opcode() & 0xffff; // [$+4]
-                let r15 = self.arm_core.pc;
-                let mut value = prefetched;
-                match (r15 >> 24) as usize {
-                    PAGE_BIOS | PAGE_OAM => {
-                        // TODO this is probably wrong, according to GBATEK, we should be using $+6 here but it isn't prefetched yet.
-                        value <<= 16;
-                        value |= decoded;
-                    }
-                    PAGE_IWRAM => {
-                        // OldLO=[$+2], OldHI=[$+2]
-                        if r15 & 3 == 0 {
-                            // LSW = [$+4], MSW = OldHI   ;for opcodes at 4-byte aligned locations
-                            value |= decoded << 16;
-                        } else {
-                            // LSW = OldLO, MSW = [$+4]   ;for opcodes at non-4-byte aligned locations
-                            value <<= 16;
-                            value |= decoded;
-                        }
-                    }
-                    _ => value |= value << 16,
-                }
-                value
+                let decoded = self.arm_core.get_decoded_opcode() as u16; // [$+2]
+                let prefetched = self.arm_core.get_prefetched_opcode() as u16; // [$+4]
+                thumb_open_bus_value(
+                    (self.arm_core.pc >> 24) as usize,
+                    self.arm_core.pc,
+                    decoded,
+                    prefetched,
+                )
             }
         };
         value >> ((addr & 3) << 3)
@@ -856,6 +873,55 @@ mod tests {
 
 
     use super::*;
+
+    #[test]
+    fn thumb_open_bus_reconstructs_iwram_alignment_fragments() {
+        let decoded = 0x2211;
+        let prefetched = 0x4433;
+
+        // Aligned executing instruction: [$+4] in LSW, OldHI in MSW.
+        assert_eq!(
+            thumb_open_bus_value(PAGE_IWRAM, IWRAM_ADDR + 0x1004, decoded, prefetched),
+            0x2211_4433
+        );
+
+        // Non-aligned executing instruction: OldLO in LSW, [$+4] in MSW.
+        assert_eq!(
+            thumb_open_bus_value(PAGE_IWRAM, IWRAM_ADDR + 0x1006, decoded, prefetched),
+            0x4433_2211
+        );
+    }
+
+    #[test]
+    fn thumb_open_bus_uses_prefetch_pair_for_main_memory_regions() {
+        let decoded = 0x2211;
+        let prefetched = 0x4433;
+        let expected = 0x4433_4433;
+
+        for page in [PAGE_EWRAM, PAGE_PALRAM, PAGE_VRAM, PAGE_GAMEPAK_WS0] {
+            assert_eq!(
+                thumb_open_bus_value(page, (page as u32) << 24, decoded, prefetched),
+                expected,
+                "page={page:#x}"
+            );
+        }
+    }
+
+    #[test]
+    fn thumb_open_bus_bios_oam_fallback_preserves_available_non_aligned_fragments() {
+        let decoded = 0x2211;
+        let prefetched = 0x4433;
+        let expected = 0x4433_2211;
+
+        for page in [PAGE_BIOS, PAGE_OAM] {
+            // r15 points four bytes beyond the executing instruction.
+            assert_eq!(
+                thumb_open_bus_value(page, ((page as u32) << 24) + 0x1006, decoded, prefetched),
+                expected,
+                "page={page:#x}"
+            );
+        }
+    }
 
     #[test]
     fn dma_register_readback_matches_hardware_access_modes() {
