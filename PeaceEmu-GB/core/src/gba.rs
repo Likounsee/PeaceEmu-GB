@@ -2058,23 +2058,22 @@ mod dma_execution_tests {
             run_dma(channel, source, destination);
         }
 
-        for (channel, expected) in values.iter().copied().enumerate() {
-            assert_eq!(gba.sysbus.dma_bus_value(channel), expected);
-        }
-
         // An unavailable BIOS source must reuse the requesting channel's
         // value, even after every other channel has transferred data.
-        for (channel, expected) in values.iter().copied().enumerate() {
+        for (channel, _) in values.iter().enumerate() {
             let destination = result_base + channel as u32 * 4;
             run_dma(channel, 0x0000_0000, destination);
+        }
+
+        // Inspect results only after the final closure call so the DMA helper
+        // no longer holds its mutable borrow of the GBA instance.
+        for (channel, expected) in values.iter().copied().enumerate() {
+            let destination = result_base + channel as u32 * 4;
             assert_eq!(
                 gba.sysbus.load_32(destination, MemoryAccess::NonSeq),
                 expected,
                 "DMA{channel} reused another channel's open-bus value"
             );
-        }
-
-        for (channel, expected) in values.iter().copied().enumerate() {
             assert_eq!(gba.sysbus.dma_bus_value(channel), expected);
         }
     }
