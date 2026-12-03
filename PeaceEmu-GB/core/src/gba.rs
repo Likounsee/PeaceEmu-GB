@@ -759,6 +759,8 @@ impl GameBoyAdvance {
             // We sacrifice accuricy in favor of performance, otherwise we would have to check the event queue
             // every cpu cycle, where in 99% of cases it will always be empty.
             let dma_was_active = io.dmac.is_active();
+            let is_delayed_immediate_dma_activation =
+                matches!(&event, EventType::DmaActivateChannel(_));
             let new_event = match event {
                 EventType::RunLimitReached => {
                     // If we have pending events, we handle by the next frame.
@@ -777,7 +779,7 @@ impl GameBoyAdvance {
                 EventType::Gpu(gpu_event) => Some(io.gpu.on_event(gpu_event, &mut *self.sysbus)),
                 EventType::Apu(event) => io.sound.on_event(event, &mut self.audio_interface),
             };
-            if !dma_was_active && io.dmac.is_active() {
+            if !is_delayed_immediate_dma_activation && !dma_was_active && io.dmac.is_active() {
                 self.sysbus.set_dma_start_pc(self.cpu.pc);
             }
             if let Some((new_event, when)) = new_event {
@@ -2728,6 +2730,33 @@ mod dma_execution_tests {
         assert!(!gba.io_devs.dmac.is_active());
     }
 
+
+    #[test]
+    fn immediate_dma_start_pc_is_captured_at_control_write_before_start_delay() {
+        let mut gba = test_gba();
+        gba.io_devs.dmac.write_16(0, 0, 0x0000, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 2, 0x0200, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 4, 0x0010, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 6, 0x0200, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 8, 1, &mut gba.scheduler);
+
+        let write_pc = 0x0800_0100;
+        gba.cpu.pc = write_pc;
+        gba.sysbus
+            .store_16(0x0400_00ba, 1 << 15, MemoryAccess::NonSeq);
+        assert_eq!(gba.sysbus.dma_start_pc(), Some(write_pc));
+
+        let activation_deadline = gba.scheduler.peek_next_timestamp().unwrap();
+        let now = gba.scheduler.timestamp();
+        assert_eq!(activation_deadline - now, 3);
+
+        // A later PC at event dispatch must not overwrite the write-time PC.
+        gba.cpu.pc = write_pc + 4;
+        gba.scheduler.update(activation_deadline - now);
+        assert!(!gba.handle_events());
+        assert!(gba.io_devs.dmac.is_active());
+        assert_eq!(gba.sysbus.dma_start_pc(), Some(write_pc));
+    }
 
     #[test]
     fn timer_fifo_dma_start_pc_tracks_dispatch_pc_after_four_or_five_instruction_advance() {

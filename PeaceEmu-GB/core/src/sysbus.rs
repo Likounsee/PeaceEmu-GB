@@ -636,6 +636,38 @@ impl SysBus {
     }
 
     #[inline]
+    fn dma_control_channel_for_access(addr: Addr, width: MemoryAccessWidth) -> Option<usize> {
+        if addr & 0xff00_0000 != IOMEM_ADDR {
+            return None;
+        }
+
+        let access_start = addr & 0x00ff_ffff;
+        let access_bytes = match width {
+            MemoryAccessWidth::MemoryAccess8 => 1,
+            MemoryAccessWidth::MemoryAccess16 => 2,
+            MemoryAccessWidth::MemoryAccess32 => 4,
+        };
+        let access_end = access_start + access_bytes - 1;
+
+        (0usize..4).find(|channel| {
+            let control_start = 0xba + *channel as u32 * 12;
+            access_start <= control_start + 1 && access_end >= control_start
+        })
+    }
+
+    #[inline]
+    fn capture_immediate_dma_start_pc(&mut self, channel: usize, previous_control: u16) {
+        let current_control = self.io.dmac.read_16(channel, 10);
+        let was_disabled = previous_control & (1 << 15) == 0;
+        let is_enabled = current_control & (1 << 15) != 0;
+        let starts_immediately = current_control & (3 << 12) == 0;
+
+        if was_disabled && is_enabled && starts_immediately {
+            self.dma_start_pc = Some(self.arm_core.pc);
+        }
+    }
+
+    #[inline]
     fn update_iwram_open_bus(&mut self, addr: Addr, width: MemoryAccessWidth, value: u32) {
         if addr & 0xff00_0000 != IWRAM_ADDR {
             return;
@@ -1051,22 +1083,37 @@ impl MemoryInterface for SysBus {
 
     #[inline]
     fn store_8(&mut self, addr: u32, value: u8, access: MemoryAccess) {
+        let dma_channel = Self::dma_control_channel_for_access(addr, MemoryAccessWidth::MemoryAccess8);
+        let previous_dma_control = dma_channel.map(|channel| self.io.dmac.read_16(channel, 10));
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess8);
         self.write_8(addr, value);
+        if let (Some(channel), Some(previous_control)) = (dma_channel, previous_dma_control) {
+            self.capture_immediate_dma_start_pc(channel, previous_control);
+        }
         self.update_iwram_open_bus(addr, MemoryAccessWidth::MemoryAccess8, value as u32);
     }
 
     #[inline]
     fn store_16(&mut self, addr: u32, value: u16, access: MemoryAccess) {
+        let dma_channel = Self::dma_control_channel_for_access(addr, MemoryAccessWidth::MemoryAccess16);
+        let previous_dma_control = dma_channel.map(|channel| self.io.dmac.read_16(channel, 10));
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
         self.write_16(addr, value);
+        if let (Some(channel), Some(previous_control)) = (dma_channel, previous_dma_control) {
+            self.capture_immediate_dma_start_pc(channel, previous_control);
+        }
         self.update_iwram_open_bus(addr, MemoryAccessWidth::MemoryAccess16, value as u32);
     }
 
     #[inline]
     fn store_32(&mut self, addr: u32, value: u32, access: MemoryAccess) {
+        let dma_channel = Self::dma_control_channel_for_access(addr, MemoryAccessWidth::MemoryAccess32);
+        let previous_dma_control = dma_channel.map(|channel| self.io.dmac.read_16(channel, 10));
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
         self.write_32(addr, value);
+        if let (Some(channel), Some(previous_control)) = (dma_channel, previous_dma_control) {
+            self.capture_immediate_dma_start_pc(channel, previous_control);
+        }
         self.update_iwram_open_bus(addr, MemoryAccessWidth::MemoryAccess32, value);
     }
 
