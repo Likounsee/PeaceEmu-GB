@@ -406,6 +406,19 @@ impl GameBoyAdvance {
         }
     }
 
+    /// Leave STOP mode and restore the run-limit event that was removed while
+    /// the system clocks were frozen.
+    fn resume_from_stop(&mut self, previous_keyinput: u16, end_time: usize) -> bool {
+        self.scheduler.cancel_pending(EventType::RunLimitReached);
+        if !self.check_stop_wakeup(previous_keyinput) {
+            return false;
+        }
+
+        self.scheduler
+            .schedule_at(EventType::RunLimitReached, end_time);
+        true
+    }
+
     #[inline]
     pub(crate) fn single_step(&mut self) {
         // 3 Options:
@@ -456,14 +469,16 @@ impl GameBoyAdvance {
             // performance-wise it would be best to run as many cycles as fast as possible while we know there are no pending events.
             // Safety: Since we pushed a RunLimitReached event, we know this check has a hard limit
             while self.scheduler.timestamp()
-                < unsafe { self.scheduler.timestamp_of_next_event_unchecked() }
+                < self
+                    .scheduler
+                    .peek_next_timestamp()
+                    .expect("run-limit event must remain scheduled while CPU is running")
             {
                 self.single_step();
-                if let HaltState::Stop(previous_keyinput) = self.io_devs.haltcnt {
-                    self.scheduler.cancel_pending(EventType::RunLimitReached);
-                    if !self.check_stop_wakeup(previous_keyinput) {
-                        return cycles_to_run;
-                    }
+                if let HaltState::Stop(previous_keyinput) = self.io_devs.haltcnt
+                    && !self.resume_from_stop(previous_keyinput, end_time)
+                {
+                    return cycles_to_run;
                 }
                 if CHECK_BREAKPOINTS
                     && let Some(bp) = self.cpu.check_breakpoint()
@@ -1913,5 +1928,25 @@ mod dma_execution_tests {
         assert_eq!(gba.io_devs.sound.fifo_sample_count(0), 32);
         assert_eq!(gba.io_devs.sound.fifo_sample_count(1), 32);
         assert!(!gba.io_devs.dmac.is_active());
+    }
+
+
+    #[test]
+    fn waking_from_stop_restores_the_run_limit_event() {
+        let mut gba = test_gba();
+        let previous_keyinput = keypad::KEYINPUT_ALL_RELEASED;
+        let end_time = gba.scheduler.timestamp() + 100;
+
+        gba.io_devs.keyinput = previous_keyinput & !1;
+        gba.io_devs.keycnt = (1 << 14) | 1;
+        gba.io_devs.intc.interrupt_enable.0 |= 1 << Interrupt::Keypad as u16;
+        gba.io_devs.haltcnt = HaltState::Stop(previous_keyinput);
+        gba.scheduler
+            .schedule_at(EventType::RunLimitReached, end_time);
+        let pending_events = gba.scheduler.num_pending_events();
+
+        assert!(gba.resume_from_stop(previous_keyinput, end_time));
+        assert_eq!(gba.io_devs.haltcnt, HaltState::Running);
+        assert_eq!(gba.scheduler.num_pending_events(), pending_events);
     }
 }
