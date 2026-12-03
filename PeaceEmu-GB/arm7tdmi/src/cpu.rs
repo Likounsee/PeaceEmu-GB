@@ -598,6 +598,22 @@ mod instruction_fetch_tests {
     }
 
     #[test]
+    fn default_fetch_hooks_keep_legacy_memory_implementations_compatible() {
+        let bus = Shared::new(crate::SimpleMemory::new(0x100));
+        let mut cpu = Arm7tdmiCore::new(bus);
+
+        // SimpleMemory only implements load_*, so these pipeline fetches
+        // exercise the backward-compatible default fetch_* methods.
+        cpu.reload_pipeline16();
+        assert_eq!(cpu.get_decoded_opcode(), 0);
+        assert_eq!(cpu.get_prefetched_opcode(), 0);
+
+        cpu.reload_pipeline32();
+        assert_eq!(cpu.get_decoded_opcode(), 0);
+        assert_eq!(cpu.get_prefetched_opcode(), 0);
+    }
+
+    #[test]
     fn pipeline_fetches_are_distinct_from_cpu_data_reads() {
         let data_reads = Rc::new(Cell::new(0));
         let instruction_fetches = Rc::new(Cell::new(0));
