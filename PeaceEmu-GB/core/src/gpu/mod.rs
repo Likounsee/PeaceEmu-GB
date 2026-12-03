@@ -600,6 +600,22 @@ mod tests {
         assert_eq!(gpu.read_8(VRAM_ADDR + 0x10000), 0x68);
         assert_eq!(gpu.read_8(VRAM_ADDR + 0x10001), 0x24);
         assert_eq!(gpu.read_8(VRAM_ADDR + 0x18000), 0x68);
+
+        // A 32-bit access is split into two halfword transactions, and both
+        // halves must resolve through the same canonical VRAM mirror mapping.
+        gpu.write_32(VRAM_ADDR + 0x10004, 0x1122_3344);
+        assert_eq!(gpu.read_32(VRAM_ADDR + 0x18004), 0x1122_3344);
+        assert_eq!(gpu.debug_read_8(VRAM_ADDR + 0x18006), 0x22);
+        assert_eq!(gpu.debug_read_8(VRAM_ADDR + 0x18007), 0x11);
+
+        // Bitmap modes reserve the first 0x14000 bytes for BG framebuffer
+        // data; OBJ tile memory still rejects byte writes through its mirror.
+        gpu.vram_obj_tiles_start = 0x14000;
+        gpu.write_16(VRAM_ADDR + 0x14000, 0x9876);
+        gpu.write_8(VRAM_ADDR + 0x14000, 0x5a);
+        gpu.write_8(VRAM_ADDR + 0x1c000, 0xc3);
+        assert_eq!(gpu.read_8(VRAM_ADDR + 0x14000), 0x76);
+        assert_eq!(gpu.read_8(VRAM_ADDR + 0x14001), 0x98);
     }
 
     #[test]
