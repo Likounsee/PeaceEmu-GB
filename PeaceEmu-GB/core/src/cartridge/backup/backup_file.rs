@@ -18,15 +18,27 @@ pub struct BackupFile {
 
 impl Clone for BackupFile {
     fn clone(&self) -> Self {
-        // Re-open persistent storage, but preserve the exact in-memory snapshot.
-        // In-memory saves have no backing file, so constructing a fresh BackupFile
-        // alone would silently reset all data to the erased (0xff) state.
-        let mut cloned = BackupFile::new(self.size, self.path.clone());
-        cloned.buffer.clone_from(&self.buffer);
-        // Keep the persistent backing file consistent with the cloned snapshot,
-        // including bytes modified through bytes_mut() without an explicit flush.
-        cloned.flush();
-        cloned
+        // Cloning is an in-memory operation: it must never write a possibly stale
+        // buffer back to the shared save path. Re-open the existing file directly
+        // (without BackupFile::new, which normalizes and writes the file).
+        let file = self.path.as_ref().and_then(|path| {
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(path)
+                .map_err(|error| {
+                    log::error!("failed to reopen cartridge save {} while cloning: {error}", path.display());
+                    error
+                })
+                .ok()
+        });
+
+        Self {
+            size: self.size,
+            path: self.path.clone(),
+            file,
+            buffer: self.buffer.clone(),
+        }
     }
 }
 
@@ -283,7 +295,7 @@ mod tests {
     }
 
     #[test]
-    fn cloning_persistent_save_flushes_the_exact_in_memory_snapshot() {
+    fn cloning_persistent_save_does_not_flush_a_stale_snapshot() {
         let path = test_save_path();
         let _ = fs::remove_file(&path);
 
@@ -291,10 +303,18 @@ mod tests {
         original.bytes_mut()[5] = 0x37;
 
         let cloned = original.clone();
-        let reopened = BackupFile::new(16, Some(path.clone()));
-
         assert_eq!(cloned.bytes(), original.bytes());
-        assert_eq!(reopened.read(5), 0x37);
+
+        // Clone must not persist uncommitted in-memory edits as a side effect.
+        let disk_before_write = fs::read(&path).unwrap();
+        assert_eq!(disk_before_write[5], 0xff);
+
+        // The clone remains a functional independent view of the same save file.
+        let mut cloned = cloned;
+        cloned.write(6, 0xA5);
+        let disk_after_write = fs::read(&path).unwrap();
+        assert_eq!(disk_after_write[5], 0xff);
+        assert_eq!(disk_after_write[6], 0xA5);
 
         fs::remove_file(path).unwrap();
     }
