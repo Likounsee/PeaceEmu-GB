@@ -1703,6 +1703,46 @@ mod dma_execution_tests {
         let gba = test_gba_with_sram(None);
         let current = gba.save_state().expect("save state should encode");
         let decoded = decode_save_state(&current).expect("current save state should decode");
+        let previous = SaveStateV0 {
+            scheduler: decoded.scheduler.clone(),
+            io_devs: decoded.io_devs.clone(),
+            cartridge: decoded.cartridge.clone(),
+            ewram: decoded.ewram.clone(),
+            iwram: decoded.iwram.clone(),
+            interrupt_flags: decoded.interrupt_flags,
+            cpu_state: decoded.cpu_state.clone(),
+            backup_save_snapshot: decoded.backup_save_snapshot.clone(),
+            cpu_data_bus_latch: Some(0x8877_6655),
+        };
+        let previous_bytes = bincode::serde::encode_to_vec(&previous, CONFIG)
+            .expect("single-word save-state layout should encode");
+        let migrated = decode_save_state(&previous_bytes)
+            .expect("single-word save-state layout should migrate");
+
+        assert_eq!(
+            migrated.cpu_open_bus_latch,
+            CpuOpenBusLatch::from_word(Some(0x8877_6655))
+        );
+    }
+
+    #[test]
+    fn save_state_v1_migrates_the_previous_single_word_latch() {
+        #[derive(Serialize)]
+        struct SaveStateV1 {
+            scheduler: Scheduler,
+            io_devs: IoDevices,
+            cartridge: Cartridge,
+            ewram: Box<[u8]>,
+            iwram: Box<[u8]>,
+            interrupt_flags: u16,
+            cpu_state: arm7tdmi::SavedCpuState,
+            backup_save_snapshot: Option<Vec<u8>>,
+            cpu_data_bus_latch: Option<u32>,
+        }
+
+        let gba = test_gba_with_sram(None);
+        let current = gba.save_state().expect("save state should encode");
+        let decoded = decode_save_state(&current).expect("current save state should decode");
         let previous = SaveStateV1 {
             scheduler: decoded.scheduler.clone(),
             io_devs: decoded.io_devs.clone(),
@@ -1726,7 +1766,7 @@ mod dma_execution_tests {
     }
 
     #[test]
-    fn cpu_data_bus_latch_survives_current_save_state_roundtrip() {
+    fn cpu_open_bus_lanes_survive_current_save_state_roundtrip() {
         let mut gba = test_gba();
         gba.sysbus.set_cpu_open_bus_latch(CpuOpenBusLatch::from_word(Some(0x8877_6655)));
         let bytes = gba.save_state().expect("save state should encode");
