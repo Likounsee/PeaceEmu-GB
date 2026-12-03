@@ -1279,6 +1279,55 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn from_saved_state_restores_persistent_flash_snapshot_to_memory_and_disk() {
+        use crate::cartridge::BackupMedia;
+
+        fn program(gba: &mut GameBoyAdvance, address: u32, value: u8) {
+            let BackupMedia::Flash(flash) = &mut gba.sysbus.cartridge.backup else {
+                panic!("test cartridge must use Flash");
+            };
+            flash.write(0x0e00_5555, 0xaa);
+            flash.write(0x0e00_2aaa, 0x55);
+            flash.write(0x0e00_5555, 0xa0);
+            flash.write(address, value);
+        }
+
+        let path = test_save_path("from-state-flash");
+        let _ = std::fs::remove_file(&path);
+        let mut gba = test_gba_with_flash64k(Some(&path));
+        let address = 0x0e00_1234;
+        let save_offset = (address & 0xffff) as usize;
+
+        program(&mut gba, address, 0x42);
+        assert_eq!(std::fs::read(&path).unwrap()[save_offset], 0x42);
+        let state = gba.save_state().expect("save state should encode");
+
+        program(&mut gba, address, 0x00);
+        assert_eq!(std::fs::read(&path).unwrap()[save_offset], 0x00);
+
+        let mut rom = vec![0; 0x200];
+        rom[0xa0..0xac].copy_from_slice(b"FLASH TEST  ");
+        rom[0xac..0xb0].copy_from_slice(b"FLSH");
+        rom[0xb0..0xb2].copy_from_slice(b"01");
+        rom[0xb2] = 0x96;
+
+        let restored = GameBoyAdvance::from_saved_state(
+            &state,
+            vec![0; 0x4000].into_boxed_slice(),
+            rom.into_boxed_slice(),
+            NullAudio::new(),
+        )
+        .expect("saved state should reconstruct a GBA instance");
+
+        assert!(matches!(
+            &restored.sysbus.cartridge.backup,
+            BackupMedia::Flash(flash) if flash.read(address) == 0x42
+        ));
+        assert_eq!(std::fs::read(&path).unwrap()[save_offset], 0x42);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn legacy_save_state_without_backup_snapshot_still_decodes() {
         #[derive(Serialize)]
         struct LegacySaveState {
