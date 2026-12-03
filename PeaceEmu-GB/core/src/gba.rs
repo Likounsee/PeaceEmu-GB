@@ -53,6 +53,20 @@ struct SaveState {
     cpu_state: arm7tdmi::SavedCpuState,
     backup_save_snapshot: Option<Vec<u8>>,
     cpu_open_bus_latch: CpuOpenBusLatch,
+    dma_bus_values: [u32; 4],
+}
+
+#[derive(Serialize, Deserialize)]
+struct SaveStateV3 {
+    scheduler: Scheduler,
+    io_devs: IoDevices,
+    cartridge: Cartridge,
+    ewram: Box<[u8]>,
+    iwram: Box<[u8]>,
+    interrupt_flags: u16,
+    cpu_state: arm7tdmi::SavedCpuState,
+    backup_save_snapshot: Option<Vec<u8>>,
+    cpu_open_bus_latch: CpuOpenBusLatch,
     dma_bus_value: u32,
 }
 
@@ -105,6 +119,25 @@ struct LegacySaveState {
     cpu_state: arm7tdmi::SavedCpuState,
 }
 
+impl From<SaveStateV3> for SaveState {
+    fn from(previous: SaveStateV3) -> Self {
+        Self {
+            scheduler: previous.scheduler,
+            io_devs: previous.io_devs,
+            cartridge: previous.cartridge,
+            ewram: previous.ewram,
+            iwram: previous.iwram,
+            interrupt_flags: previous.interrupt_flags,
+            cpu_state: previous.cpu_state,
+            backup_save_snapshot: previous.backup_save_snapshot,
+            cpu_open_bus_latch: previous.cpu_open_bus_latch,
+            // The previous format had one shared latch. Replicate it so old
+            // save states retain their observable behavior on every channel.
+            dma_bus_values: [previous.dma_bus_value; 4],
+        }
+    }
+}
+
 impl From<SaveStateV2> for SaveState {
     fn from(previous: SaveStateV2) -> Self {
         Self {
@@ -117,7 +150,7 @@ impl From<SaveStateV2> for SaveState {
             cpu_state: previous.cpu_state,
             backup_save_snapshot: previous.backup_save_snapshot,
             cpu_open_bus_latch: previous.cpu_open_bus_latch,
-            dma_bus_value: 0,
+            dma_bus_values: [0; 4],
         }
     }
 }
@@ -176,56 +209,34 @@ impl From<LegacySaveState> for SaveState {
 fn decode_save_state(
     bytes: &[u8],
 ) -> Result<Box<SaveState>, bincode::error::DecodeError> {
+    macro_rules! decode_previous {
+        ($previous:ty) => {
+            match bincode::serde::borrow_decode_from_slice::<Box<$previous>, _>(bytes, CONFIG) {
+                Ok((previous, consumed)) if consumed == bytes.len() => {
+                    return Ok(Box::new((*previous).into()));
+                }
+                Ok(_) => {
+                    return Err(bincode::error::DecodeError::Other(
+                        "trailing bytes in save state",
+                    ));
+                }
+                Err(_) => {}
+            }
+        };
+    }
+
     match bincode::serde::borrow_decode_from_slice::<Box<SaveState>, _>(bytes, CONFIG) {
         Ok((decoded, consumed)) if consumed == bytes.len() => Ok(decoded),
         Ok(_) => Err(bincode::error::DecodeError::Other(
             "trailing bytes in save state",
         )),
         Err(current_error) => {
-            match bincode::serde::borrow_decode_from_slice::<Box<SaveStateV2>, _>(
-                bytes, CONFIG,
-            ) {
-                Ok((previous, consumed)) if consumed == bytes.len() => {
-                    Ok(Box::new((*previous).into()))
-                }
-                Ok(_) => Err(bincode::error::DecodeError::Other(
-                    "trailing bytes in save state",
-                )),
-                Err(_) => {
-                    match bincode::serde::borrow_decode_from_slice::<Box<SaveStateV1>, _>(
-                        bytes, CONFIG,
-                    ) {
-                        Ok((previous, consumed)) if consumed == bytes.len() => {
-                            Ok(Box::new((*previous).into()))
-                        }
-                        Ok(_) => Err(bincode::error::DecodeError::Other(
-                            "trailing bytes in save state",
-                        )),
-                        Err(_) => {
-                            match bincode::serde::borrow_decode_from_slice::<Box<SaveStateV0>, _>(
-                                bytes, CONFIG,
-                            ) {
-                                Ok((previous, consumed)) if consumed == bytes.len() => {
-                                    Ok(Box::new((*previous).into()))
-                                }
-                                Ok(_) => Err(bincode::error::DecodeError::Other(
-                                    "trailing bytes in save state",
-                                )),
-                                Err(_) => {
-                                    match bincode::serde::borrow_decode_from_slice::<Box<LegacySaveState>, _>(
-                                        bytes, CONFIG,
-                                    ) {
-                                        Ok((legacy, consumed)) if consumed == bytes.len() => {
-                                            Ok(Box::new((*legacy).into()))
-                                        }
-                                        _ => Err(current_error),
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            decode_previous!(SaveStateV3);
+            decode_previous!(SaveStateV2);
+            decode_previous!(SaveStateV1);
+            decode_previous!(SaveStateV0);
+            decode_previous!(LegacySaveState);
+            Err(current_error)
         }
     }
 }
@@ -314,7 +325,7 @@ impl GameBoyAdvance {
     ) -> Result<GameBoyAdvance, bincode::error::DecodeError> {
         let decoded = decode_save_state(savestate)?;
         let cpu_open_bus_latch = decoded.cpu_open_bus_latch;
-        let dma_bus_value = decoded.dma_bus_value;
+        let dma_bus_values = decoded.dma_bus_values;
 
         let interrupts = Rc::new(Cell::new(IrqBitmask(decoded.interrupt_flags)));
         let scheduler = decoded.scheduler.make_shared();
@@ -333,7 +344,7 @@ impl GameBoyAdvance {
             decoded.iwram,
         ));
         sysbus.set_cpu_open_bus_latch(cpu_open_bus_latch);
-        sysbus.set_dma_bus_value(dma_bus_value);
+        sysbus.set_dma_bus_values(dma_bus_values);
         let mut arm7tdmi = Box::new(Arm7tdmiCore::from_saved_state(
             sysbus.clone(),
             decoded.cpu_state,
@@ -367,7 +378,7 @@ impl GameBoyAdvance {
             scheduler: self.scheduler.clone_inner(),
             backup_save_snapshot: self.sysbus.cartridge.backup_save_snapshot(),
             cpu_open_bus_latch: self.sysbus.cpu_open_bus_latch(),
-            dma_bus_value: self.sysbus.dma_bus_value(),
+            dma_bus_values: self.sysbus.dma_bus_values(),
         };
 
         bincode::serde::encode_to_vec(&s, CONFIG)
@@ -1717,6 +1728,45 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn save_state_v3_migrates_shared_dma_latch_to_each_channel() {
+        #[derive(Serialize)]
+        struct SaveStateV3 {
+            scheduler: Scheduler,
+            io_devs: IoDevices,
+            cartridge: Cartridge,
+            ewram: Box<[u8]>,
+            iwram: Box<[u8]>,
+            interrupt_flags: u16,
+            cpu_state: arm7tdmi::SavedCpuState,
+            backup_save_snapshot: Option<Vec<u8>>,
+            cpu_open_bus_latch: CpuOpenBusLatch,
+            dma_bus_value: u32,
+        }
+
+        let gba = test_gba_with_sram(None);
+        let current = gba.save_state().expect("save state should encode");
+        let decoded = decode_save_state(&current).expect("current save state should decode");
+        let previous = SaveStateV3 {
+            scheduler: decoded.scheduler.clone(),
+            io_devs: decoded.io_devs.clone(),
+            cartridge: decoded.cartridge.clone(),
+            ewram: decoded.ewram.clone(),
+            iwram: decoded.iwram.clone(),
+            interrupt_flags: decoded.interrupt_flags,
+            cpu_state: decoded.cpu_state.clone(),
+            backup_save_snapshot: decoded.backup_save_snapshot.clone(),
+            cpu_open_bus_latch: CpuOpenBusLatch::from_word(Some(0x8877_6655)),
+            dma_bus_value: 0x1234_5678,
+        };
+        let previous_bytes = bincode::serde::encode_to_vec(&previous, CONFIG)
+            .expect("previous save-state layout should encode");
+        let migrated = decode_save_state(&previous_bytes)
+            .expect("previous shared-latch save state should migrate");
+
+        assert_eq!(migrated.dma_bus_values, [0x1234_5678; 4]);
+    }
+
+    #[test]
     fn save_state_v2_migrates_with_default_dma_bus_value() {
         #[derive(Serialize)]
         struct SaveStateV2 {
@@ -1754,7 +1804,7 @@ mod dma_execution_tests {
             migrated.cpu_open_bus_latch,
             CpuOpenBusLatch::from_word(Some(0x8877_6655))
         );
-        assert_eq!(migrated.dma_bus_value, 0);
+        assert_eq!(migrated.dma_bus_values, [0; 4]);
     }
 
     #[test]
@@ -1840,15 +1890,15 @@ mod dma_execution_tests {
     fn cpu_open_bus_lanes_survive_current_save_state_roundtrip() {
         let mut gba = test_gba();
         gba.sysbus.set_cpu_open_bus_latch(CpuOpenBusLatch::from_word(Some(0x8877_6655)));
-        gba.sysbus.set_dma_bus_value(0x1234_5678);
+        gba.sysbus.set_dma_bus_values([0x1234_5678, 0x2345_6789, 0x3456_789a, 0x4567_89ab]);
         let bytes = gba.save_state().expect("save state should encode");
 
         gba.sysbus.set_cpu_open_bus_latch(CpuOpenBusLatch::default());
-        gba.sysbus.set_dma_bus_value(0);
+        gba.sysbus.set_dma_bus_values([0; 4]);
         gba.restore_state(&bytes)
             .expect("save state should restore");
         assert_eq!(gba.sysbus.cpu_open_bus_latch(), CpuOpenBusLatch::from_word(Some(0x8877_6655)));
-        assert_eq!(gba.sysbus.dma_bus_value(), 0x1234_5678);
+        assert_eq!(gba.sysbus.dma_bus_values(), [0x1234_5678, 0x2345_6789, 0x3456_789a, 0x4567_89ab]);
     }
 
     #[test]
@@ -1863,6 +1913,42 @@ mod dma_execution_tests {
                 "trailing bytes in save state"
             ))
         ));
+    }
+
+    #[test]
+    fn dma_channels_keep_independent_open_bus_latches() {
+        let mut gba = test_gba();
+        let dma0_source = 0x0200_0000;
+        let dma1_source = 0x0200_0004;
+        let dma0_value = 0x1bad_f00d;
+        let dma1_value = 0x2bad_cafe;
+
+        gba.sysbus.store_32(dma0_source, dma0_value, MemoryAccess::NonSeq);
+        gba.sysbus.store_32(dma1_source, dma1_value, MemoryAccess::NonSeq);
+
+        assert_eq!(
+            gba.sysbus.dma_load_32(1, dma1_source, MemoryAccess::NonSeq),
+            dma1_value
+        );
+        assert_eq!(
+            gba.sysbus.dma_load_32(0, dma0_source, MemoryAccess::NonSeq),
+            dma0_value
+        );
+
+        // An unavailable BIOS source reuses the requesting channel's latch,
+        // not the value most recently driven by another DMA channel.
+        assert_eq!(
+            gba.sysbus.dma_load_32(1, 0x0000_0000, MemoryAccess::NonSeq),
+            dma1_value
+        );
+        assert_eq!(
+            gba.sysbus.dma_load_32(0, 0x0000_0000, MemoryAccess::NonSeq),
+            dma0_value
+        );
+        assert_eq!(gba.sysbus.dma_bus_value(0), dma0_value);
+        assert_eq!(gba.sysbus.dma_bus_value(1), dma1_value);
+        assert_eq!(gba.sysbus.dma_bus_value(2), 0);
+        assert_eq!(gba.sysbus.dma_bus_value(3), 0);
     }
 
     #[test]
@@ -1891,7 +1977,7 @@ mod dma_execution_tests {
             expected
         );
         // A 16-bit DMA source read drives both halves of the DMA data bus.
-        assert_eq!(gba.sysbus.dma_bus_value(), 0xa55a_a55a);
+        assert_eq!(gba.sysbus.dma_bus_value(0), 0xa55a_a55a);
 
         let save_state = gba.save_state().expect("save state should encode");
         gba.sysbus.set_dma_bus_value(0);
