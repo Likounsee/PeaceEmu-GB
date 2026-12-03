@@ -443,7 +443,7 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
 
         if LOAD {
             let data = match transfer_type {
-                ArmHalfwordTransferType::SignedByte => self.load_8(addr, NonSeq) as i8 as u32,
+                ArmHalfwordTransferType::SignedByte => self.ldr_sign_byte(addr, NonSeq),
                 ArmHalfwordTransferType::SignedHalfwords => self.ldr_sign_half(addr, NonSeq),
                 ArmHalfwordTransferType::UnsignedHalfwords => self.ldr_half(addr, NonSeq),
             };
