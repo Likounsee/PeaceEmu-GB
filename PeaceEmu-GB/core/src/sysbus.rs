@@ -177,13 +177,57 @@ fn dma_video_access_allowed(
 /// The BIOS/OAM aligned case needs [$+6], which this two-slot pipeline does
 /// not expose; the returned value there is intentionally only a fallback.
 /// IWRAM's OldLO/OldHI can also be overwritten by a preceding data load.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct CpuOpenBusLatch {
+    old_lo: Option<u16>,
+    old_hi: Option<u16>,
+}
+
+impl CpuOpenBusLatch {
+    #[inline]
+    pub(crate) fn from_word(value: Option<u32>) -> Self {
+        match value {
+            Some(value) => Self {
+                old_lo: Some(value as u16),
+                old_hi: Some((value >> 16) as u16),
+            },
+            None => Self::default(),
+        }
+    }
+
+    #[inline]
+    fn update_word(&mut self, value: u32) {
+        self.old_lo = Some(value as u16);
+        self.old_hi = Some((value >> 16) as u16);
+    }
+
+    #[inline]
+    fn update_halfword(&mut self, addr: Addr, value: u16) {
+        if addr & 2 == 0 {
+            self.old_lo = Some(value);
+        } else {
+            self.old_hi = Some(value);
+        }
+    }
+
+    #[inline]
+    fn old_lo_or(&self, fallback: u16) -> u16 {
+        self.old_lo.unwrap_or(fallback)
+    }
+
+    #[inline]
+    fn old_hi_or(&self, fallback: u16) -> u16 {
+        self.old_hi.unwrap_or(fallback)
+    }
+}
+
 #[inline]
 fn thumb_open_bus_value(
     page: usize,
     r15: Addr,
     decoded: u16,
     prefetched: u16,
-    data_latch: Option<u32>,
+    latch: CpuOpenBusLatch,
 ) -> u32 {
     let mut value = prefetched as u32;
     match page {
@@ -196,8 +240,8 @@ fn thumb_open_bus_value(
         }
         PAGE_IWRAM => {
             // LDR data can replace OldLO/OldHI; otherwise both are [$+2].
-            let old_lo = data_latch.map(|data| data as u16).unwrap_or(decoded);
-            let old_hi = data_latch.map(|data| (data >> 16) as u16).unwrap_or(decoded);
+            let old_lo = latch.old_lo_or(decoded);
+            let old_hi = latch.old_hi_or(decoded);
             if r15 & 3 == 0 {
                 value |= (old_hi as u32) << 16;
             } else {
@@ -336,8 +380,8 @@ pub struct SysBus {
 
     // Last value driven by the DMA data bus.
     dma_bus_value: u32,
-    // Last CPU data-read value used by the IWRAM Thumb OldLO/OldHI path.
-    cpu_data_bus_latch: Option<u32>,
+    // Two independently updated halfword lanes used by IWRAM Thumb open bus.
+    cpu_open_bus_latch: CpuOpenBusLatch,
 
     pub trace_access: bool,
 }
@@ -513,7 +557,7 @@ impl SysBus {
             iwram,
             cycle_luts: luts,
             dma_bus_value: 0,
-            cpu_data_bus_latch: None,
+            cpu_open_bus_latch: CpuOpenBusLatch::default(),
             trace_access: false,
         }
     }
@@ -538,13 +582,13 @@ impl SysBus {
     }
 
     #[inline]
-    pub fn cpu_data_bus_latch(&self) -> Option<u32> {
-        self.cpu_data_bus_latch
+    pub(crate) fn cpu_open_bus_latch(&self) -> CpuOpenBusLatch {
+        self.cpu_open_bus_latch
     }
 
     #[inline]
-    pub fn set_cpu_data_bus_latch(&mut self, value: Option<u32>) {
-        self.cpu_data_bus_latch = value;
+    pub(crate) fn set_cpu_open_bus_latch(&mut self, latch: CpuOpenBusLatch) {
+        self.cpu_open_bus_latch = latch;
     }
 
     pub fn get_ewram(&self) -> &[u8] {
@@ -624,7 +668,7 @@ impl SysBus {
                     self.arm_core.pc,
                     decoded,
                     prefetched,
-                    self.cpu_data_bus_latch,
+                    self.cpu_open_bus_latch,
                 )
             }
         };
@@ -834,7 +878,7 @@ impl MemoryInterface for SysBus {
     fn load_8(&mut self, addr: u32, access: MemoryAccess) -> u8 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess8);
         let value = self.read_8(addr);
-        self.cpu_data_bus_latch = Some(value as u32);
+        self.cpu_open_bus_latch.update_word(value as u32);
         value
     }
 
@@ -844,7 +888,9 @@ impl MemoryInterface for SysBus {
     #[inline]
     fn fetch_16(&mut self, addr: u32, access: MemoryAccess) -> u16 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
-        self.read_16(addr)
+        let value = self.read_16(addr);
+        self.cpu_open_bus_latch.update_halfword(addr, value);
+        value
     }
 
     #[inline]
@@ -855,14 +901,14 @@ impl MemoryInterface for SysBus {
 
     #[inline]
     fn update_open_bus_latch(&mut self, value: u32) {
-        self.cpu_data_bus_latch = Some(value);
+        self.cpu_open_bus_latch.update_word(value);
     }
 
     #[inline]
     fn load_16(&mut self, addr: u32, access: MemoryAccess) -> u16 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
         let value = self.read_16(addr);
-        self.cpu_data_bus_latch = Some(value as u32);
+        self.cpu_open_bus_latch.update_word(value as u32);
         value
     }
 
@@ -870,7 +916,7 @@ impl MemoryInterface for SysBus {
     fn load_32(&mut self, addr: u32, access: MemoryAccess) -> u32 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
         let value = self.read_32(addr);
-        self.cpu_data_bus_latch = Some(value);
+        self.cpu_open_bus_latch.update_word(value);
         value
     }
 
