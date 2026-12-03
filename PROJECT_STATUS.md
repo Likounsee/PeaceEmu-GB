@@ -38,11 +38,10 @@ Latest work on `main`:
 - Added 8-, 16- and 32-bit I/O boundary tests and retained the real-CPU Hades timer/FIFO fixture.
 - DMA shared-bus residue is still not exposed to CPU reads: the Hades timing discrepancy is unresolved, so no hardware behavior is being guessed.
 - Extended WRAM bit-5 tests cover the disabled mirror's 1-cycle timing, restoration of default 3/6-cycle and fast 2/4-cycle EWRAM timing, and IWRAM Thumb open-bus lane selection while executing from the mirrored window. The full Phase 1 WRAM audit remains open because bit 0's reported disable/remap behavior is ambiguous and lacks a hardware-backed fixture.
-- WRAM disable/swap behavior for the extended memory-control register remains an open audit item.
 
 Validation:
 - Code commit `b06455f`: workspace check, workspace tests and debugger-feature check passed on Ubuntu, Windows and macOS in CI run [47216736816](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47216736816).
-- Latest implementation commit at this status snapshot: the extended WRAM control-register mask tests, following the WAITCNT/POSTFLG register-mask fix, and `f6b44b5` (interrupt register masks), `c0f53c5` (timer-control reserved-bit masks) and `b06455f` (extended WRAM wait-state register decode and timing).
+- Latest implementation work: `a2a41e3` maps the disabled EWRAM window to IWRAM and switches its timing; `c4d7a5e` reapplies mapping/timing when the low control halfword changes; `93ff1d3` preserves IWRAM Thumb open-bus lanes while executing from the mirrored window. The earlier register-mask test commit is `0d15e15`; documentation was updated through `4a494ed`.
 - Timer-control CI run [47217500353](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47217500353): all three platforms passed workspace checks, workspace tests and debugger-feature checks.
 - Interrupt-register follow-up CI run [47217916877](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47217916877) was cancelled by the subsequent push; it is not counted as a validation result.
 - WAITCNT/POSTFLG CI run [47218514529](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47218514529): macOS workspace check, full workspace tests and debugger-feature check passed; Ubuntu workspace check and tests passed and debugger-feature check was running; Windows workspace check passed and full tests were still running at the last recorded snapshot. The subsequent extended-WRAM mask test commit still requires a fresh CI result.
