@@ -39,7 +39,7 @@ Latest work on `main`:
 
 Validation:
 - Code commit `b06455f`: Ubuntu workspace check, workspace tests and debugger-feature check passed in CI run [47216736816](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47216736816). Windows and macOS jobs were still running at the latest status check.
-- Current `main` head: `b06455f` (extended WRAM wait-state register decode, cycle timing and save-state coverage).
+- Current `main` head: `b2f27de` (documentation checkpoint on top of the extended WRAM wait-state implementation in `b06455f`).
 - No open pull requests or issues; development continues directly on `main`.
 
 
