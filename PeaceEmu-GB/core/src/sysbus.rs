@@ -816,6 +816,21 @@ impl MemoryInterface for SysBus {
         self.read_8(addr)
     }
 
+    /// Instruction fetches currently share the physical read path and timing
+    /// with data accesses, but remain distinct entry points so the CPU-side
+    /// fetch pipeline can be observed without synthesizing additional reads.
+    #[inline]
+    fn fetch_16(&mut self, addr: u32, access: MemoryAccess) -> u16 {
+        self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
+        self.read_16(addr)
+    }
+
+    #[inline]
+    fn fetch_32(&mut self, addr: u32, access: MemoryAccess) -> u32 {
+        self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
+        self.read_32(addr)
+    }
+
     #[inline]
     fn load_16(&mut self, addr: u32, access: MemoryAccess) -> u16 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
