@@ -178,7 +178,13 @@ fn dma_video_access_allowed(
 /// not expose; the returned value there is intentionally only a fallback.
 /// IWRAM's OldLO/OldHI can also be overwritten by a preceding data load.
 #[inline]
-fn thumb_open_bus_value(page: usize, r15: Addr, decoded: u16, prefetched: u16) -> u32 {
+fn thumb_open_bus_value(
+    page: usize,
+    r15: Addr,
+    decoded: u16,
+    prefetched: u16,
+    data_latch: Option<u32>,
+) -> u32 {
     let mut value = prefetched as u32;
     match page {
         PAGE_BIOS | PAGE_OAM => {
@@ -189,13 +195,14 @@ fn thumb_open_bus_value(page: usize, r15: Addr, decoded: u16, prefetched: u16) -
             value |= decoded as u32;
         }
         PAGE_IWRAM => {
+            // LDR data can replace OldLO/OldHI; otherwise both are [$+2].
+            let old_lo = data_latch.map(|data| data as u16).unwrap_or(decoded);
+            let old_hi = data_latch.map(|data| (data >> 16) as u16).unwrap_or(decoded);
             if r15 & 3 == 0 {
-                // LSW = [$+4], MSW = OldHI (normally [$+2]).
-                value |= (decoded as u32) << 16;
+                value |= (old_hi as u32) << 16;
             } else {
-                // LSW = OldLO (normally [$+2]), MSW = [$+4].
                 value <<= 16;
-                value |= decoded as u32;
+                value |= old_lo as u32;
             }
         }
         _ => value |= value << 16,
@@ -327,9 +334,10 @@ pub struct SysBus {
 
     cycle_luts: CycleLookupTables,
 
-    // Last value driven by the DMA data bus. SysBus is reconstructed from
-    // save states, so this latch currently resets when a state is loaded.
+    // Last value driven by the DMA data bus.
     dma_bus_value: u32,
+    // Last CPU data-read value used by the IWRAM Thumb OldLO/OldHI path.
+    cpu_data_bus_latch: Option<u32>,
 
     pub trace_access: bool,
 }
@@ -505,6 +513,7 @@ impl SysBus {
             iwram,
             cycle_luts: luts,
             dma_bus_value: 0,
+            cpu_data_bus_latch: None,
             trace_access: false,
         }
     }
@@ -526,6 +535,16 @@ impl SysBus {
 
     pub fn set_iwram(&mut self, buffer: Box<[u8]>) {
         self.iwram = buffer;
+    }
+
+    #[inline]
+    pub fn cpu_data_bus_latch(&self) -> Option<u32> {
+        self.cpu_data_bus_latch
+    }
+
+    #[inline]
+    pub fn set_cpu_data_bus_latch(&mut self, value: Option<u32>) {
+        self.cpu_data_bus_latch = value;
     }
 
     pub fn get_ewram(&self) -> &[u8] {
@@ -605,6 +624,7 @@ impl SysBus {
                     self.arm_core.pc,
                     decoded,
                     prefetched,
+                    self.cpu_data_bus_latch,
                 )
             }
         };
@@ -813,7 +833,9 @@ impl MemoryInterface for SysBus {
     #[inline]
     fn load_8(&mut self, addr: u32, access: MemoryAccess) -> u8 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess8);
-        self.read_8(addr)
+        let value = self.read_8(addr);
+        self.cpu_data_bus_latch = Some(value as u32);
+        value
     }
 
     /// Instruction fetches currently share the physical read path and timing
@@ -822,13 +844,22 @@ impl MemoryInterface for SysBus {
     #[inline]
     fn fetch_16(&mut self, addr: u32, access: MemoryAccess) -> u16 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
-        self.read_16(addr)
+        let value = self.read_16(addr);
+        self.cpu_data_bus_latch = Some(value as u32);
+        value
     }
 
     #[inline]
     fn fetch_32(&mut self, addr: u32, access: MemoryAccess) -> u32 {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
-        self.read_32(addr)
+        let value = self.read_32(addr);
+        self.cpu_data_bus_latch = Some(value);
+        value
+    }
+
+    #[inline]
+    fn update_open_bus_latch(&mut self, value: u32) {
+        self.cpu_data_bus_latch = Some(value);
     }
 
     #[inline]
