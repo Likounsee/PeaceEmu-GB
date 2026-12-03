@@ -759,6 +759,24 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn thumb_pipeline_fetches_update_both_iwram_open_bus_lanes() {
+        let mut gba = test_gba();
+        let address = 0x0300_0000;
+        gba.sysbus.store_16(address, 0x1122, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(address + 2, 0x3344, MemoryAccess::NonSeq);
+
+        gba.cpu.pc = address;
+        gba.cpu.reload_pipeline16();
+
+        assert_eq!(
+            gba.sysbus.cpu_open_bus_latch(),
+            CpuOpenBusLatch::from_word(Some(0x3344_1122))
+        );
+        assert_eq!(gba.cpu.get_decoded_opcode() as u16, 0x1122);
+        assert_eq!(gba.cpu.get_prefetched_opcode() as u16, 0x3344);
+    }
+
+    #[test]
     fn cpu_data_reads_update_the_open_bus_latch_with_width_masking() {
         let mut gba = test_gba();
         let address = 0x0200_0000;
