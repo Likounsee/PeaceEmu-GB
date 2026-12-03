@@ -390,7 +390,8 @@ pub struct SysBus {
 
     cycle_luts: CycleLookupTables,
 
-    // Each DMA channel retains its own last driven data-bus value.
+    // Per-channel source latches used by DMA reads from inaccessible memory.
+    // These are distinct from the shared bus residue visible to CPU open-bus reads after DMA.
     dma_bus_values: [u32; 4],
     // Two independently updated halfword lanes used by IWRAM Thumb open bus.
     cpu_open_bus_latch: CpuOpenBusLatch,
