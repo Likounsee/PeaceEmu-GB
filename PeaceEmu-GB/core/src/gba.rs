@@ -2016,6 +2016,50 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn dma_controller_preserves_independent_channel_latches_end_to_end() {
+        let mut gba = test_gba();
+        let dma0_value = 0x1bad_f00d;
+        let dma1_value = 0x2bad_cafe;
+        let dma0_source = 0x0200_0000;
+        let dma1_source = 0x0200_0004;
+        let scratch = 0x0300_0000;
+        let result = 0x0300_0004;
+
+        gba.sysbus.store_32(dma0_source, dma0_value, MemoryAccess::NonSeq);
+        gba.sysbus.store_32(dma1_source, dma1_value, MemoryAccess::NonSeq);
+
+        // Drive each channel's bus latch through real DMA controller work.
+        let mut run_dma = |channel: usize, source: u32, destination: u32| {
+            gba.io_devs.dmac.write_16(channel, 0, source as u16, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(channel, 2, (source >> 16) as u16, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(channel, 4, destination as u16, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(channel, 6, (destination >> 16) as u16, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(channel, 8, 1, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(channel, 10, 0x8400, &mut gba.scheduler);
+
+            gba.scheduler.update(3);
+            assert!(!gba.handle_events());
+            assert!(gba.io_devs.dmac.is_active());
+            gba.single_step();
+        };
+
+        run_dma(1, dma1_source, scratch);
+        run_dma(0, dma0_source, scratch);
+        assert_eq!(gba.sysbus.dma_bus_value(0), dma0_value);
+        assert_eq!(gba.sysbus.dma_bus_value(1), dma1_value);
+
+        // An unavailable BIOS source on DMA1 must reuse DMA1's own value,
+        // even though DMA0 was the most recent channel to transfer data.
+        run_dma(1, 0x0000_0000, result);
+        assert_eq!(
+            gba.sysbus.load_32(result, MemoryAccess::NonSeq),
+            dma1_value
+        );
+        assert_eq!(gba.sysbus.dma_bus_value(0), dma0_value);
+        assert_eq!(gba.sysbus.dma_bus_value(1), dma1_value);
+    }
+
+    #[test]
     fn immediate_dma_executes_a_real_bus_transfer_and_raises_completion_irq() {
         let mut gba = test_gba();
         let source = 0x0200_0000;
