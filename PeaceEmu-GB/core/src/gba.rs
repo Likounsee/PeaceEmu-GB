@@ -54,6 +54,22 @@ struct SaveState {
     backup_save_snapshot: Option<Vec<u8>>,
     cpu_open_bus_latch: CpuOpenBusLatch,
     dma_bus_values: [u32; 4],
+    dma_shared_bus_value: u32,
+    dma_start_pc: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SaveStateV4 {
+    scheduler: Scheduler,
+    io_devs: IoDevices,
+    cartridge: Cartridge,
+    ewram: Box<[u8]>,
+    iwram: Box<[u8]>,
+    interrupt_flags: u16,
+    cpu_state: arm7tdmi::SavedCpuState,
+    backup_save_snapshot: Option<Vec<u8>>,
+    cpu_open_bus_latch: CpuOpenBusLatch,
+    dma_bus_values: [u32; 4],
 }
 
 #[derive(Serialize, Deserialize)]
@@ -119,6 +135,25 @@ struct LegacySaveState {
     cpu_state: arm7tdmi::SavedCpuState,
 }
 
+impl From<SaveStateV4> for SaveState {
+    fn from(previous: SaveStateV4) -> Self {
+        Self {
+            scheduler: previous.scheduler,
+            io_devs: previous.io_devs,
+            cartridge: previous.cartridge,
+            ewram: previous.ewram,
+            iwram: previous.iwram,
+            interrupt_flags: previous.interrupt_flags,
+            cpu_state: previous.cpu_state,
+            backup_save_snapshot: previous.backup_save_snapshot,
+            cpu_open_bus_latch: previous.cpu_open_bus_latch,
+            dma_bus_values: previous.dma_bus_values,
+            dma_shared_bus_value: 0,
+            dma_start_pc: None,
+        }
+    }
+}
+
 impl From<SaveStateV3> for SaveState {
     fn from(previous: SaveStateV3) -> Self {
         Self {
@@ -134,6 +169,8 @@ impl From<SaveStateV3> for SaveState {
             // The previous format had one shared latch. Replicate it so old
             // save states retain their observable behavior on every channel.
             dma_bus_values: [previous.dma_bus_value; 4],
+            dma_shared_bus_value: 0,
+            dma_start_pc: None,
         }
     }
 }
@@ -151,6 +188,8 @@ impl From<SaveStateV2> for SaveState {
             backup_save_snapshot: previous.backup_save_snapshot,
             cpu_open_bus_latch: previous.cpu_open_bus_latch,
             dma_bus_values: [0; 4],
+            dma_shared_bus_value: 0,
+            dma_start_pc: None,
         }
     }
 }
@@ -168,6 +207,8 @@ impl From<SaveStateV1> for SaveState {
             backup_save_snapshot: previous.backup_save_snapshot,
             cpu_open_bus_latch: CpuOpenBusLatch::from_word(previous.cpu_data_bus_latch),
             dma_bus_values: [0; 4],
+            dma_shared_bus_value: 0,
+            dma_start_pc: None,
         }
     }
 }
@@ -185,6 +226,8 @@ impl From<SaveStateV0> for SaveState {
             backup_save_snapshot: previous.backup_save_snapshot,
             cpu_open_bus_latch: CpuOpenBusLatch::default(),
             dma_bus_values: [0; 4],
+            dma_shared_bus_value: 0,
+            dma_start_pc: None,
         }
     }
 }
@@ -202,6 +245,8 @@ impl From<LegacySaveState> for SaveState {
             backup_save_snapshot: None,
             cpu_open_bus_latch: CpuOpenBusLatch::default(),
             dma_bus_values: [0; 4],
+            dma_shared_bus_value: 0,
+            dma_start_pc: None,
         }
     }
 }
@@ -231,6 +276,7 @@ fn decode_save_state(
             "trailing bytes in save state",
         )),
         Err(current_error) => {
+            decode_previous!(SaveStateV4);
             decode_previous!(SaveStateV3);
             decode_previous!(SaveStateV2);
             decode_previous!(SaveStateV1);
@@ -326,6 +372,8 @@ impl GameBoyAdvance {
         let decoded = decode_save_state(savestate)?;
         let cpu_open_bus_latch = decoded.cpu_open_bus_latch;
         let dma_bus_values = decoded.dma_bus_values;
+        let dma_shared_bus_value = decoded.dma_shared_bus_value;
+        let dma_start_pc = decoded.dma_start_pc;
 
         let interrupts = Rc::new(Cell::new(IrqBitmask(decoded.interrupt_flags)));
         let scheduler = decoded.scheduler.make_shared();
@@ -345,6 +393,7 @@ impl GameBoyAdvance {
         ));
         sysbus.set_cpu_open_bus_latch(cpu_open_bus_latch);
         sysbus.set_dma_bus_values(dma_bus_values);
+        sysbus.set_dma_open_bus_state(dma_shared_bus_value, dma_start_pc);
         let mut arm7tdmi = Box::new(Arm7tdmiCore::from_saved_state(
             sysbus.clone(),
             decoded.cpu_state,
@@ -379,6 +428,8 @@ impl GameBoyAdvance {
             backup_save_snapshot: self.sysbus.cartridge.backup_save_snapshot(),
             cpu_open_bus_latch: self.sysbus.cpu_open_bus_latch(),
             dma_bus_values: self.sysbus.dma_bus_values(),
+            dma_shared_bus_value: self.sysbus.dma_shared_bus_value(),
+            dma_start_pc: self.sysbus.dma_start_pc(),
         };
 
         bincode::serde::encode_to_vec(&s, CONFIG)
@@ -388,6 +439,8 @@ impl GameBoyAdvance {
         let decoded = decode_save_state(bytes)?;
         let cpu_open_bus_latch = decoded.cpu_open_bus_latch;
         let dma_bus_values = decoded.dma_bus_values;
+        let dma_shared_bus_value = decoded.dma_shared_bus_value;
+        let dma_start_pc = decoded.dma_start_pc;
 
         let mut cartridge = decoded.cartridge;
         cartridge.restore_backup_save_snapshot(decoded.backup_save_snapshot);
@@ -406,6 +459,7 @@ impl GameBoyAdvance {
         self.sysbus.set_ewram(decoded.ewram);
         self.sysbus.set_cpu_open_bus_latch(cpu_open_bus_latch);
         self.sysbus.set_dma_bus_values(dma_bus_values);
+        self.sysbus.set_dma_open_bus_state(dma_shared_bus_value, dma_start_pc);
         // Redistribute shared pointers
         self.io_devs.connect_irq(self.interrupt_flags.clone());
         self.sysbus.connect_scheduler(self.scheduler.clone());
@@ -655,6 +709,7 @@ impl GameBoyAdvance {
             // Since we only examine the scheduler queue every so often, most events will be handled late by a few cycles.
             // We sacrifice accuricy in favor of performance, otherwise we would have to check the event queue
             // every cpu cycle, where in 99% of cases it will always be empty.
+            let dma_was_active = io.dmac.is_active();
             let new_event = match event {
                 EventType::RunLimitReached => {
                     // If we have pending events, we handle by the next frame.
@@ -673,6 +728,9 @@ impl GameBoyAdvance {
                 EventType::Gpu(gpu_event) => Some(io.gpu.on_event(gpu_event, &mut *self.sysbus)),
                 EventType::Apu(event) => io.sound.on_event(event, &mut self.audio_interface),
             };
+            if !dma_was_active && io.dmac.is_active() {
+                self.sysbus.set_dma_start_pc(self.cpu.pc);
+            }
             if let Some((new_event, when)) = new_event {
                 // We schedule events added by event handlers relative to the handled event time
                 self.scheduler.schedule_at(new_event, event_time + when)
@@ -1891,14 +1949,59 @@ mod dma_execution_tests {
         let mut gba = test_gba();
         gba.sysbus.set_cpu_open_bus_latch(CpuOpenBusLatch::from_word(Some(0x8877_6655)));
         gba.sysbus.set_dma_bus_values([0x1234_5678, 0x2345_6789, 0x3456_789a, 0x4567_89ab]);
+        gba.sysbus.set_dma_open_bus_state(0xfeed_c0de, Some(0x0800_1234));
         let bytes = gba.save_state().expect("save state should encode");
 
         gba.sysbus.set_cpu_open_bus_latch(CpuOpenBusLatch::default());
         gba.sysbus.set_dma_bus_values([0; 4]);
+        gba.sysbus.set_dma_open_bus_state(0, None);
         gba.restore_state(&bytes)
             .expect("save state should restore");
         assert_eq!(gba.sysbus.cpu_open_bus_latch(), CpuOpenBusLatch::from_word(Some(0x8877_6655)));
         assert_eq!(gba.sysbus.dma_bus_values(), [0x1234_5678, 0x2345_6789, 0x3456_789a, 0x4567_89ab]);
+        assert_eq!(gba.sysbus.dma_shared_bus_value(), 0xfeed_c0de);
+        assert_eq!(gba.sysbus.dma_start_pc(), Some(0x0800_1234));
+    }
+
+    #[test]
+    fn previous_current_save_state_layout_migrates_with_default_shared_dma_state() {
+        #[derive(Serialize)]
+        struct SaveStateV4 {
+            scheduler: Scheduler,
+            io_devs: IoDevices,
+            cartridge: Cartridge,
+            ewram: Box<[u8]>,
+            iwram: Box<[u8]>,
+            interrupt_flags: u16,
+            cpu_state: arm7tdmi::SavedCpuState,
+            backup_save_snapshot: Option<Vec<u8>>,
+            cpu_open_bus_latch: CpuOpenBusLatch,
+            dma_bus_values: [u32; 4],
+        }
+
+        let gba = test_gba_with_sram(None);
+        let current = gba.save_state().expect("save state should encode");
+        let decoded = decode_save_state(&current).expect("current save state should decode");
+        let previous = SaveStateV4 {
+            scheduler: decoded.scheduler.clone(),
+            io_devs: decoded.io_devs.clone(),
+            cartridge: decoded.cartridge.clone(),
+            ewram: decoded.ewram.clone(),
+            iwram: decoded.iwram.clone(),
+            interrupt_flags: decoded.interrupt_flags,
+            cpu_state: decoded.cpu_state.clone(),
+            backup_save_snapshot: decoded.backup_save_snapshot.clone(),
+            cpu_open_bus_latch: decoded.cpu_open_bus_latch,
+            dma_bus_values: decoded.dma_bus_values,
+        };
+        let bytes = bincode::serde::encode_to_vec(&previous, CONFIG)
+            .expect("previous current save-state layout should encode");
+        let migrated = decode_save_state(&bytes)
+            .expect("previous current save-state layout should migrate");
+
+        assert_eq!(migrated.dma_bus_values, decoded.dma_bus_values);
+        assert_eq!(migrated.dma_shared_bus_value, 0);
+        assert_eq!(migrated.dma_start_pc, None);
     }
 
     #[test]
@@ -2142,6 +2245,7 @@ mod dma_execution_tests {
         gba.scheduler.update(3);
         assert!(!gba.handle_events());
         assert!(gba.io_devs.dmac.is_active());
+        assert_eq!(gba.sysbus.dma_start_pc(), Some(gba.cpu.pc));
 
         let transfer_start = gba.scheduler.timestamp();
         for unit in 0..expected.len() {
@@ -2157,6 +2261,8 @@ mod dma_execution_tests {
         // Each halfword uses one EWRAM access (3 cycles) and one IWRAM
         // access (1 cycle), including the sequential accesses in this burst.
         assert_eq!(gba.scheduler.timestamp() - transfer_start, 12);
+        // A 16-bit DMA transfer drives both halves of the shared 32-bit bus.
+        assert_eq!(gba.sysbus.dma_shared_bus_value(), 0x9abc_9abc);
 
         for (index, value) in expected.iter().copied().enumerate() {
             assert_eq!(

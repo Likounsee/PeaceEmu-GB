@@ -266,6 +266,14 @@ fn thumb_open_bus_value(
     value
 }
 
+/// mGBA's reference model exposes the shared DMA bus to a CPU open-bus read
+/// exactly one instruction after the PC captured when DMA was scheduled.
+/// Keep this predicate separate from `read_invalid` until hardware timing is validated.
+#[inline]
+fn dma_open_bus_pc_window_matches(start_pc: Addr, current_pc: Addr, thumb: bool) -> bool {
+    current_pc.wrapping_sub(start_pc) == if thumb { 2 } else { 4 }
+}
+
 #[inline]
 fn sram_access_cycles(byte_cycles: usize, width: MemoryAccessWidth) -> usize {
     byte_cycles
@@ -393,6 +401,10 @@ pub struct SysBus {
     // Per-channel source latches used by DMA reads from inaccessible memory.
     // These are distinct from the shared bus residue visible to CPU open-bus reads after DMA.
     dma_bus_values: [u32; 4],
+    // Shared bus residue updated by each completed DMA transfer unit.
+    dma_shared_bus_value: u32,
+    // CPU PC captured when the scheduler activates a new DMA request.
+    dma_start_pc: Option<Addr>,
     // Two independently updated halfword lanes used by IWRAM Thumb open bus.
     cpu_open_bus_latch: CpuOpenBusLatch,
 
@@ -518,6 +530,7 @@ impl SysBus {
     #[inline]
     pub(crate) fn dma_store_16(&mut self, channel_id: usize, addr: Addr, value: u16, access: MemoryAccess) {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess16);
+        self.dma_shared_bus_value = (value as u32) | ((value as u32) << 16);
         let gpu = &self.io.gpu;
         let video_access_allowed = dma_video_access_allowed(
             addr,
@@ -537,6 +550,7 @@ impl SysBus {
     #[inline]
     pub(crate) fn dma_store_32(&mut self, channel_id: usize, addr: Addr, value: u32, access: MemoryAccess) {
         self.add_cycles(addr, access, MemoryAccessWidth::MemoryAccess32);
+        self.dma_shared_bus_value = value;
         let gpu = &self.io.gpu;
         let video_access_allowed = dma_video_access_allowed(
             addr,
@@ -576,6 +590,8 @@ impl SysBus {
             iwram,
             cycle_luts: luts,
             dma_bus_values: [0; 4],
+            dma_shared_bus_value: 0,
+            dma_start_pc: None,
             cpu_open_bus_latch: CpuOpenBusLatch::default(),
             trace_access: false,
         }
@@ -630,6 +646,33 @@ impl SysBus {
     #[inline]
     pub(crate) fn set_dma_bus_values(&mut self, values: [u32; 4]) {
         self.dma_bus_values = values;
+    }
+
+    #[inline]
+    pub(crate) fn dma_shared_bus_value(&self) -> u32 {
+        self.dma_shared_bus_value
+    }
+
+    #[inline]
+    pub(crate) fn set_dma_start_pc(&mut self, pc: Addr) {
+        self.dma_start_pc = Some(pc);
+    }
+
+    #[inline]
+    pub(crate) fn dma_start_pc(&self) -> Option<Addr> {
+        self.dma_start_pc
+    }
+
+    #[inline]
+    pub(crate) fn dma_pc_window_matches(&self, current_pc: Addr, thumb: bool) -> bool {
+        self.dma_start_pc
+            .is_some_and(|start_pc| dma_open_bus_pc_window_matches(start_pc, current_pc, thumb))
+    }
+
+    #[inline]
+    pub(crate) fn set_dma_open_bus_state(&mut self, bus_value: u32, start_pc: Option<Addr>) {
+        self.dma_shared_bus_value = bus_value;
+        self.dma_start_pc = start_pc;
     }
 
     pub fn get_ewram(&self) -> &[u8] {
@@ -1008,6 +1051,18 @@ mod tests {
 
 
     use super::*;
+
+    #[test]
+    fn dma_open_bus_pc_window_matches_exactly_one_instruction() {
+        let start = 0x0800_1000;
+        assert!(dma_open_bus_pc_window_matches(start, start + 4, false));
+        assert!(!dma_open_bus_pc_window_matches(start, start + 2, false));
+        assert!(!dma_open_bus_pc_window_matches(start, start + 8, false));
+        assert!(dma_open_bus_pc_window_matches(start, start + 2, true));
+        assert!(!dma_open_bus_pc_window_matches(start, start + 4, true));
+        assert!(!dma_open_bus_pc_window_matches(start, start + 6, true));
+        assert!(dma_open_bus_pc_window_matches(0xffff_fffc, 0, false));
+    }
 
     #[test]
     fn thumb_open_bus_reconstructs_iwram_alignment_fragments() {
