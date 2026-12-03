@@ -37,7 +37,7 @@ Latest work on `main`:
 - WAITCNT writes/readback now enforce the writable-bit mask `0x5FFF`; POSTFLG writes now honor only bit 0. Added regression tests for both.
 - Added 8-, 16- and 32-bit I/O boundary tests and retained the real-CPU Hades timer/FIFO fixture.
 - DMA shared-bus residue is still not exposed to CPU reads: the Hades timing discrepancy is unresolved, so no hardware behavior is being guessed.
-- Extended WRAM bit-5 tests cover the disabled mirror's 1-cycle timing and restoration of default 3/6-cycle and fast 2/4-cycle EWRAM timing. The full Phase 1 WRAM audit remains open because bit 0's reported disable/remap behavior is ambiguous and lacks a hardware-backed fixture.
+- Extended WRAM bit-5 tests cover the disabled mirror's 1-cycle timing, restoration of default 3/6-cycle and fast 2/4-cycle EWRAM timing, and IWRAM Thumb open-bus lane selection while executing from the mirrored window. The full Phase 1 WRAM audit remains open because bit 0's reported disable/remap behavior is ambiguous and lacks a hardware-backed fixture.
 - WRAM disable/swap behavior for the extended memory-control register remains an open audit item.
 
 Validation:
