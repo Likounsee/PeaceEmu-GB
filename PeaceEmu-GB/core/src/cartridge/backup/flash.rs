@@ -176,6 +176,14 @@ impl Flash {
         bank * BANK_SIZE + (offset & 0xffff)
     }
 
+    pub(crate) fn save_snapshot(&self) -> Vec<u8> {
+        self.memory.bytes().to_vec()
+    }
+
+    pub(crate) fn restore_snapshot(&mut self, snapshot: &[u8]) -> bool {
+        self.memory.restore_snapshot(snapshot)
+    }
+
     pub fn read(&self, addr: u32) -> u8 {
         let offset = (addr & 0xffff) as usize;
 
