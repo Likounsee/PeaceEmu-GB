@@ -53,6 +53,20 @@ struct SaveState {
     cpu_state: arm7tdmi::SavedCpuState,
     backup_save_snapshot: Option<Vec<u8>>,
     cpu_open_bus_latch: CpuOpenBusLatch,
+    dma_bus_value: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SaveStateV2 {
+    scheduler: Scheduler,
+    io_devs: IoDevices,
+    cartridge: Cartridge,
+    ewram: Box<[u8]>,
+    iwram: Box<[u8]>,
+    interrupt_flags: u16,
+    cpu_state: arm7tdmi::SavedCpuState,
+    backup_save_snapshot: Option<Vec<u8>>,
+    cpu_open_bus_latch: CpuOpenBusLatch,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -91,6 +105,23 @@ struct LegacySaveState {
     cpu_state: arm7tdmi::SavedCpuState,
 }
 
+impl From<SaveStateV2> for SaveState {
+    fn from(previous: SaveStateV2) -> Self {
+        Self {
+            scheduler: previous.scheduler,
+            io_devs: previous.io_devs,
+            cartridge: previous.cartridge,
+            ewram: previous.ewram,
+            iwram: previous.iwram,
+            interrupt_flags: previous.interrupt_flags,
+            cpu_state: previous.cpu_state,
+            backup_save_snapshot: previous.backup_save_snapshot,
+            cpu_open_bus_latch: previous.cpu_open_bus_latch,
+            dma_bus_value: 0,
+        }
+    }
+}
+
 impl From<SaveStateV1> for SaveState {
     fn from(previous: SaveStateV1) -> Self {
         Self {
@@ -103,6 +134,7 @@ impl From<SaveStateV1> for SaveState {
             cpu_state: previous.cpu_state,
             backup_save_snapshot: previous.backup_save_snapshot,
             cpu_open_bus_latch: CpuOpenBusLatch::from_word(previous.cpu_data_bus_latch),
+            dma_bus_value: 0,
         }
     }
 }
@@ -119,6 +151,7 @@ impl From<SaveStateV0> for SaveState {
             cpu_state: previous.cpu_state,
             backup_save_snapshot: previous.backup_save_snapshot,
             cpu_open_bus_latch: CpuOpenBusLatch::default(),
+            dma_bus_value: 0,
         }
     }
 }
@@ -135,6 +168,7 @@ impl From<LegacySaveState> for SaveState {
             cpu_state: legacy.cpu_state,
             backup_save_snapshot: None,
             cpu_open_bus_latch: CpuOpenBusLatch::default(),
+            dma_bus_value: 0,
         }
     }
 }
@@ -148,7 +182,17 @@ fn decode_save_state(
             "trailing bytes in save state",
         )),
         Err(current_error) => {
-            match bincode::serde::borrow_decode_from_slice::<Box<SaveStateV1>, _>(
+            match bincode::serde::borrow_decode_from_slice::<Box<SaveStateV2>, _>(
+                bytes, CONFIG,
+            ) {
+                Ok((previous, consumed)) if consumed == bytes.len() => {
+                    Ok(Box::new((*previous).into()))
+                }
+                Ok(_) => Err(bincode::error::DecodeError::Other(
+                    "trailing bytes in save state",
+                )),
+                Err(_) => {
+                    match bincode::serde::borrow_decode_from_slice::<Box<SaveStateV1>, _>(
                 bytes, CONFIG,
             ) {
                 Ok((previous, consumed)) if consumed == bytes.len() => {
@@ -177,6 +221,7 @@ fn decode_save_state(
                                 _ => Err(current_error),
                             }
                         }
+                    }
                     }
                 }
             }
@@ -269,6 +314,7 @@ impl GameBoyAdvance {
     ) -> Result<GameBoyAdvance, bincode::error::DecodeError> {
         let decoded = decode_save_state(savestate)?;
         let cpu_open_bus_latch = decoded.cpu_open_bus_latch;
+        let dma_bus_value = decoded.dma_bus_value;
 
         let interrupts = Rc::new(Cell::new(IrqBitmask(decoded.interrupt_flags)));
         let scheduler = decoded.scheduler.make_shared();
@@ -287,6 +333,7 @@ impl GameBoyAdvance {
             decoded.iwram,
         ));
         sysbus.set_cpu_open_bus_latch(cpu_open_bus_latch);
+        sysbus.set_dma_bus_value(dma_bus_value);
         let mut arm7tdmi = Box::new(Arm7tdmiCore::from_saved_state(
             sysbus.clone(),
             decoded.cpu_state,
@@ -320,6 +367,7 @@ impl GameBoyAdvance {
             scheduler: self.scheduler.clone_inner(),
             backup_save_snapshot: self.sysbus.cartridge.backup_save_snapshot(),
             cpu_open_bus_latch: self.sysbus.cpu_open_bus_latch(),
+            dma_bus_value: self.sysbus.dma_bus_value(),
         };
 
         bincode::serde::encode_to_vec(&s, CONFIG)
@@ -328,6 +376,7 @@ impl GameBoyAdvance {
     pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), bincode::error::DecodeError> {
         let decoded = decode_save_state(bytes)?;
         let cpu_open_bus_latch = decoded.cpu_open_bus_latch;
+        let dma_bus_value = decoded.dma_bus_value;
 
         let mut cartridge = decoded.cartridge;
         cartridge.restore_backup_save_snapshot(decoded.backup_save_snapshot);
@@ -345,6 +394,7 @@ impl GameBoyAdvance {
         self.sysbus.set_iwram(decoded.iwram);
         self.sysbus.set_ewram(decoded.ewram);
         self.sysbus.set_cpu_open_bus_latch(cpu_open_bus_latch);
+        self.sysbus.set_dma_bus_value(dma_bus_value);
         // Redistribute shared pointers
         self.io_devs.connect_irq(self.interrupt_flags.clone());
         self.sysbus.connect_scheduler(self.scheduler.clone());
