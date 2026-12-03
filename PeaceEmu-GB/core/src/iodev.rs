@@ -722,7 +722,6 @@ mod haltcnt_tests {
         // are reserved. In the high halfword, bits 8-15 map to register
         // bits 24-31; bits 0-7 (register bits 16-23) are unused.
         assert_eq!(mask_extended_waitcnt_low(u16::MAX), 0x002f);
-        assert_eq!(mask_extended_waitcnt_low(0xffff), 0x002f);
         assert_eq!(mask_extended_waitcnt_high(u16::MAX), 0xff00);
         assert_eq!(mask_extended_waitcnt_high(0x0f00), 0x0f00);
         assert_eq!(mask_extended_waitcnt_high(0x00ff), 0);
