@@ -17,7 +17,8 @@ The core remains an internal component developed for PeaceEmu. Its existing Rust
 - Hardened Flash command handling: unknown or invalid command sequences are ignored safely, invalid chip-ID offsets return `0xff`, sector erases are bounds-checked, and bank selection is constrained by physical backing capacity.
 - Hardened EEPROM protocol counters and invalid commands; added DMA3 integration coverage for 512-byte and 8-KiB EEPROMs, ROM-size-dependent mapping and DMA transfers that cross into the mapped EEPROM window.
 - Added Sound FIFO wraparound, empty/full, reset and corrupted-state tests. FIFO indices and counts are normalized before ring-buffer access.
-- Removed an unnecessary `unreachable_unchecked` from ARM condition decoding. The decoder now safely falls back to `ArmCond::Invalid`, and a regression test verifies that all 16 condition-code nibbles have defined variants.
+- Removed unchecked ARM condition-code and ALU opcode decoding. Condition codes use the explicit `ArmCond::Invalid` fallback, while the 4-bit ALU opcode decoder uses a checked conversion; regression tests cover all 16 encodings for both fields.
+- Fixed STOP wakeup handling so the run-limit event is restored after a successful keypad wake. The CPU run loop now uses a safe next-event timestamp accessor instead of dereferencing the scheduler queue with `unreachable_unchecked`.
 - Added save-state decoder checks that reject trailing bytes while preserving exact legacy-format compatibility.
 
 ## Remaining confirmed audit findings
@@ -27,7 +28,7 @@ The core remains an internal component developed for PeaceEmu. Its existing Rust
 1. **Open-bus writes are unfinished.** The 8-, 16- and 32-bit invalid-address write paths in `sysbus.rs` still contain TODOs. Expected latch behavior must be established from hardware documentation and tested before implementation; silently inventing a value would risk regressions.
 2. **Thumb open-bus reads have an unresolved pipeline detail.** In `SysBus::read_invalid`, the BIOS/OAM Thumb path contains a TODO about the expected `$+6` value versus the currently available prefetch state. This needs a documented pipeline model and targeted tests.
 3. **Memory mirroring needs systematic validation.** EWRAM and IWRAM accesses are masked to implement mirroring. Preserve the existing mapping until address boundaries, access widths and mirror behavior are covered by regression tests.
-4. **Scheduler unchecked access needs an invariant audit.** `GameBoyAdvance::run` calls `timestamp_of_next_event_unchecked` after scheduling a run-limit event. The fast path is intentional, but all early exits and event-removal paths must continue to preserve the non-empty-queue invariant.
+4. ~~Scheduler unchecked access needs an invariant audit.~~ **Resolved:** STOP wakeup now restores the run-limit event, and the CPU run loop reads the next timestamp through a safe `Option`-returning accessor.
 
 ### Medium priority
 
