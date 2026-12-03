@@ -700,6 +700,7 @@ mod dma_execution_tests {
         let start = gba.scheduler.timestamp();
         assert_eq!(gba.sysbus.fetch_16(address, MemoryAccess::NonSeq), 0xcdef);
         assert_eq!(gba.scheduler.timestamp() - start, 3);
+        assert_eq!(gba.sysbus.cpu_data_bus_latch(), None);
 
         let start = gba.scheduler.timestamp();
         assert_eq!(gba.sysbus.load_16(address, MemoryAccess::NonSeq), 0xcdef);
@@ -708,6 +709,7 @@ mod dma_execution_tests {
         let start = gba.scheduler.timestamp();
         assert_eq!(gba.sysbus.fetch_32(address, MemoryAccess::NonSeq), 0x89ab_cdef);
         assert_eq!(gba.scheduler.timestamp() - start, 6);
+        assert_eq!(gba.sysbus.cpu_data_bus_latch(), Some(0xcdef));
 
         let start = gba.scheduler.timestamp();
         assert_eq!(gba.sysbus.load_32(address, MemoryAccess::NonSeq), 0x89ab_cdef);
