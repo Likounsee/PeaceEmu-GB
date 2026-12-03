@@ -68,6 +68,24 @@ pub trait MemoryInterface {
     /// Read a word
     fn load_32(&mut self, addr: u32, access: MemoryAccess) -> u32;
 
+    /// Fetch an ARM instruction from the instruction bus.
+    ///
+    /// The default preserves compatibility with memory implementations that
+    /// do not distinguish instruction fetches from data reads. Hardware-aware
+    /// buses can override this to track fetch-side pipeline state separately.
+    #[inline]
+    fn fetch_32(&mut self, addr: u32, access: MemoryAccess) -> u32 {
+        self.load_32(addr, access)
+    }
+
+    /// Fetch a Thumb instruction from the instruction bus.
+    ///
+    /// Simple memory implementations may share this path with data reads.
+    #[inline]
+    fn fetch_16(&mut self, addr: u32, access: MemoryAccess) -> u16 {
+        self.load_16(addr, access)
+    }
+
     /// Write a byte
     fn store_8(&mut self, addr: u32, value: u8, access: MemoryAccess);
     /// Write a halfword
@@ -92,6 +110,16 @@ impl<I: MemoryInterface> MemoryInterface for Arm7tdmiCore<I> {
     #[inline]
     fn load_32(&mut self, addr: u32, access: MemoryAccess) -> u32 {
         self.bus.load_32(addr & !3, access)
+    }
+
+    #[inline]
+    fn fetch_16(&mut self, addr: u32, access: MemoryAccess) -> u16 {
+        self.bus.fetch_16(addr & !1, access)
+    }
+
+    #[inline]
+    fn fetch_32(&mut self, addr: u32, access: MemoryAccess) -> u32 {
+        self.bus.fetch_32(addr & !3, access)
     }
 
     #[inline]
