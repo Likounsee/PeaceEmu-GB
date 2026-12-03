@@ -20,7 +20,17 @@ impl SoundFifo {
         }
     }
 
+    /// Repair ring-buffer invariants before touching the backing array.
+    /// Save states are external input and may contain invalid indices or counts.
+    #[inline]
+    fn normalize(&mut self) {
+        self.wr_pos %= SOUND_FIFO_CAPACITY;
+        self.rd_pos %= SOUND_FIFO_CAPACITY;
+        self.count = self.count.min(SOUND_FIFO_CAPACITY);
+    }
+
     pub fn write(&mut self, value: i8) {
+        self.normalize();
         if self.count >= SOUND_FIFO_CAPACITY {
             return;
         }
@@ -30,9 +40,10 @@ impl SoundFifo {
     }
 
     pub fn read(&mut self) -> i8 {
+        self.normalize();
         if self.count == 0 {
             return 0;
-        };
+        }
         let value = self.data[self.rd_pos];
         self.rd_pos = (self.rd_pos + 1) % SOUND_FIFO_CAPACITY;
         self.count -= 1;
@@ -40,7 +51,7 @@ impl SoundFifo {
     }
 
     pub fn count(&self) -> usize {
-        self.count
+        self.count.min(SOUND_FIFO_CAPACITY)
     }
 
     pub fn reset(&mut self) {
@@ -92,6 +103,26 @@ mod tests {
             assert_eq!(fifo.read(), expected);
         }
         assert_eq!(fifo.read(), 0);
+    }
+
+    #[test]
+    fn corrupted_fifo_state_is_normalized_before_access() {
+        let mut fifo = SoundFifo::new();
+        fifo.wr_pos = usize::MAX;
+        fifo.rd_pos = usize::MAX;
+        fifo.count = usize::MAX;
+
+        assert_eq!(fifo.count(), SOUND_FIFO_CAPACITY);
+        assert_eq!(fifo.read(), 0);
+        assert_eq!(fifo.count(), SOUND_FIFO_CAPACITY - 1);
+
+        fifo.reset();
+        fifo.wr_pos = usize::MAX;
+        fifo.rd_pos = usize::MAX;
+        fifo.write(0x2a);
+        assert_eq!(fifo.count(), 1);
+        assert_eq!(fifo.read(), 0x2a);
+        assert_eq!(fifo.count(), 0);
     }
 
     #[test]
