@@ -60,6 +60,40 @@ impl Cartridge {
         self.bytes = bytes;
     }
 
+    /// Capture the active cartridge save memory independently from its backing path.
+    /// Save states need this snapshot because BackupFile's legacy serialized shape
+    /// intentionally contains only the save geometry and path.
+    pub(crate) fn backup_save_snapshot(&self) -> Option<Vec<u8>> {
+        match &self.backup {
+            BackupMedia::Sram(memory) => Some(memory.bytes().to_vec()),
+            BackupMedia::Flash(flash) => Some(flash.save_snapshot()),
+            BackupMedia::Eeprom(eeprom) => Some(eeprom.save_snapshot()),
+            BackupMedia::Undetected => None,
+        }
+    }
+
+    /// Restore the save-memory bytes captured alongside a save state.
+    /// Each backend validates its existing geometry before accepting the snapshot.
+    pub(crate) fn restore_backup_save_snapshot(&mut self, snapshot: Option<Vec<u8>>) {
+        let Some(snapshot) = snapshot else {
+            return;
+        };
+
+        let restored = match &mut self.backup {
+            BackupMedia::Sram(memory) => memory.restore_snapshot(&snapshot),
+            BackupMedia::Flash(flash) => flash.restore_snapshot(&snapshot),
+            BackupMedia::Eeprom(eeprom) => eeprom.restore_snapshot(&snapshot),
+            BackupMedia::Undetected => {
+                log::warn!("ignored cartridge save-state snapshot without detected backup media");
+                false
+            }
+        };
+
+        if !restored {
+            log::warn!("cartridge save-state snapshot was not applied");
+        }
+    }
+
     pub fn get_rom_bytes(&self) -> &[u8] {
         &self.bytes
     }
