@@ -266,9 +266,10 @@ fn thumb_open_bus_value(
     value
 }
 
-/// mGBA's reference model exposes the shared DMA bus to a CPU open-bus read
-/// exactly one instruction after the PC captured when DMA was scheduled.
-/// Keep this predicate separate from `read_invalid` until hardware timing is validated.
+/// mGBA's reference model qualifies the shared DMA bus by the PC advancing
+/// exactly one instruction after DMA activation. Keep this predicate isolated
+/// from `read_invalid` until the hardware timing boundary is validated.
+#[cfg(test)]
 #[inline]
 fn dma_open_bus_pc_window_matches(start_pc: Addr, current_pc: Addr, thumb: bool) -> bool {
     current_pc.wrapping_sub(start_pc) == if thumb { 2 } else { 4 }
@@ -661,12 +662,6 @@ impl SysBus {
     #[inline]
     pub(crate) fn dma_start_pc(&self) -> Option<Addr> {
         self.dma_start_pc
-    }
-
-    #[inline]
-    pub(crate) fn dma_pc_window_matches(&self, current_pc: Addr, thumb: bool) -> bool {
-        self.dma_start_pc
-            .is_some_and(|start_pc| dma_open_bus_pc_window_matches(start_pc, current_pc, thumb))
     }
 
     #[inline]
