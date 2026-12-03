@@ -565,6 +565,145 @@ mod dma_execution_tests {
         GameBoyAdvance::new(vec![0; 0x4000].into_boxed_slice(), cartridge, NullAudio::new())
     }
 
+    fn test_gba_with_eeprom() -> GameBoyAdvance {
+        let mut rom = vec![0; 0x200];
+        rom[0xa0..0xac].copy_from_slice(b"EEPROM TEST ");
+        rom[0xac..0xb0].copy_from_slice(b"EPRM");
+        rom[0xb0..0xb2].copy_from_slice(b"01");
+        rom[0xb2] = 0x96;
+        let cartridge = GamepakBuilder::new()
+            .buffer(&rom)
+            .with_eeprom()
+            .without_backup_to_file()
+            .build()
+            .expect("minimal EEPROM test ROM should load");
+
+        GameBoyAdvance::new(vec![0; 0x4000].into_boxed_slice(), cartridge, NullAudio::new())
+    }
+
+    fn run_dma3(
+        gba: &mut GameBoyAdvance,
+        source: u32,
+        destination: u32,
+        count: u16,
+        control: u16,
+    ) {
+        gba.io_devs.dmac.write_16(3, 0, source as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(3, 2, (source >> 16) as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(3, 4, destination as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(3, 6, (destination >> 16) as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(3, 8, count, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(3, 10, control | (1 << 15), &mut gba.scheduler);
+
+        gba.scheduler.update(3);
+        assert!(!gba.handle_events());
+        assert!(gba.io_devs.dmac.is_active());
+
+        for _ in 0..count {
+            gba.single_step();
+        }
+        assert!(!gba.io_devs.dmac.is_active());
+    }
+
+    fn eeprom_write_request(block: usize, payload: [u8; 8]) -> Vec<u16> {
+        let mut bits = vec![0; 73];
+        bits[0] = 1;
+        bits[1] = 0;
+        for bit in 0..6 {
+            bits[2 + bit] = ((block >> (5 - bit)) & 1) as u16;
+        }
+        for (byte_index, byte) in payload.into_iter().enumerate() {
+            for bit in 0..8 {
+                bits[8 + byte_index * 8 + bit] = ((byte >> (7 - bit)) & 1) as u16;
+            }
+        }
+        bits
+    }
+
+    fn eeprom_read_request(block: usize) -> Vec<u16> {
+        let mut bits = vec![0; 9];
+        bits[0] = 1;
+        bits[1] = 1;
+        for bit in 0..6 {
+            bits[2 + bit] = ((block >> (5 - bit)) & 1) as u16;
+        }
+        bits
+    }
+
+    #[test]
+    fn dma3_detects_eeprom_and_round_trips_a_page_through_the_real_bus() {
+        use crate::cartridge::EEPROM_BASE_ADDR;
+
+        let mut gba = test_gba_with_eeprom();
+        let write_source = 0x0200_0000;
+        let read_request_source = 0x0200_0200;
+        let readback_destination = 0x0200_0400;
+        let payload = *b"DMA3-EEP";
+        let block = 3usize;
+
+        let write_request = eeprom_write_request(block, payload);
+        for (index, bit) in write_request.iter().copied().enumerate() {
+            gba.sysbus.store_16(
+                write_source + index as u32 * 2,
+                bit,
+                MemoryAccess::NonSeq,
+            );
+        }
+
+        // DMA3 sends a 73-halfword write transaction. The transfer length
+        // identifies the 512-byte EEPROM before the serial bits are clocked.
+        run_dma3(
+            &mut gba,
+            write_source,
+            EEPROM_BASE_ADDR,
+            write_request.len() as u16,
+            1 << 5, // fixed EEPROM destination
+        );
+
+        let read_request = eeprom_read_request(block);
+        for (index, bit) in read_request.iter().copied().enumerate() {
+            gba.sysbus.store_16(
+                read_request_source + index as u32 * 2,
+                bit,
+                MemoryAccess::NonSeq,
+            );
+        }
+
+        // Issue READ command, then clock its four dummy bits and 64 data bits
+        // back through a second real DMA3 transaction.
+        run_dma3(
+            &mut gba,
+            read_request_source,
+            EEPROM_BASE_ADDR,
+            read_request.len() as u16,
+            1 << 5,
+        );
+        run_dma3(
+            &mut gba,
+            EEPROM_BASE_ADDR,
+            readback_destination,
+            68,
+            1 << 7, // fixed EEPROM source
+        );
+
+        let mut actual = [0u8; 8];
+        for (byte_index, byte) in actual.iter_mut().enumerate() {
+            for bit in 0..8 {
+                let value = gba.sysbus.load_16(
+                    readback_destination + (4 + byte_index as u32 * 8 + bit) * 2,
+                    MemoryAccess::NonSeq,
+                );
+                *byte = (*byte << 1) | (value as u8 & 1);
+            }
+        }
+
+        assert_eq!(actual, payload);
+        assert!(matches!(
+            gba.sysbus.cartridge.backup,
+            crate::cartridge::BackupMedia::Eeprom(_)
+        ));
+    }
+
     #[test]
     fn immediate_dma_executes_a_real_bus_transfer_and_raises_completion_irq() {
         let mut gba = test_gba();
