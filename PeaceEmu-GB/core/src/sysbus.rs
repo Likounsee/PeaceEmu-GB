@@ -7,6 +7,7 @@ use super::bios::Bios;
 use super::cartridge::Cartridge;
 use super::dma::DmaNotifer;
 use super::iodev::{IoDevices, WaitControl};
+use super::mgba_debug::DebugPort;
 use super::sched::*;
 use arm7tdmi::{self, Arm7tdmiCore};
 use rustboyadvance_utils::{Shared, WeakPointer};
@@ -100,6 +101,26 @@ fn dma_source_uses_open_bus(channel_id: usize, addr: Addr) -> bool {
 #[inline]
 fn dma_source_uses_cpu_prefetch(addr: Addr) -> bool {
     (addr >> 24) as usize == PAGE_IOMEM && !is_dma_internal_source_address(addr)
+}
+
+/// The GBA's ordinary I/O register aperture is exactly 1 KiB. The
+/// undocumented mGBA debug port is separately decoded at 0x04000800.
+/// An access wholly outside both decoded regions is unused memory and
+/// must follow the CPU open-bus path, not IoDevices' unimplemented-zero
+/// fallback.
+#[inline]
+fn io_read_access_is_mapped(offset: Addr, width: MemoryAccessWidth) -> bool {
+    let byte_count = match width {
+        MemoryAccessWidth::MemoryAccess8 => 1,
+        MemoryAccessWidth::MemoryAccess16 => 2,
+        MemoryAccessWidth::MemoryAccess32 => 4,
+    };
+    let first_register = offset & !1;
+    let last_register = (offset + byte_count - 1) & !1;
+
+    (first_register..=last_register).step_by(2).all(|register| {
+        register <= 0x03fe || DebugPort::is_debug_access(IOMEM_ADDR + register)
+    })
 }
 
 #[inline]
@@ -847,12 +868,16 @@ impl BusIO for SysBus {
             EWRAM_ADDR => self.ewram.read_32(addr & 0x3_fffc),
             IWRAM_ADDR => self.iwram.read_32(addr & 0x7ffc),
             IOMEM_ADDR => {
-                let addr = if addr & 0xfffc == 0x8000 {
+                let io_offset = if addr & 0xfffc == 0x8000 {
                     0x800
                 } else {
                     addr & 0x00fffffc
                 };
-                self.io.read_32(addr)
+                if io_read_access_is_mapped(io_offset, MemoryAccessWidth::MemoryAccess32) {
+                    self.io.read_32(io_offset)
+                } else {
+                    self.read_invalid(addr)
+                }
             }
             PALRAM_ADDR | VRAM_ADDR | OAM_ADDR => self.io.gpu.read_32(addr),
             GAMEPAK_WS0_LO | GAMEPAK_WS0_HI | GAMEPAK_WS1_LO | GAMEPAK_WS1_HI | GAMEPAK_WS2_LO => {
@@ -877,12 +902,16 @@ impl BusIO for SysBus {
             EWRAM_ADDR => self.ewram.read_16(addr & 0x3_fffe),
             IWRAM_ADDR => self.iwram.read_16(addr & 0x7ffe),
             IOMEM_ADDR => {
-                let addr = if addr & 0xfffe == 0x8000 {
+                let io_offset = if addr & 0xfffe == 0x8000 {
                     0x800
                 } else {
                     addr & 0x00fffffe
                 };
-                self.io.read_16(addr)
+                if io_read_access_is_mapped(io_offset, MemoryAccessWidth::MemoryAccess16) {
+                    self.io.read_16(io_offset)
+                } else {
+                    self.read_invalid(addr) as u16
+                }
             }
             PALRAM_ADDR | VRAM_ADDR | OAM_ADDR => self.io.gpu.read_16(addr),
             GAMEPAK_WS0_LO | GAMEPAK_WS0_HI | GAMEPAK_WS1_LO | GAMEPAK_WS1_HI | GAMEPAK_WS2_LO => {
@@ -907,12 +936,16 @@ impl BusIO for SysBus {
             EWRAM_ADDR => self.ewram.read_8(addr & 0x3_ffff),
             IWRAM_ADDR => self.iwram.read_8(addr & 0x7fff),
             IOMEM_ADDR => {
-                let addr = if addr & 0xffff == 0x8000 {
+                let io_offset = if addr & 0xffff == 0x8000 {
                     0x800
                 } else {
                     addr & 0x00ffffff
                 };
-                self.io.read_8(addr)
+                if io_read_access_is_mapped(io_offset, MemoryAccessWidth::MemoryAccess8) {
+                    self.io.read_8(io_offset)
+                } else {
+                    self.read_invalid(addr) as u8
+                }
             }
             PALRAM_ADDR | VRAM_ADDR | OAM_ADDR => self.io.gpu.read_8(addr),
             GAMEPAK_WS0_LO | GAMEPAK_WS0_HI | GAMEPAK_WS1_LO | GAMEPAK_WS1_HI | GAMEPAK_WS2_LO => {
@@ -1145,6 +1178,22 @@ mod tests {
 
 
     use super::*;
+
+    #[test]
+    fn io_read_decode_distinguishes_the_register_aperture_from_unused_memory() {
+        assert!(io_read_access_is_mapped(0x03ff, MemoryAccessWidth::MemoryAccess8));
+        assert!(!io_read_access_is_mapped(0x0400, MemoryAccessWidth::MemoryAccess8));
+        assert!(io_read_access_is_mapped(0x03fe, MemoryAccessWidth::MemoryAccess16));
+        assert!(!io_read_access_is_mapped(0x0400, MemoryAccessWidth::MemoryAccess16));
+        assert!(io_read_access_is_mapped(0x03fc, MemoryAccessWidth::MemoryAccess32));
+        assert!(!io_read_access_is_mapped(0x0400, MemoryAccessWidth::MemoryAccess32));
+
+        // Preserve the explicitly decoded mGBA debug-port aperture.
+        assert!(io_read_access_is_mapped(0x0800, MemoryAccessWidth::MemoryAccess16));
+        assert!(io_read_access_is_mapped(0x0804, MemoryAccessWidth::MemoryAccess32));
+        assert!(!io_read_access_is_mapped(0x0404, MemoryAccessWidth::MemoryAccess16));
+        assert!(!io_read_access_is_mapped(0x0904, MemoryAccessWidth::MemoryAccess16));
+    }
 
     #[test]
     fn dma_open_bus_pc_window_matches_exactly_one_instruction() {

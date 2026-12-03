@@ -2892,8 +2892,8 @@ mod dma_execution_tests {
             );
 
             // The first timer callback is reached after the first real NOP
-            // in this model. The I/O decoder currently returns zero for the
-            // unmapped 0x04000FF0 read instead of exposing the DMA residue.
+            // in this model. The unused I/O address now follows the CPU
+            // prefetch open-bus path; DMA residue visibility remains unproven.
             assert!(
                 captured_pc.unwrap() >= IWRAM_BASE + 24
                     && captured_pc.unwrap() <= load_pc + 8,
@@ -2904,11 +2904,13 @@ mod dma_execution_tests {
                 Some(load_pc + 8),
                 "invalid-load pipeline PC mismatch for {nop_count} NOPs"
             );
-            // Keep the observed CPU result available for diagnostics, but do
-            // not freeze the current zero fallback as expected hardware behavior.
-            assert!(
-                invalid_load_result.is_some(),
-                "invalid I/O load did not produce a CPU result for {nop_count} NOPs"
+            // This instruction stream has a nonzero prefetched word at the
+            // invalid read. Do not mistake this for proof that DMA residue is
+            // visible to the CPU; the expected hardware DMA value is still open.
+            assert_ne!(
+                invalid_load_result,
+                Some(0),
+                "unused I/O read incorrectly used the generic zero fallback for {nop_count} NOPs"
             );
             assert_eq!(gba.cpu.get_next_pc(), load_pc + 4);
         }
