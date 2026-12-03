@@ -562,17 +562,19 @@ mod instruction_fetch_tests {
         data_reads: Rc<Cell<usize>>,
         instruction_fetches: Rc<Cell<usize>>,
         open_bus_latch: Rc<Cell<Option<u32>>>,
+        byte_value: u8,
+        halfword_value: u16,
     }
 
     impl MemoryInterface for CountingMemory {
         fn load_8(&mut self, _addr: u32, _access: MemoryAccess) -> u8 {
             self.data_reads.set(self.data_reads.get() + 1);
-            0
+            self.byte_value
         }
 
         fn load_16(&mut self, _addr: u32, _access: MemoryAccess) -> u16 {
             self.data_reads.set(self.data_reads.get() + 1);
-            0x1234
+            self.halfword_value
         }
 
         fn load_32(&mut self, _addr: u32, _access: MemoryAccess) -> u32 {
@@ -619,6 +621,31 @@ mod instruction_fetch_tests {
     }
 
     #[test]
+    fn signed_load_helpers_latch_the_cpu_visible_sign_extended_value() {
+        let data_reads = Rc::new(Cell::new(0));
+        let instruction_fetches = Rc::new(Cell::new(0));
+        let open_bus_latch = Rc::new(Cell::new(None));
+        let bus = Shared::new(CountingMemory {
+            data_reads,
+            instruction_fetches,
+            open_bus_latch: open_bus_latch.clone(),
+            byte_value: 0x80,
+            halfword_value: 0x8001,
+        });
+        let mut cpu = Arm7tdmiCore::new(bus);
+
+        assert_eq!(cpu.ldr_sign_byte(0x100, NonSeq), 0xffff_ff80);
+        assert_eq!(open_bus_latch.get(), Some(0xffff_ff80));
+
+        assert_eq!(cpu.ldr_sign_half(0x100, NonSeq), 0xffff_8001);
+        assert_eq!(open_bus_latch.get(), Some(0xffff_8001));
+
+        // An odd LDRSH address follows the signed-byte path on ARM7TDMI.
+        assert_eq!(cpu.ldr_sign_half(0x101, NonSeq), 0xffff_ff80);
+        assert_eq!(open_bus_latch.get(), Some(0xffff_ff80));
+    }
+
+    #[test]
     fn pipeline_fetches_are_distinct_from_cpu_data_reads() {
         let data_reads = Rc::new(Cell::new(0));
         let instruction_fetches = Rc::new(Cell::new(0));
@@ -627,6 +654,8 @@ mod instruction_fetch_tests {
             data_reads: data_reads.clone(),
             instruction_fetches: instruction_fetches.clone(),
             open_bus_latch: open_bus_latch.clone(),
+            byte_value: 0x12,
+            halfword_value: 0x1234,
         });
         let mut cpu = Arm7tdmiCore::new(bus);
 
