@@ -376,6 +376,30 @@ mod tests {
     }
 
     #[test]
+    fn restoring_flash_save_state_snapshot_updates_persistent_storage() {
+        let path = std::env::temp_dir().join(format!(
+            "peaceemu-flash-snapshot-{}.sav",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let mut flash = Flash::new(Some(path.clone()), FlashSize::Flash128k);
+
+        flash.memory.bytes_mut()[0x1_2345] = 0x68;
+        flash.memory.flush();
+        let snapshot = flash.save_snapshot();
+
+        flash.memory.bytes_mut()[0x1_2345] = 0x00;
+        flash.memory.flush();
+        assert_eq!(std::fs::read(&path).unwrap()[0x1_2345], 0x00);
+
+        assert!(flash.restore_snapshot(&snapshot));
+        assert_eq!(flash.memory.bytes()[0x1_2345], 0x68);
+        assert_eq!(std::fs::read(&path).unwrap()[0x1_2345], 0x68);
+
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn bank_selection_is_limited_to_physical_flash_banks() {
         let mut flash = Flash::new(None, FlashSize::Flash128k);
         unlock_and_command(&mut flash, 0xB0);
