@@ -152,6 +152,24 @@ impl BackupFile {
         &mut self.buffer
     }
 
+    /// Restore a save-state snapshot without changing the configured save geometry.
+    /// A mismatched snapshot is rejected so corrupted state data cannot resize or
+    /// overwrite a valid cartridge save with an unexpected layout.
+    pub(crate) fn restore_snapshot(&mut self, snapshot: &[u8]) -> bool {
+        if snapshot.len() != self.buffer.len() {
+            log::warn!(
+                "ignored cartridge save-state snapshot with size {} (expected {})",
+                snapshot.len(),
+                self.buffer.len()
+            );
+            return false;
+        }
+
+        self.buffer.copy_from_slice(snapshot);
+        self.flush();
+        true
+    }
+
     pub fn flush(&mut self) {
         if let Some(file) = &mut self.file {
             if let Err(error) = persist_buffer(file, &self.buffer) {
