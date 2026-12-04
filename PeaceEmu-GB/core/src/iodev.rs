@@ -175,28 +175,37 @@ impl SerialController {
     }
 
     fn write_control(&mut self, value: u16, scheduler: &mut SharedScheduler) {
+        let previous_mode = self.normal_mode();
+        let previous_transfer_active = self.transfer_active;
         scheduler.cancel_pending(EventType::SerialTransferComplete);
         self.transfer_active = false;
         self.control = (value & Self::SIOCNT_WRITABLE_MASK) | 0x0004;
 
-        if value & 0x0080 == 0 || self.rcnt & 0x8000 != 0 {
-            self.transfer_active = false;
+        if self.rcnt & 0x8000 != 0 {
             self.control &= !0x0080;
             return;
         }
 
-        // Multiplayer Start/Busy is writable only on the parent. The host
-        // link endpoint owns wire timing and supplies the four received words
-        // through complete_multiplayer_transfer().
+        // Multiplayer Start/Busy is writable only on the parent. A child
+        // cannot clear a transfer already started by its parent by writing
+        // another SIOCNT control value with bit 7 clear.
         if self.control & 0x3000 == 0x2000 {
             self.control &= !0x0080;
-            self.transfer_active = false;
-            if value & 0x0080 != 0 && !self.multiplayer_si_terminal {
-                self.multi_data = [u16::MAX; 4];
+            if self.multiplayer_si_terminal {
+                self.transfer_active =
+                    previous_mode == 0x2000 && previous_transfer_active;
+            } else if value & 0x0080 != 0 {
+                if previous_mode != 0x2000 || !previous_transfer_active {
+                    self.multi_data = [u16::MAX; 4];
+                    self.multiplayer_error = false;
+                }
                 self.transfer_active = true;
-                self.control |= 0x0080;
-                self.multiplayer_error = false;
             }
+            return;
+        }
+
+        if value & 0x0080 == 0 {
+            self.control &= !0x0080;
             return;
         }
 
@@ -204,7 +213,6 @@ impl SerialController {
         // normal-mode transfer here.
         if self.control & 0x3000 == 0x3000 {
             self.control &= !0x0080;
-            self.transfer_active = false;
             return;
         }
 
