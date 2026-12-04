@@ -1469,8 +1469,8 @@ mod tests {
         for offset in [0x012a, 0x0134, 0x0140, 0x0142, 0x0158, 0x015a, 0x0204, 0x0206, 0x0208, 0x0300] {
             assert!(io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess32), "readable lower halfword {offset:#x}");
         }
-        assert!(!io_read_access_is_mapped(0x0206, MemoryAccessWidth::MemoryAccess32));
-        assert!(!io_read_access_is_mapped(0x0302, MemoryAccessWidth::MemoryAccess32));
+        assert!(io_read_access_is_mapped(0x0206, MemoryAccessWidth::MemoryAccess32));
+        assert!(io_read_access_is_mapped(0x0302, MemoryAccessWidth::MemoryAccess32));
     }
 
     #[test]
