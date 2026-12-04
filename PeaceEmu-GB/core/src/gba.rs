@@ -59,6 +59,18 @@ struct SaveState {
     dma_start_pc: Option<u32>,
     extended_waitcnt: u32,
     green_swap: bool,
+    serial: SerialController,
+}
+
+// Exact pre-serial save-state layout for bincode migration.
+#[derive(Serialize, Deserialize)]
+struct SaveStateV7 {
+    scheduler: Scheduler, io_devs: IoDevices, cartridge: Cartridge,
+    ewram: Box<[u8]>, iwram: Box<[u8]>, interrupt_flags: u16,
+    cpu_state: arm7tdmi::SavedCpuState, backup_save_snapshot: Option<Vec<u8>>,
+    cpu_open_bus_latch: CpuOpenBusLatch, iwram_open_bus: u32,
+    dma_bus_values: [u32; 4], dma_shared_bus_value: u32, dma_start_pc: Option<u32>,
+    extended_waitcnt: u32, green_swap: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -163,6 +175,18 @@ struct LegacySaveState {
     cpu_state: arm7tdmi::SavedCpuState,
 }
 
+impl From<SaveStateV7> for SaveState {
+    fn from(p: SaveStateV7) -> Self {
+        Self { scheduler:p.scheduler, io_devs:p.io_devs, cartridge:p.cartridge, ewram:p.ewram,
+            iwram:p.iwram, interrupt_flags:p.interrupt_flags, cpu_state:p.cpu_state,
+            backup_save_snapshot:p.backup_save_snapshot, cpu_open_bus_latch:p.cpu_open_bus_latch,
+            iwram_open_bus:p.iwram_open_bus, dma_bus_values:p.dma_bus_values,
+            dma_shared_bus_value:p.dma_shared_bus_value, dma_start_pc:p.dma_start_pc,
+            extended_waitcnt:p.extended_waitcnt, green_swap:p.green_swap,
+            serial: SerialController::default() }
+    }
+}
+
 impl From<SaveStateV6> for SaveState {
     fn from(p: SaveStateV6) -> Self {
         Self { scheduler:p.scheduler, io_devs:p.io_devs, cartridge:p.cartridge, ewram:p.ewram,
@@ -170,7 +194,8 @@ impl From<SaveStateV6> for SaveState {
             backup_save_snapshot:p.backup_save_snapshot, cpu_open_bus_latch:p.cpu_open_bus_latch,
             iwram_open_bus:p.iwram_open_bus, dma_bus_values:p.dma_bus_values,
             dma_shared_bus_value:p.dma_shared_bus_value, dma_start_pc:p.dma_start_pc,
-            extended_waitcnt:0x0d00_0020, green_swap:false }
+            extended_waitcnt:0x0d00_0020, green_swap:false,
+            serial: SerialController::default(), }
     }
 }
 
@@ -192,6 +217,7 @@ impl From<SaveStateV5> for SaveState {
             dma_start_pc: previous.dma_start_pc,
             extended_waitcnt: 0x0d00_0020,
             green_swap: false,
+            serial: SerialController::default(),
         }
     }
 }
@@ -214,6 +240,7 @@ impl From<SaveStateV4> for SaveState {
             dma_start_pc: None,
             extended_waitcnt: 0x0d00_0020,
             green_swap: false,
+            serial: SerialController::default(),
         }
     }
 }
@@ -238,6 +265,7 @@ impl From<SaveStateV3> for SaveState {
             dma_start_pc: None,
             extended_waitcnt: 0x0d00_0020,
             green_swap: false,
+            serial: SerialController::default(),
         }
     }
 }
@@ -260,6 +288,7 @@ impl From<SaveStateV2> for SaveState {
             dma_start_pc: None,
             extended_waitcnt: 0x0d00_0020,
             green_swap: false,
+            serial: SerialController::default(),
         }
     }
 }
@@ -282,6 +311,7 @@ impl From<SaveStateV1> for SaveState {
             dma_start_pc: None,
             extended_waitcnt: 0x0d00_0020,
             green_swap: false,
+            serial: SerialController::default(),
         }
     }
 }
@@ -304,6 +334,7 @@ impl From<SaveStateV0> for SaveState {
             dma_start_pc: None,
             extended_waitcnt: 0x0d00_0020,
             green_swap: false,
+            serial: SerialController::default(),
         }
     }
 }
@@ -326,6 +357,7 @@ impl From<LegacySaveState> for SaveState {
             dma_start_pc: None,
             extended_waitcnt: 0x0d00_0020,
             green_swap: false,
+            serial: SerialController::default(),
         }
     }
 }
@@ -355,6 +387,7 @@ fn decode_save_state(
             "trailing bytes in save state",
         )),
         Err(current_error) => {
+            decode_previous!(SaveStateV7);
             decode_previous!(SaveStateV6);
             decode_previous!(SaveStateV5);
             decode_previous!(SaveStateV4);
@@ -453,6 +486,7 @@ impl GameBoyAdvance {
         let mut decoded = decode_save_state(savestate)?;
         decoded.io_devs.extended_waitcnt = decoded.extended_waitcnt;
         decoded.io_devs.gpu.green_swap = decoded.green_swap;
+        decoded.io_devs.serial = decoded.serial;
         let cpu_open_bus_latch = decoded.cpu_open_bus_latch;
         let iwram_open_bus = decoded.iwram_open_bus;
         let dma_bus_values = decoded.dma_bus_values;
@@ -518,6 +552,7 @@ impl GameBoyAdvance {
             dma_start_pc: self.sysbus.dma_start_pc(),
             extended_waitcnt: self.io_devs.extended_waitcnt,
             green_swap: self.io_devs.gpu.green_swap,
+            serial: self.io_devs.serial.snapshot(),
         };
 
         bincode::serde::encode_to_vec(&s, CONFIG)
@@ -527,6 +562,7 @@ impl GameBoyAdvance {
         let mut decoded = decode_save_state(bytes)?;
         decoded.io_devs.extended_waitcnt = decoded.extended_waitcnt;
         decoded.io_devs.gpu.green_swap = decoded.green_swap;
+        decoded.io_devs.serial = decoded.serial;
         let cpu_open_bus_latch = decoded.cpu_open_bus_latch;
         let iwram_open_bus = decoded.iwram_open_bus;
         let dma_bus_values = decoded.dma_bus_values;
@@ -822,6 +858,13 @@ impl GameBoyAdvance {
                 }
                 EventType::Gpu(gpu_event) => Some(io.gpu.on_event(gpu_event, &mut *self.sysbus)),
                 EventType::Apu(event) => io.sound.on_event(event, &mut self.audio_interface),
+                EventType::SerialTransferComplete => {
+                    let irq = io.serial.complete_transfer();
+                    if irq {
+                        signal_irq(&io.intc.interrupt_flags, Interrupt::SerialCommunication);
+                    }
+                    None
+                }
             };
             if !dma_was_active
                 && io.dmac.is_active()
@@ -995,6 +1038,32 @@ mod dma_execution_tests {
         gba.restore_state(&bytes).expect("save state should restore");
         assert_eq!(gba.sysbus.load_16(0x0400_0002, MemoryAccess::NonSeq), 1);
         assert!(gba.io_devs.gpu.green_swap);
+    }
+
+    #[test]
+    fn normal_serial_transfer_completes_after_512_cycles_and_raises_irq() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_012a, 0x005a, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x4081, MemoryAccess::NonSeq);
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0080, 0x0080);
+        assert_eq!(gba.scheduler.get_cycles_to_next_event(), 512);
+        gba.scheduler.update(512);
+        assert!(!gba.handle_events());
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0080, 0);
+        assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0x00ff);
+        assert_ne!(gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16), 0);
+    }
+
+    #[test]
+    fn normal_serial_external_clock_and_save_state_keep_transfer_pending() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x4080, MemoryAccess::NonSeq);
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0080, 0x0080);
+        let state = gba.save_state().expect("save state should encode");
+        gba.restore_state(&state).expect("save state should restore");
+        gba.scheduler.update(4096);
+        assert!(!gba.handle_events());
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0080, 0x0080);
     }
 
     #[test]

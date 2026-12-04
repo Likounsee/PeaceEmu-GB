@@ -34,6 +34,8 @@ pub enum EventType {
     Apu(ApuEvent),
     DmaActivateChannel(usize),
     TimerOverflow(usize),
+    // Appended to preserve serialized discriminants of historical events.
+    SerialTransferComplete,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Eq)]

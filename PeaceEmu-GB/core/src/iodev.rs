@@ -6,7 +6,7 @@ use super::dma::DmaController;
 use super::gpu::regs::GpuMemoryMappedIO;
 use super::gpu::regs::WindowFlags;
 use super::gpu::*;
-use super::interrupt::{InterruptConnect, InterruptController, SharedInterruptFlags};
+use super::interrupt::{signal_irq, Interrupt, InterruptConnect, InterruptController, SharedInterruptFlags};
 use super::keypad;
 use super::mgba_debug::DebugPort;
 use super::sched::{ApuEvent, EventType, Scheduler, SchedulerConnect, SharedScheduler};
@@ -47,6 +47,111 @@ pub enum HaltState {
     Stop(u16), // Last KEYINPUT sample, used to detect a new keypad interrupt while clocks are stopped.
 }
 
+
+/// Runtime state for the GBA serial port. Serialized separately by the outer
+/// save-state format so legacy IoDevices bincode layouts remain unchanged.
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, Default, PartialEq, Eq)]
+pub struct SerialController {
+    data32: u32,
+    data8: u8,
+    control: u16,
+    rcnt: u16,
+    transfer_active: bool,
+}
+
+impl SerialController {
+    const SIOCNT_WRITABLE_MASK: u16 = 0x7f8b;
+    const RCNT_WRITABLE_MASK: u16 = 0xc1ff;
+
+    #[inline]
+    fn normal_mode(&self) -> u16 {
+        if self.rcnt & 0x8000 != 0 { 0xffff } else { self.control & 0x3000 }
+    }
+
+    fn read_register(&self, addr: Addr) -> u16 {
+        match addr {
+            REG_SIODATA32_L if self.normal_mode() == 0x1000 => self.data32 as u16,
+            REG_SIODATA32_H if self.normal_mode() == 0x1000 => (self.data32 >> 16) as u16,
+            REG_SIODATA8 if self.normal_mode() == 0 => self.data8 as u16,
+            REG_SIOCNT => (self.control & Self::SIOCNT_WRITABLE_MASK) | 0x0004,
+            REG_RCNT => self.rcnt & Self::RCNT_WRITABLE_MASK,
+            REG_SIODATA32_L..=REG_SIOMULTI3 if self.normal_mode() == 0x2000 => 0xffff,
+            REG_SIODATA32_L..=REG_SIOMULTI3 | REG_SIODATA8 => 0,
+            _ => 0,
+        }
+    }
+
+    fn write_register(&mut self, addr: Addr, value: u16, scheduler: &mut SharedScheduler) {
+        match addr {
+            REG_SIODATA32_L if self.normal_mode() == 0x1000 => {
+                self.data32 = (self.data32 & 0xffff_0000) | value as u32;
+            }
+            REG_SIODATA32_H if self.normal_mode() == 0x1000 => {
+                self.data32 = (self.data32 & 0x0000_ffff) | ((value as u32) << 16);
+            }
+            REG_SIODATA8 if self.normal_mode() == 0 => self.data8 = value as u8,
+            REG_SIOCNT => self.write_control(value, scheduler),
+            REG_RCNT => {
+                self.rcnt = value & Self::RCNT_WRITABLE_MASK;
+                self.abort_transfer(scheduler);
+            }
+            _ => {}
+        }
+    }
+
+    fn abort_transfer(&mut self, scheduler: &mut SharedScheduler) {
+        scheduler.cancel_pending(EventType::SerialTransferComplete);
+        self.transfer_active = false;
+        self.control &= !0x0080;
+    }
+
+    fn write_control(&mut self, value: u16, scheduler: &mut SharedScheduler) {
+        scheduler.cancel_pending(EventType::SerialTransferComplete);
+        self.transfer_active = false;
+        self.control = (value & Self::SIOCNT_WRITABLE_MASK) | 0x0004;
+
+        if value & 0x0080 == 0 || self.rcnt & 0x8000 != 0 {
+            self.control &= !0x0080;
+            return;
+        }
+
+        self.transfer_active = true;
+        // Multiplayer and UART have different wire protocols and are not
+        // approximated as a normal-mode transfer here.
+        if self.control & 0x3000 != 0 && self.control & 0x3000 != 0x1000 {
+            return;
+        }
+        // External-clock mode remains busy until an external peer supplies edges.
+        if self.control & 0x0001 == 0 {
+            return;
+        }
+
+        let bits = if self.control & 0x1000 != 0 { 32 } else { 8 };
+        let cycles_per_bit = if self.control & 0x0002 != 0 { 8 } else { 64 };
+        scheduler.schedule((EventType::SerialTransferComplete, bits * cycles_per_bit));
+    }
+
+    /// Completes an internally-clocked transfer with no connected peer.
+    /// The disconnected SI line is pulled high, so each received bit is one.
+    fn complete_transfer(&mut self) -> bool {
+        if !self.transfer_active {
+            return false;
+        }
+        self.transfer_active = false;
+        if self.control & 0x3000 == 0x1000 && self.rcnt & 0x8000 == 0 {
+            self.data32 = u32::MAX;
+        } else if self.control & 0x3000 == 0 && self.rcnt & 0x8000 == 0 {
+            self.data8 = u8::MAX;
+        } else {
+            return false;
+        }
+        self.control &= !0x0080;
+        self.control & 0x4000 != 0
+    }
+
+    pub fn snapshot(&self) -> Self { *self }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct IoDevices {
     pub intc: InterruptController,
@@ -62,6 +167,8 @@ pub struct IoDevices {
     pub waitcnt: WaitControl,
     #[serde(skip, default = "default_extended_waitcnt")]
     pub extended_waitcnt: u32,
+    #[serde(skip)]
+    pub serial: SerialController,
     pub haltcnt: HaltState,
     pub debug: DebugPort,
 
@@ -96,6 +203,7 @@ impl IoDevices {
             keycnt: 0,
             waitcnt: WaitControl(0),
             extended_waitcnt: DEFAULT_EXTENDED_WAITCNT,
+            serial: SerialController::default(),
             debug: DebugPort::new(),
             scheduler,
             sysbus_ptr: Default::default(),
@@ -179,8 +287,14 @@ impl BusIO for IoDevices {
             REG_EXTWAITCNT_LO => io.extended_waitcnt as u16,
             REG_EXTWAITCNT_HI => (io.extended_waitcnt >> 16) as u16,
 
+            REG_SIODATA32_L | REG_SIODATA32_H | REG_SIOCNT | REG_SIODATA8 | REG_RCNT => {
+                io.serial.write_register(io_addr, value, &mut io.scheduler)
+            }
+
             REG_POSTFLG => io.post_boot_flag as u16,
             REG_HALTCNT => 0,
+            REG_SIODATA32_L | REG_SIODATA32_H | REG_SIOCNT | REG_SIODATA8 => io.serial.read_register(io_addr),
+            REG_RCNT => io.serial.read_register(io_addr),
             REG_KEYINPUT => io.keyinput & 0x03ff,
             REG_KEYCNT => io.keycnt,
 
@@ -538,14 +652,14 @@ pub mod consts {
     pub const REG_TM2CNT_H: Addr = 0x0400_010A;     //  2    R/W    Timer 2 Control
     pub const REG_TM3CNT_L: Addr = 0x0400_010C;     //  2    R/W    Timer 3 Counter/Reload
     pub const REG_TM3CNT_H: Addr = 0x0400_010E;     //  2    R/W    Timer 3 Control
-    // pub const REG_SIODATA32: Addr = 0x0400_0120;    //  4    R/W    SIO Data (Normal-32bit Mode; shared with below)
-    // pub const REG_SIOMULTI0: Addr = 0x0400_0120;    //  2    R/W    SIO Data 0 (Parent)    (Multi-Player Mode)
-    // pub const REG_SIOMULTI1: Addr = 0x0400_0122;    //  2    R/W    SIO Data 1 (1st Child) (Multi-Player Mode)
-    // pub const REG_SIOMULTI2: Addr = 0x0400_0124;    //  2    R/W    SIO Data 2 (2nd Child) (Multi-Player Mode)
-    // pub const REG_SIOMULTI3: Addr = 0x0400_0126;    //  2    R/W    SIO Data 3 (3rd Child) (Multi-Player Mode)
-    // pub const REG_SIOCNT: Addr = 0x0400_0128;       //  2    R/W    SIO Control Register
-    // pub const REG_SIOMLT_SEND: Addr = 0x0400_012A;  //  2    R/W    SIO Data (Local of MultiPlayer; shared below)
-    // pub const REG_SIODATA8: Addr = 0x0400_012A;     //  2    R/W    SIO Data (Normal-8bit and UART Mode)
+    pub const REG_SIODATA32_L: Addr = 0x0400_0120;  //  2    R/W    SIO Data (Normal-32bit lower)
+    pub const REG_SIODATA32_H: Addr = 0x0400_0122;  //  2    R/W    SIO Data (Normal-32bit upper)
+    pub const REG_SIOMULTI0: Addr = 0x0400_0120;    //  2    R/W    SIO Data 0 (Multiplayer)
+    pub const REG_SIOMULTI1: Addr = 0x0400_0122;    //  2    R/W    SIO Data 1 (Multiplayer)
+    pub const REG_SIOMULTI2: Addr = 0x0400_0124;    //  2    R/W    SIO Data 2 (Multiplayer)
+    pub const REG_SIOMULTI3: Addr = 0x0400_0126;    //  2    R/W    SIO Data 3 (Multiplayer)
+    pub const REG_SIOCNT: Addr = 0x0400_0128;       //  2    R/W    SIO Control Register
+    pub const REG_SIODATA8: Addr = 0x0400_012A;     //  2    R/W    SIO Data (Normal-8bit and UART Mode)
     pub const REG_KEYINPUT: Addr = 0x0400_0130;     //  2    R      Key Status
     pub const REG_KEYCNT: Addr = 0x0400_0132;       //  2    R/W    Key Interrupt Control
     pub const REG_RCNT: Addr = 0x0400_0134;         //  2    R/W    SIO Mode Select/General Purpose Data
@@ -652,14 +766,10 @@ pub fn io_reg_string(addr: u32) -> &'static str {
         REG_TM2CNT_H => "REG_TM2CNT_H",
         REG_TM3CNT_L => "REG_TM3CNT_L",
         REG_TM3CNT_H => "REG_TM3CNT_H",
-        // REG_SIODATA32 => "REG_SIODATA32",
-        // REG_SIOMULTI0 => "REG_SIOMULTI0",
-        // REG_SIOMULTI1 => "REG_SIOMULTI1",
-        // REG_SIOMULTI2 => "REG_SIOMULTI2",
-        // REG_SIOMULTI3 => "REG_SIOMULTI3",
-        // REG_SIOCNT => "REG_SIOCNT",
-        // REG_SIOMLT_SEND => "REG_SIOMLT_SEND",
-        // REG_SIODATA8 => "REG_SIODATA8",
+        REG_SIODATA32_L => "REG_SIODATA32_L",
+        REG_SIODATA32_H => "REG_SIODATA32_H",
+        REG_SIOCNT => "REG_SIOCNT",
+        REG_SIODATA8 => "REG_SIODATA8",
         REG_KEYINPUT => "REG_KEYINPUT",
         REG_KEYCNT => "REG_KEYCNT",
         REG_RCNT => "REG_RCNT",
@@ -706,6 +816,40 @@ mod haltcnt_tests {
             sound,
             scheduler.make_shared(),
         )
+    }
+
+    #[test]
+    fn normal_serial_registers_select_8_and_32_bit_data_windows() {
+        let mut io = test_io_devices();
+        io.write_16(0x0120, 0x5678);
+        io.write_16(0x0122, 0x1234);
+        assert_eq!(io.read_16(0x0120), 0);
+        io.write_16(0x0128, 0x1000);
+        io.write_16(0x0120, 0x5678);
+        io.write_16(0x0122, 0x1234);
+        assert_eq!(io.read_16(0x0120), 0x5678);
+        assert_eq!(io.read_16(0x0122), 0x1234);
+        io.write_16(0x0128, 0);
+        io.write_16(0x012a, 0xabcd);
+        assert_eq!(io.read_16(0x012a), 0x00cd);
+    }
+
+    #[test]
+    fn normal_serial_internal_clock_uses_hardware_transfer_cycles() {
+        let mut io = test_io_devices();
+        io.write_16(0x0128, 0x4081);
+        assert_eq!(io.scheduler.get_cycles_to_next_event(), 512);
+        io.scheduler.cancel_pending(EventType::SerialTransferComplete);
+        io.write_16(0x0128, 0x5083);
+        assert_eq!(io.scheduler.get_cycles_to_next_event(), 256);
+    }
+
+    #[test]
+    fn normal_serial_external_clock_remains_busy_without_clock_edges() {
+        let mut io = test_io_devices();
+        io.write_16(0x0128, 0x4080);
+        assert_eq!(io.read_16(0x0128) & 0x0080, 0x0080);
+        assert_ne!(io.scheduler.peek_next(), Some(EventType::SerialTransferComplete));
     }
 
     #[test]
