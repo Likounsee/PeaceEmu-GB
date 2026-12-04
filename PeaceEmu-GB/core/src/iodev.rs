@@ -52,6 +52,94 @@ pub enum HaltState {
 }
 
 
+/// Register and completion state for the GBA JOYBUS slave endpoint.
+/// Host command timing and connection state deliberately remain outside the core.
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub struct JoyBusController {
+    control: u16,
+    receive: u32,
+    transmit: u32,
+    status: u16,
+}
+
+impl Default for JoyBusController {
+    fn default() -> Self { Self { control: 0, receive: 0, transmit: 0, status: 0 } }
+}
+
+impl JoyBusController {
+    const IRQ_ENABLE: u16 = 1 << 5;
+    const COMPLETION_FLAGS: u16 = 0x0007;
+    const STATUS_WRITABLE: u16 = 0x0030;
+
+    fn read_register(&self, addr: Addr) -> u16 {
+        match addr {
+            REG_JOYCNT => self.control,
+            REG_JOY_RECV => self.receive as u16,
+            REG_JOY_RECV + 2 => (self.receive >> 16) as u16,
+            REG_JOY_TRANS => self.transmit as u16,
+            REG_JOY_TRANS + 2 => (self.transmit >> 16) as u16,
+            REG_JOYSTAT => self.status,
+            _ => 0,
+        }
+    }
+
+    fn write_register(&mut self, addr: Addr, value: u16) {
+        match addr {
+            REG_JOYCNT => {
+                self.control = (self.control & !Self::IRQ_ENABLE) | (value & Self::IRQ_ENABLE);
+                self.control &= !(value & Self::COMPLETION_FLAGS);
+            }
+            REG_JOY_RECV => self.receive = (self.receive & 0xffff_0000) | value as u32,
+            REG_JOY_RECV + 2 => self.receive = (self.receive & 0x0000_ffff) | ((value as u32) << 16),
+            REG_JOY_TRANS => self.transmit = (self.transmit & 0xffff_0000) | value as u32,
+            REG_JOY_TRANS + 2 => self.transmit = (self.transmit & 0x0000_ffff) | ((value as u32) << 16),
+            REG_JOYSTAT => self.status = (self.status & !Self::STATUS_WRITABLE) | (value & Self::STATUS_WRITABLE),
+            _ => {}
+        }
+    }
+
+    fn read_receive_word(&mut self) -> u32 {
+        self.status &= !(1 << 3);
+        self.receive
+    }
+
+    fn write_transmit_word(&mut self, value: u32) {
+        self.transmit = value;
+        self.status |= 1 << 1;
+    }
+
+    fn execute_host_command(&mut self, command: u8, payload: [u8; 4]) -> Option<([u8; 5], usize, bool)> {
+        let mut response = [0; 5];
+        let (len, request_irq) = match command {
+            0xff => {
+                self.control |= 1;
+                response[0] = 0x00; response[1] = 0x04; response[2] = self.status as u8;
+                (3, self.control & Self::IRQ_ENABLE != 0)
+            }
+            0x00 => {
+                response[0] = 0x00; response[1] = 0x04; response[2] = self.status as u8;
+                (3, false)
+            }
+            0x15 => {
+                self.receive = u32::from_le_bytes(payload);
+                self.control |= 1 << 1;
+                self.status |= 1 << 3;
+                response[0] = self.status as u8;
+                (1, self.control & Self::IRQ_ENABLE != 0)
+            }
+            0x14 => {
+                response[..4].copy_from_slice(&self.transmit.to_le_bytes());
+                response[4] = self.status as u8;
+                self.status &= !(1 << 1);
+                self.control |= 1 << 2;
+                (5, self.control & Self::IRQ_ENABLE != 0)
+            }
+            _ => return None,
+        };
+        Some((response, len, request_irq))
+    }
+}
+
 /// Runtime state for the GBA serial port. Serialized separately by the outer
 /// save-state format so legacy IoDevices bincode layouts remain unchanged.
 #[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
@@ -472,6 +560,23 @@ impl SerialController {
         self.transfer_active = false;
         self.control &= !0x0080;
         Some(self.control & 0x4000 != 0)
+    }
+
+    /// Execute a complete host-driven JOYBUS command while RCNT selects JOYBUS mode.
+    /// The host owns electrical timing and performs the byte-level MSB-first transfer.
+    pub(crate) fn joybus_execute_host_command(&mut self, command: u8, payload: [u8; 4]) -> Option<([u8; 5], usize, bool)> {
+        if self.rcnt & 0xc000 != 0xc000 { return None; }
+        self.joybus.execute_host_command(command, payload)
+    }
+
+    pub(crate) fn joybus_read_receive_word(&mut self) -> Option<u32> {
+        (self.rcnt & 0xc000 == 0xc000).then(|| self.joybus.read_receive_word())
+    }
+
+    pub(crate) fn joybus_write_transmit_word(&mut self, value: u32) -> bool {
+        if self.rcnt & 0xc000 != 0xc000 { return false; }
+        self.joybus.write_transmit_word(value);
+        true
     }
 
     /// Update the four externally-driven GPIO input levels (SC, SD, SI, SO).
