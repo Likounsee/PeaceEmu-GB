@@ -217,3 +217,15 @@ Commit `d077803` excludes this gap from mapped I/O reads. Commit `315ac7b` adds 
 Hardware basis: [GBATEK — Reading from Unused or Write-Only I/O Ports](https://mgba-emu.github.io/gbatek/#gba-unpredictable-things), which describes open-bus behavior for wholly unused 32-bit I/O fragments.
 
 This is one confirmed gap only. Other reserved holes inside the I/O aperture still need a systematic register-map audit; do not infer that the entire 1 KiB aperture is populated. CI run [47291200313](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47291200313) is validating the code changes. Ubuntu has passed workspace check, full workspace tests and debugger-feature check. macOS has passed workspace check and is running workspace tests; Windows has passed checkout and is running workspace check. The cross-platform run is not yet complete. No local test execution was available.
+
+
+
+## DMA classification of the timer-to-serial I/O gap — 2026-12-04
+
+A follow-up cross-path audit found that the CPU I/O decoder and the DMA source-address classifier did not share the same knowledge of the unused `0x04000110–0x0400011F` gap. CPU reads correctly used open bus after the previous fix, but DMA still classified the gap as an internal mapped-I/O source. Consequently, a DMA read reached the CPU-prefetch fallback only later in the generic read path and incorrectly updated that channel's retained source-data latch.
+
+Commit `3f3a18a` excludes this gap from DMA's internal-source classification. It therefore takes the existing unmapped-I/O CPU-prefetch path, preserving the requesting channel's DMA latch. Commit `092276f` adds end-to-end SysBus tests for 32-bit and both 16-bit lanes, verifies the expected CPU-prefetch value, and verifies that the DMA channel latch remains unchanged. The decoder unit test also checks both ends of the gap and the resulting open-bus classification.
+
+The authoritative register map lists timers beginning at `0x04000100`, serial hardware beginning at `0x04000120`, and no register block in between: [gbadoc register map](https://gbadev.net/gbadoc/registers.html). GBATEK's GBA memory map also marks the I/O address range above the mapped registers as unused: [GBATEK](https://mgba-emu.github.io/gbatek/).
+
+CI for these commits has been triggered by the push and must be checked before considering the lot validated. No local test execution was available.
