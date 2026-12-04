@@ -298,6 +298,11 @@ impl SerialController {
     }
 
     fn read_register(&mut self, addr: Addr) -> u16 {
+        if self.rcnt & 0xc000 == 0xc000
+            && matches!(addr, REG_JOYCNT | REG_JOY_RECV | REG_JOY_RECV_H | REG_JOY_TRANS | REG_JOY_TRANS_H | REG_JOYSTAT)
+        {
+            return self.joybus.read_register(addr);
+        }
         if self.normal_mode() == 0x3000 {
             match addr {
                 REG_SIODATA8 => {
@@ -363,6 +368,12 @@ impl SerialController {
     }
 
     fn write_register(&mut self, addr: Addr, value: u16, scheduler: &mut SharedScheduler) {
+        if self.rcnt & 0xc000 == 0xc000
+            && matches!(addr, REG_JOYCNT | REG_JOY_RECV | REG_JOY_RECV_H | REG_JOY_TRANS | REG_JOY_TRANS_H | REG_JOYSTAT)
+        {
+            self.joybus.write_register(addr, value);
+            return;
+        }
         match addr {
             REG_SIODATA32_L if self.normal_mode() == 0x1000 => {
                 self.data32 = (self.data32 & 0xffff_0000) | value as u32;
