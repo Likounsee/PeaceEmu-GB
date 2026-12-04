@@ -6,7 +6,7 @@ use super::dma::DmaController;
 use super::gpu::regs::GpuMemoryMappedIO;
 use super::gpu::regs::WindowFlags;
 use super::gpu::*;
-use super::interrupt::{InterruptConnect, InterruptController, SharedInterruptFlags};
+use super::interrupt::{signal_irq, Interrupt, InterruptConnect, InterruptController, SharedInterruptFlags};
 use super::keypad;
 use super::mgba_debug::DebugPort;
 use super::sched::{ApuEvent, EventType, Scheduler, SchedulerConnect, SharedScheduler};
@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 use self::consts::*;
 
 const DEFAULT_EXTENDED_WAITCNT: u32 = 0x0d00_0020;
+
+fn default_gpio_external_inputs() -> u8 { 0x0f }
 const INTERRUPT_REGISTER_MASK: u16 = 0x3fff;
 const WAITCNT_WRITABLE_MASK: u16 = 0x5fff;
 
@@ -50,13 +52,29 @@ pub enum HaltState {
 
 /// Runtime state for the GBA serial port. Serialized separately by the outer
 /// save-state format so legacy IoDevices bincode layouts remain unchanged.
-#[derive(Clone, Copy, Serialize, Deserialize, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
 pub struct SerialController {
     data32: u32,
     data8: u8,
     control: u16,
     rcnt: u16,
     transfer_active: bool,
+    // External pin levels are supplied by the host/link endpoint, not hardware state.
+    #[serde(skip, default = "default_gpio_external_inputs")]
+    gpio_external_inputs: u8,
+}
+
+impl Default for SerialController {
+    fn default() -> Self {
+        Self {
+            data32: 0,
+            data8: 0,
+            control: 0,
+            rcnt: 0,
+            transfer_active: false,
+            gpio_external_inputs: default_gpio_external_inputs(),
+        }
+    }
 }
 
 impl SerialController {
@@ -78,8 +96,8 @@ impl SerialController {
                 let directions = (self.rcnt >> 4) & 0x0f;
                 let output_values = self.rcnt & 0x0f;
                 // Disconnected input pins use their internal pull-ups.
-                let input_high = !directions & 0x0f;
-                let pin_values = (output_values & directions) | input_high;
+                let input_levels = self.gpio_external_inputs & 0x0f;
+                let pin_values = (output_values & directions) | (input_levels & !directions & 0x0f);
                 (self.rcnt & !0x000f) | pin_values
             }
             REG_RCNT => self.rcnt & Self::RCNT_WRITABLE_MASK,
@@ -163,6 +181,28 @@ impl SerialController {
         self.control & 0x4000 != 0
     }
 
+    /// Update the four externally-driven GPIO input levels (SC, SD, SI, SO).
+    /// Returns true only for an enabled high-to-low SI transition in GPIO mode.
+    fn set_gpio_inputs(&mut self, input_levels: u8) -> bool {
+        let gpio_mode = self.rcnt & 0xc000 == 0x8000;
+        let si_is_output = self.rcnt & 0x0040 != 0;
+        let old_si = if si_is_output {
+            self.rcnt & 0x0004 != 0
+        } else {
+            self.gpio_external_inputs & 0x04 != 0
+        };
+
+        self.gpio_external_inputs = input_levels & 0x0f;
+
+        let new_si = if si_is_output {
+            self.rcnt & 0x0004 != 0
+        } else {
+            self.gpio_external_inputs & 0x04 != 0
+        };
+
+        gpio_mode && !si_is_output && self.rcnt & 0x0100 != 0 && old_si && !new_si
+    }
+
     pub fn snapshot(&self) -> Self { *self }
 }
 
@@ -221,6 +261,13 @@ impl IoDevices {
             debug: DebugPort::new(),
             scheduler,
             sysbus_ptr: Default::default(),
+        }
+    }
+
+    /// Feed external SIO pin levels from a link peripheral or host adapter.
+    pub fn set_serial_gpio_inputs(&mut self, input_levels: u8) {
+        if self.serial.set_gpio_inputs(input_levels) {
+            signal_irq(&self.intc.interrupt_flags, Interrupt::SerialCommunication);
         }
     }
 
@@ -856,6 +903,23 @@ mod haltcnt_tests {
         io.scheduler.cancel_pending(EventType::SerialTransferComplete);
         io.write_16(0x0128, 0x5083);
         assert_eq!(io.scheduler.get_cycles_to_next_event(), 256);
+    }
+
+    #[test]
+    fn gpio_si_falling_edge_requests_serial_irq_only_when_enabled() {
+        let mut io = test_io_devices();
+        io.write_16(0x0134, 0x8100);
+        assert_eq!(io.read_16(0x0134), 0x810f);
+
+        io.set_serial_gpio_inputs(0x0b);
+        assert_eq!(io.read_16(0x0134), 0x810b);
+        assert_ne!(io.intc.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16), 0);
+
+        io.intc.clear(1 << Interrupt::SerialCommunication as u16);
+        io.set_serial_gpio_inputs(0x0f);
+        assert_eq!(io.intc.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16), 0);
+        io.set_serial_gpio_inputs(0x0b);
+        assert_ne!(io.intc.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16), 0);
     }
 
     #[test]

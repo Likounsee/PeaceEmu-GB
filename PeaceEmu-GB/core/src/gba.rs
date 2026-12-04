@@ -599,6 +599,12 @@ impl GameBoyAdvance {
         Ok(())
     }
 
+    /// Drive the external SIO GPIO input pins (SC, SD, SI, SO).
+    /// The bit order is RCNT bits 0 through 3.
+    pub fn set_serial_gpio_inputs(&mut self, input_levels: u8) {
+        self.io_devs.set_serial_gpio_inputs(input_levels);
+    }
+
     pub fn get_game_title(&self) -> String {
         self.sysbus.cartridge.header.game_title.clone()
     }
