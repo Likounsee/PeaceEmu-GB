@@ -1311,6 +1311,64 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn joybus_word_access_side_effects_and_host_irq_are_preserved() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0134, 0xc000, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0140, 0x0020, MemoryAccess::NonSeq);
+        assert_eq!(gba.joybus_execute_host_command(0x15, [0x78, 0x56, 0x34, 0x12]), Some(vec![0x08]));
+        assert_eq!(gba.sysbus.load_16(0x0400_0158, MemoryAccess::NonSeq) & 0x0008, 0x0008);
+        assert_eq!(gba.sysbus.load_32(0x0400_0150, MemoryAccess::NonSeq), 0x1234_5678);
+        assert_eq!(gba.sysbus.load_16(0x0400_0158, MemoryAccess::NonSeq) & 0x0008, 0);
+        gba.sysbus.store_32(0x0400_0154, 0x89ab_cdef, MemoryAccess::NonSeq);
+        assert_eq!(gba.sysbus.load_16(0x0400_0158, MemoryAccess::NonSeq) & 0x0002, 0x0002);
+        assert_eq!(gba.joybus_execute_host_command(0x14, [0; 4]), Some(vec![0xef, 0xcd, 0xab, 0x89, 0x00]));
+        assert_eq!(gba.sysbus.load_16(0x0400_0158, MemoryAccess::NonSeq) & 0x0002, 0);
+        assert_ne!(gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16), 0);
+    }
+
+    #[test]
+    fn joybus_state_survives_current_save_state_round_trip() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0134, 0xc000, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0140, 0x0020, MemoryAccess::NonSeq);
+        gba.sysbus.store_32(0x0400_0154, 0x7654_3210, MemoryAccess::NonSeq);
+        gba.joybus_execute_host_command(0x15, [1, 2, 3, 4]).unwrap();
+        let bytes = gba.save_state().expect("save state should encode");
+        gba.sysbus.store_32(0x0400_0154, 0, MemoryAccess::NonSeq);
+        gba.restore_state(&bytes).expect("save state should restore");
+        assert_eq!(gba.sysbus.load_16(0x0400_0140, MemoryAccess::NonSeq) & 0x0003, 0x0002);
+        assert_eq!(gba.sysbus.load_16(0x0400_0150, MemoryAccess::NonSeq), 0x0201);
+        assert_eq!(gba.sysbus.load_16(0x0400_0152, MemoryAccess::NonSeq), 0x0403);
+        assert_eq!(gba.sysbus.load_32(0x0400_0154, MemoryAccess::NonSeq), 0x7654_3210);
+    }
+
+    #[test]
+    fn save_state_v10_migrates_with_default_joybus_registers() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0134, 0xc000, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0140, 0x0020, MemoryAccess::NonSeq);
+        gba.joybus_execute_host_command(0x15, [1, 2, 3, 4]).unwrap();
+        let current = gba.save_state().expect("current state should encode");
+        let decoded = decode_save_state(&current).expect("current state should decode");
+        let previous = SaveStateV10 {
+            scheduler: decoded.scheduler.clone(), io_devs: decoded.io_devs.clone(),
+            cartridge: decoded.cartridge.clone(), ewram: decoded.ewram.clone(),
+            iwram: decoded.iwram.clone(), interrupt_flags: decoded.interrupt_flags,
+            cpu_state: decoded.cpu_state.clone(), backup_save_snapshot: decoded.backup_save_snapshot.clone(),
+            cpu_open_bus_latch: decoded.cpu_open_bus_latch, iwram_open_bus: decoded.iwram_open_bus,
+            dma_bus_values: decoded.dma_bus_values, dma_shared_bus_value: decoded.dma_shared_bus_value,
+            dma_start_pc: decoded.dma_start_pc, extended_waitcnt: decoded.extended_waitcnt,
+            green_swap: decoded.green_swap, serial: decoded.serial.to_v10_state(),
+        };
+        let bytes = bincode::serde::encode_to_vec(&previous, CONFIG).expect("V10 state should encode");
+        gba.restore_state(&bytes).expect("V10 state should migrate");
+        assert_eq!(gba.sysbus.load_16(0x0400_0140, MemoryAccess::NonSeq), 0);
+        assert_eq!(gba.sysbus.load_16(0x0400_0150, MemoryAccess::NonSeq), 0);
+        assert_eq!(gba.sysbus.load_16(0x0400_0152, MemoryAccess::NonSeq), 0);
+        assert_eq!(gba.sysbus.load_32(0x0400_0154, MemoryAccess::NonSeq), 0);
+    }
+
+    #[test]
     fn green_swap_register_and_state_survive_save_state_round_trip() {
         let mut gba = test_gba();
         assert_eq!(gba.sysbus.load_16(0x0400_0002, MemoryAccess::NonSeq), 0);
