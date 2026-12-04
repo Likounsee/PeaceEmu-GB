@@ -117,9 +117,13 @@ fn io_read_access_is_mapped(offset: Addr, width: MemoryAccessWidth) -> bool {
     let last_register = (offset + byte_count - 1) & !1;
 
     (first_register..=last_register).step_by(2).all(|register| {
-        register <= 0x03fe
-            || matches!(register & 0xffff, 0x0800 | 0x0802)
-            || DebugPort::is_debug_access(IOMEM_ADDR + register)
+        // 0x04000110..=0x0400011F is an unused I/O gap between the
+        // timer block and serial registers. It must use CPU open bus rather
+        // than IoDevices' generic zero fallback.
+        !matches!(register & 0xffff, 0x0110..=0x011e)
+            && (register <= 0x03fe
+                || matches!(register & 0xffff, 0x0800 | 0x0802)
+                || DebugPort::is_debug_access(IOMEM_ADDR + register))
     })
 }
 
@@ -1396,6 +1400,16 @@ mod tests {
         assert!(!io_read_access_is_mapped(0x10804, MemoryAccessWidth::MemoryAccess16));
         assert!(!io_read_access_is_mapped(0x0404, MemoryAccessWidth::MemoryAccess16));
         assert!(!io_read_access_is_mapped(0x0904, MemoryAccessWidth::MemoryAccess16));
+
+        // The timer block ends at 0x10E; 0x110..0x11F is an unused
+        // 16-byte hole before the serial interface registers.
+        for offset in [0x0110, 0x0112, 0x0114, 0x0118, 0x011c] {
+            assert!(!io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess8));
+            assert!(!io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess16));
+            assert!(!io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess32));
+        }
+        assert!(io_read_access_is_mapped(0x010e, MemoryAccessWidth::MemoryAccess16));
+        assert!(io_read_access_is_mapped(0x0120, MemoryAccessWidth::MemoryAccess16));
     }
 
     #[test]
