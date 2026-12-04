@@ -1054,6 +1054,22 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn normal_serial_32_bit_fast_transfer_receives_idle_high_without_irq() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x1000, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0120, 0x1234, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0122, 0x5678, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x1083, MemoryAccess::NonSeq);
+
+        gba.scheduler.update(256);
+        assert!(!gba.handle_events());
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0080, 0);
+        assert_eq!(gba.sysbus.load_16(0x0400_0120, MemoryAccess::NonSeq), 0xffff);
+        assert_eq!(gba.sysbus.load_16(0x0400_0122, MemoryAccess::NonSeq), 0xffff);
+        assert_eq!(gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16), 0);
+    }
+
+    #[test]
     fn normal_serial_external_clock_and_save_state_keep_transfer_pending() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_0128, 0x4080, MemoryAccess::NonSeq);

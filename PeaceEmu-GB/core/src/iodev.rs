@@ -111,6 +111,7 @@ impl SerialController {
         self.control = (value & Self::SIOCNT_WRITABLE_MASK) | 0x0004;
 
         if value & 0x0080 == 0 || self.rcnt & 0x8000 != 0 {
+            self.transfer_active = false;
             self.control &= !0x0080;
             return;
         }
@@ -842,6 +843,18 @@ mod haltcnt_tests {
         io.scheduler.cancel_pending(EventType::SerialTransferComplete);
         io.write_16(0x0128, 0x5083);
         assert_eq!(io.scheduler.get_cycles_to_next_event(), 256);
+    }
+
+    #[test]
+    fn gpio_and_joybus_rcnt_modes_do_not_start_normal_serial_transfers() {
+        let mut io = test_io_devices();
+        for rcnt in [0x8000, 0xc000] {
+            io.write_16(0x0134, rcnt);
+            io.write_16(0x0128, 0x4081);
+            assert!(!io.serial.transfer_active);
+            assert_eq!(io.read_16(0x0128) & 0x0080, 0);
+            assert_ne!(io.scheduler.peek_next(), Some(EventType::SerialTransferComplete));
+        }
     }
 
     #[test]
