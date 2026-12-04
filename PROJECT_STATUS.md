@@ -285,3 +285,13 @@ A further register-map audit found that the unused I/O range `0x04000110–0x040
 Relevant commits: [d077803](https://github.com/Likounsee/PeaceEmu-GB/commit/d077803aff2ac7d2c969a88402278a0e1337fe4d), [315ac7b](https://github.com/Likounsee/PeaceEmu-GB/commit/315ac7b7a04b242a5cea7a4a77a829423f024e71), [34210f0](https://github.com/Likounsee/PeaceEmu-GB/commit/34210f09856070910959c2d7754500a9217d1533), [31fecae](https://github.com/Likounsee/PeaceEmu-GB/commit/31fecae8c0069ee857fe7b94994b6b0b4083a2d6). Hardware basis: [GBATEK — unused/write-only I/O reads](https://mgba-emu.github.io/gbatek/#gba-unpredictable-things).
 
 The CI run for the earlier SOUNDBIAS/Wave RAM commit `42571f4` was still pending at the last check, with no jobs exposed by the workflow API. The new I/O-gap changes are covered by CI run [47291200313](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47291200313): Ubuntu workspace check, full workspace tests and debugger-feature check have passed; macOS workspace check passed and tests are running; Windows checkout passed and workspace check is running. The cross-platform run is not yet complete. No local tests were run. Phase 1 remains active; Phase 2 has not started; overall project estimate remains 15%.
+
+
+
+## Phase 1 follow-up — DMA handling of unused I/O gap — 2026-12-04
+
+The CPU open-bus fix for `0x04000110–0x0400011F` exposed a second inconsistency: DMA's internal-I/O source classifier still considered that gap mapped. DMA reads could return the expected prefetch value through the generic bus fallback but incorrectly overwrite the channel's retained source-data latch. The DMA classifier now excludes the same gap and routes it through the explicit CPU-prefetch path. End-to-end tests cover word reads, both halfword lanes and preservation of the DMA latch.
+
+Relevant commits: [3f3a18a](https://github.com/Likounsee/PeaceEmu-GB/commit/3f3a18a815c43d6b54e268aa07a20f6fdfd1be0a), [092276f](https://github.com/Likounsee/PeaceEmu-GB/commit/092276fdca2ff91a07865aa5205c61ed046abef7). Hardware map reference: [gbadoc register map](https://gbadev.net/gbadoc/registers.html).
+
+The CI run triggered by the latest code commit is being checked separately; no local tests were run. Phase 1 remains active; Phase 2 has not started.
