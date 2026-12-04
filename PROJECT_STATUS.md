@@ -436,3 +436,8 @@ The full multiplayer cable protocol and synchronized multi-instance link endpoin
 The backend now has an explicit host integration boundary for multiplayer SIO. The host can inject SI/SD readiness and player identity, observe the parent send word and busy state, mark child consoles busy, and deliver synchronized four-player receive words. Completion updates the four SIOMULTI registers, player ID/error status, clears busy, and requests the serial IRQ when enabled. External link status is intentionally not persisted and must be reattached after loading a save state.
 
 Two-console integration tests exercise parent/child role status, the child busy transition, receive-word distribution, and IRQ completion. This is not yet a cycle-accurate cable implementation: host orchestration, transfer timing, disconnect/error edge cases, and stress tests remain open. UART and JOYBUS are still unimplemented. Phase 1 remains active; Phase 2 remains blocked; overall estimate remains 15%. CI for the latest code commit is pending.
+
+
+## Phase 1 follow-up — multiplayer slave busy semantics — 2026-12-04
+
+A further SIOCNT correctness issue was fixed: a child/slave's Start/Busy bit is read-only, so rewriting SIOCNT control/IRQ bits with Start=0 must not cancel an in-flight parent-driven receive. The controller now preserves the slave busy state until the host endpoint completes the transfer. The two-console test covers this sequence. See [PHASE1_CORE_AUDIT.md](PHASE1_CORE_AUDIT.md) and commits [5875cf4](https://github.com/Likounsee/PeaceEmu-GB/commit/5875cf455eec203431096c6cf1ba4ccb64f4814c), [221708f](https://github.com/Likounsee/PeaceEmu-GB/commit/221708f749e1d33e5ffc2f2bef8d2b324531ae77).
