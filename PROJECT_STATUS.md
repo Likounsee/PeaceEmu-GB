@@ -1,6 +1,6 @@
 # Project Status and Complete File Inventory
 
-**Status snapshot:** 2026-12-03  
+**Status snapshot:** 2026-12-04  
 **Repository:** https://github.com/Likounsee/PeaceEmu-GB  
 **Current direction:** GBA emulation backend for PeaceEmu, with GhostEngine as the production presentation frontend.
 
@@ -37,7 +37,7 @@ Latest work on `main`:
 - WAITCNT writes/readback now enforce the writable-bit mask `0x5FFF`; POSTFLG writes now honor only bit 0. Added regression tests for both.
 - Added 8-, 16- and 32-bit I/O boundary tests and retained the real-CPU Hades timer/FIFO fixture.
 - DMA shared-bus residue is still not exposed to CPU reads: the Hades timing discrepancy is unresolved, so no hardware behavior is being guessed.
-- Extended WRAM bit-5 tests cover the disabled mirror's 1-cycle timing, restoration of default 3/6-cycle and fast 2/4-cycle EWRAM timing, and IWRAM Thumb open-bus lane selection while executing from the mirrored window. The full Phase 1 WRAM audit remains open because bit 0's reported disable/remap behavior is ambiguous and lacks a hardware-backed fixture.
+- Extended WRAM bit-5 tests cover the disabled mirror's 1-cycle timing, restoration of default 3/6-cycle and fast 2/4-cycle EWRAM timing, and IWRAM Thumb open-bus lane selection while executing from the mirrored window. Commit `02965a7` adds an end-to-end `GameBoyAdvance`/`SysBus` regression test for CPU byte/halfword/word access, IWRAM mirror wraparound, DMA source/destination access, preservation of physical EWRAM, and re-enabling EWRAM. This test is awaiting cross-platform CI. The full Phase 1 WRAM audit remains open because bit 0's reported disable/remap behavior is ambiguous and lacks a hardware-backed fixture.
 
 Validation:
 - Code commit `b06455f`: workspace check, workspace tests and debugger-feature check passed on Ubuntu, Windows and macOS in CI run [47216736816](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47216736816).
@@ -46,6 +46,7 @@ Validation:
 - Interrupt-register follow-up CI run [47217916877](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47217916877) was cancelled by the subsequent push; it is not counted as a validation result.
 - WAITCNT/POSTFLG CI run [47218514529](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47218514529): macOS workspace check, full workspace tests and debugger-feature check passed; Ubuntu workspace check and tests passed and debugger-feature check was running; Windows workspace check passed and full tests were still running at the last recorded snapshot. The subsequent extended-WRAM mask test commit still requires a fresh CI result.
 - Added focused unit coverage for the extended WRAM control register's low/high halfword masks: low `0x002F`, high `0xFF00`. The high mask deliberately preserves undocumented read/write bits 28–31 while discarding unused bits 16–23.
+- End-to-end WRAM mapping test commit `02965a7` is on `main`. CI run [47286553511](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47286553511) started for Ubuntu, macOS and Windows; at the latest check all three jobs were still in progress. No local test run was available, so this commit is not yet considered validated.
 - No open pull requests or issues; development continues directly on `main`.
 
 
