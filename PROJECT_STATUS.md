@@ -467,3 +467,14 @@ This is an initial host-assisted UART layer, **not cycle-accurate UART**: frame 
 Commits: [7e1f998](https://github.com/Likounsee/PeaceEmu-GB/commit/7e1f9980924ce91d4cbb0efd2f3b10e6ecd8acca), [23f85d2](https://github.com/Likounsee/PeaceEmu-GB/commit/23f85d2a29396868b5ed63b453b38fa39acd471b), [3008d3b](https://github.com/Likounsee/PeaceEmu-GB/commit/3008d3b677010592bd0680a972ac897ee0928846), [98de71a](https://github.com/Likounsee/PeaceEmu-GB/commit/98de71abf2f14dfeccac5d26bccc126d2ed677a8), [f60fcda](https://github.com/Likounsee/PeaceEmu-GB/commit/f60fcda401d53105ddeed7e79c8a7afa42514c92), [a0b2e8b](https://github.com/Likounsee/PeaceEmu-GB/commit/a0b2e8b4376ccd8b825f5f548e363eee16497a77), [5ef8e30](https://github.com/Likounsee/PeaceEmu-GB/commit/5ef8e304e9916fce1a84d4d122b6f1c3faf06a17).
 
 CI run [47433760986](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47433760986) is pending with no jobs assigned yet. No validation is claimed for this UART batch until a complete CI run passes. Phase 1 remains active; Phase 2 remains blocked; overall estimate remains 15%.
+
+
+## Phase 1 checkpoint — UART mode foundation validated — 2026-12-04
+
+The initial UART runtime layer is now committed and passes the full three-platform CI. It models the separate UART SIOCNT mode, non-FIFO TX/RX holding registers, bounded four-byte TX/RX FIFOs, status/full-empty behavior, RX overrun and frame-error flags, read-to-clear error status, 7/8-bit masking, baud/parity configuration, CTS gating, TX in-flight completion, FIFO threshold IRQ behavior, byte-wide SIODATA8 access and UART FIFO save-state round trips. Host transport methods expose byte dequeue/receive and CTS/configuration to the frontend adapter.
+
+A mode-decode defect was caught by CI and corrected: SIOCNT bits 12–13 select UART, and bit 7 must remain intact as the 7/8-bit data-width selector. The final validation run [47435255379](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47435255379) is green on Ubuntu, Windows and macOS, with **291 core tests passed and 0 failed** on each platform, plus workspace and debugger-feature checks.
+
+UART remains **partially implemented**, not cycle-accurate: core-side SC/SI bit sampling/generation, baud-derived scheduler events, parity generation/validation, complete pin-level peer integration and disconnect timing remain outstanding. Multiplayer cable synchronization and JOYBUS are also still open. See [PHASE1_CORE_AUDIT.md](PHASE1_CORE_AUDIT.md) for the exact implemented boundary and remaining work.
+
+The project remains in **Phase 1**. Phase 2 has not started. Overall estimate remains **15%** because the validated UART register/FIFO layer is only one part of hardware fidelity, and broad ROM compatibility and frontend integration remain unproven.
