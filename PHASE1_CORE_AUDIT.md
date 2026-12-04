@@ -376,3 +376,12 @@ The multiplayer-mode SIOCNT read path now treats SI-Terminal (bit 2) and SD-Term
 Regression test: `multiplayer_si_and_sd_terminal_bits_are_read_only_pulled_up_status`. Implementation commit: [d89ad14](https://github.com/Likounsee/PeaceEmu-GB/commit/d89ad140c8feb730ace731657b24a409ffcaa82f).
 
 Evidence: [GBATEK multiplayer SIOCNT definition](https://mgba-emu.github.io/gbatek/#sio-multi-player-mode) and Nintendo AGB Programming Manual, Communication Functions, pp. 139–140. This is only the disconnected pin-status baseline; multiplayer word shifting, player-ID assignment, peer synchronization, and completion behavior remain unimplemented. CI for this code commit has not yet been confirmed.
+
+
+## Phase 1 multiplayer SIOMLT_SEND register — 2026-12-04
+
+The shared data register at `0x0400012A` now has a distinct multiplayer-mode view: reads and writes access a 16-bit `SIOMLT_SEND` latch, while normal 8-bit mode continues to access the low byte of `SIODATA8`. Switching between the two modes preserves each mode's data latch instead of aliasing the values. The new latch is part of the separately versioned outer `SerialController` save-state payload; historical save-state formats that predate serial state continue to migrate through the existing default-controller path.
+
+Regression test: `multiplayer_send_register_is_distinct_from_normal_8_bit_data`. Implementation commit: [301c382](https://github.com/Likounsee/PeaceEmu-GB/commit/301c38246665fb4909a949c732a671f19927f883).
+
+This completes the local register view only. Multiplayer shift/transfer scheduling, connected peer exchange, receive-word population and player-ID assignment remain unimplemented. CI for this code commit is pending.
