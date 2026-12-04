@@ -317,3 +317,11 @@ The broad I/O-hole pass was refined after inspecting both the GBATEK read rules 
 Tests cover CPU and DMA paths, all CPU access widths, byte lanes, zero-return slots, DMA latch preservation, and mixed-width reads. CI run [47292145422](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47292145422) failed three tests whose expectations were stale after the register-map refinement. The affected cases were corrected; run [47292651334](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47292651334) was cancelled by newer pushes. The latest code batch is not yet CI-validated. No local tests were run.
 
 Phase 1 remains active; Phase 2 has not started. The overall estimate remains 15%.
+
+
+
+## Phase 1 — latest I/O test correction — 2026-12-04
+
+The final register-map refinement added the video/sound holes `0x4E–0x4F`, `0x56–0x5F`, and `0x8C–0x8F`, while keeping mGBA's explicit zero-return slots `0x136`, `0x142`, `0x15A` and `0x206` mapped. The reserved I/O tail byte `0x3FF` is no longer treated as mapped by the DMA classifier. CPU and DMA tests cover the updated cases.
+
+CI run [47292782958](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47292782958) failed due to a duplicate test function declaration (E0428), not a runtime assertion. The duplicate was removed in commit [d295560](https://github.com/Likounsee/PeaceEmu-GB/commit/d295560a5f4df417f3308ab4d4d952682dda5482). Follow-up CI [47292957786](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47292957786) is pending. No local tests were run; Phase 1 remains active and Phase 2 has not started.
