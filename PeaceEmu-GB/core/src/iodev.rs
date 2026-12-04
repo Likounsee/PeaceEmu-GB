@@ -232,7 +232,8 @@ impl SerialController {
     fn abort_transfer(&mut self, scheduler: &mut SharedScheduler) {
         scheduler.cancel_pending(EventType::SerialTransferComplete);
         self.transfer_active = false;
-        self.control &= !0x0080;
+        // SIOCNT bit 7 is UART data width, not Start/Busy.
+        if self.normal_mode() != 0x3000 { self.control &= !0x0080; }
     }
 
     fn write_control(&mut self, value: u16, scheduler: &mut SharedScheduler) {
@@ -240,7 +241,18 @@ impl SerialController {
         let previous_transfer_active = self.transfer_active;
         scheduler.cancel_pending(EventType::SerialTransferComplete);
         self.transfer_active = false;
-        self.control = value & Self::SIOCNT_WRITABLE_MASK;
+        let requested_control = value & Self::SIOCNT_WRITABLE_MASK;
+        // Nintendo's programming manual requires both UART directions to be
+        // disabled before selecting another serial mode. Accept the disable
+        // write, but defer the mode change until a subsequent SIOCNT write.
+        self.control = if previous_mode == 0x3000
+            && requested_control & 0x3000 != 0x3000
+            && self.control & 0x0c00 != 0
+        {
+            (requested_control & !0x3000) | 0x3000
+        } else {
+            requested_control
+        };
         if self.control & 0x3000 != 0x3000 { self.control |= 0x0004; }
 
         if previous_mode == 0x3000 && self.control & 0x3000 != 0x3000 {
@@ -317,7 +329,7 @@ impl SerialController {
 
     /// Move the next UART transmit byte to the host-side line adapter.
     pub(crate) fn uart_take_transmit_byte(&mut self) -> Option<u8> {
-        if self.normal_mode() != 0x3000 || self.control & 0x0400 == 0 { return None; }
+        if self.normal_mode() != 0x3000 || self.control & 0x0400 == 0 || self.uart_tx_in_flight { return None; }
         if self.control & 0x0004 != 0 && !self.uart_cts_ready { return None; }
         let byte = if self.control & 0x0100 != 0 {
             if self.uart_tx_len == 0 { return None; }
@@ -326,7 +338,6 @@ impl SerialController {
             self.uart_tx_len -= 1;
             Some(value)
         } else if self.uart_tx_full {
-            self.uart_tx_full = false;
             Some(self.uart_tx_data)
         } else { None };
         if byte.is_some() { self.uart_tx_in_flight = true; }
@@ -337,6 +348,7 @@ impl SerialController {
     pub(crate) fn uart_transmit_completed(&mut self) -> bool {
         if self.normal_mode() != 0x3000 || !self.uart_tx_in_flight { return false; }
         self.uart_tx_in_flight = false;
+        if self.control & 0x0100 == 0 { self.uart_tx_full = false; }
         self.control & 0x4000 != 0 && self.control & 0x0100 == 0
     }
 
