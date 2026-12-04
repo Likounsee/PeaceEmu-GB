@@ -339,3 +339,17 @@ Regression coverage now includes register/data-window selection, normal internal
 CI for commit [6e44ac3](https://github.com/Likounsee/PeaceEmu-GB/commit/6e44ac3e1d931b0e9f97fb6ded4e86d4c39dc2f8) has passed workspace check, full workspace tests, and debugger-feature check on Ubuntu. macOS and Windows jobs are still running at the time of this checkpoint. The previous complete CI run for the initial normal-SIO slice, commit [9764d7e](https://github.com/Likounsee/PeaceEmu-GB/commit/9764d7efdf8e65b8ed1891d9010f218b7109f3b7), passed all three platforms.
 
 Remaining SIO work: implement GPIO pin direction/state semantics, multiplayer transfer behavior and IDs, UART framing/FIFOs/IRQ behavior, JOYBUS registers/protocol, and a frontend-independent peer/link endpoint that can supply external clock edges and exchanged data. No Phase 2 work has started.
+
+
+## Phase 1 GPIO mode — RCNT pin semantics and SI falling-edge IRQ — 2026-12-04
+
+The GPIO portion of RCNT is now partially implemented:
+- In GPIO mode (`RCNT[15:14] = 10`), bits 4–7 select input/output direction for SC, SD, SI and SO; bits 0–3 expose the effective pin levels; bit 8 enables SI falling-edge IRQ.
+- Output pins read their RCNT output latch. Input pins read externally supplied levels. With no attached peripheral, external inputs default high via internal pull-ups.
+- `GameBoyAdvance::set_serial_gpio_inputs` exposes a host/link-adapter input point. The core raises the existing SerialCommunication interrupt only on an enabled high-to-low SI transition while SI is configured as input and GPIO mode is active.
+- External electrical pin levels are intentionally not serialized as console hardware state; loading a save state restores disconnected inputs to pulled-high defaults. The RCNT direction/output latch and SIO controller state remain in the versioned serial save-state payload.
+- Normal serial transfer start is kept separate from GPIO and JOYBUS modes. JOYBUS remains a distinct mode and is not treated as GPIO.
+
+Regression tests cover GPIO direction/pin readback, disconnected pull-ups, external SI falling-edge IRQ, no IRQ on rising edges, and RCNT mode separation. CI for [d55e9b0](https://github.com/Likounsee/PeaceEmu-GB/commit/d55e9b07985ee7296d4218e6ea07796eb00a2f2d) passed workspace check, full workspace tests and debugger-feature check on Ubuntu, macOS and Windows ([run 47426043782](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47426043782)).
+
+Remaining SIO work is still substantial: multiplayer transfer and player IDs, UART framing/FIFOs/status/IRQ, JOYBUS protocol and registers, and a link endpoint that exchanges clock edges and data between emulated consoles. GPIO pin input is now host-drivable, but there is not yet a complete peer/link protocol. No Phase 2 work has started.
