@@ -730,6 +730,12 @@ impl BusIO for IoDevices {
     }
 
     fn read_8(&mut self, addr: Addr) -> u8 {
+        if addr + IO_BASE == REG_SIODATA8 {
+            return self.serial.read_register(REG_SIODATA8) as u8;
+        }
+        if addr + IO_BASE == REG_SIODATA8 + 1 {
+            return 0;
+        }
         let t = self.read_16(addr & !1);
         if addr & 1 != 0 {
             (t >> 8) as u8
@@ -904,6 +910,8 @@ impl BusIO for IoDevices {
 
     fn write_8(&mut self, addr: Addr, value: u8) {
         match addr + IO_BASE {
+            REG_SIODATA8 => self.serial.write_register(REG_SIODATA8, value as u16, &mut self.scheduler),
+            REG_SIODATA8 + 1 => {},
             /* HALTCNT is the high byte at 04000301, not a 16-bit register. */
             REG_HALTCNT => {
                 self.haltcnt = if value & 0x80 != 0 {
