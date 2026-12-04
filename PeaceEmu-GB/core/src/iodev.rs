@@ -119,7 +119,7 @@ impl Default for SerialController {
 }
 
 impl SerialController {
-    const SIOCNT_WRITABLE_MASK: u16 = 0x7f8b;
+    const SIOCNT_WRITABLE_MASK: u16 = 0x7f8f;
     const RCNT_WRITABLE_MASK: u16 = 0xc1ff;
 
     #[inline]
@@ -238,7 +238,8 @@ impl SerialController {
         let previous_transfer_active = self.transfer_active;
         scheduler.cancel_pending(EventType::SerialTransferComplete);
         self.transfer_active = false;
-        self.control = (value & Self::SIOCNT_WRITABLE_MASK) | 0x0004;
+        self.control = value & Self::SIOCNT_WRITABLE_MASK;
+        if self.control & 0x3000 != 0x3000 { self.control |= 0x0004; }
 
         if self.control & 0x3000 == 0x3000 && self.rcnt & 0x8000 == 0 {
             if value & 0x0100 == 0 { self.uart_tx_fifo = [0; 4]; self.uart_tx_len = 0; self.uart_rx_fifo = [0; 4]; self.uart_rx_len = 0; }
