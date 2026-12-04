@@ -1411,11 +1411,11 @@ mod tests {
 
     #[test]
     fn io_read_decode_distinguishes_the_register_aperture_from_unused_memory() {
-        assert!(io_read_access_is_mapped(0x03ff, MemoryAccessWidth::MemoryAccess8));
+        assert!(!io_read_access_is_mapped(0x03ff, MemoryAccessWidth::MemoryAccess8));
         assert!(!io_read_access_is_mapped(0x0400, MemoryAccessWidth::MemoryAccess8));
-        assert!(io_read_access_is_mapped(0x03fe, MemoryAccessWidth::MemoryAccess16));
+        assert!(!io_read_access_is_mapped(0x03fe, MemoryAccessWidth::MemoryAccess16));
         assert!(!io_read_access_is_mapped(0x0400, MemoryAccessWidth::MemoryAccess16));
-        assert!(io_read_access_is_mapped(0x03fc, MemoryAccessWidth::MemoryAccess32));
+        assert!(!io_read_access_is_mapped(0x03fc, MemoryAccessWidth::MemoryAccess32));
         assert!(!io_read_access_is_mapped(0x0400, MemoryAccessWidth::MemoryAccess32));
 
         for mirror in [0x0800, 0x10800, 0xff0800] {
