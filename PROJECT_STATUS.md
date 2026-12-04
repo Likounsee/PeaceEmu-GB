@@ -400,3 +400,10 @@ The preceding GPIO implementation commit d55e9b0 passed the complete CI matrix o
 ## Latest Phase 1 SIO correction — 2026-12-04
 
 Fixed incomplete I/O dispatch for the multiplayer serial data window: SIOMULTI2 and SIOMULTI3 (0x124/0x126) now reach SerialController along with SIOMULTI0/1. Added a regression test for all four receive slots in multiplayer mode without connected peers. Commits: dd3c6e7 and a81badd. This is register-window coverage, not a complete multiplayer transfer implementation. CI validation is pending and no local Cargo run was available. Phase 1 remains active; Phase 2 remains unstarted. Overall project estimate stays at 15%.
+
+
+## Phase 1 checkpoint — multiplayer terminal status — 2026-12-04
+
+The latest SIO follow-up corrects multiplayer-mode SIOCNT status handling: disconnected SI and SD input lines are modeled pulled high and exposed as read-only status bits; attempted writes cannot alter them. A focused regression test was added in commit [d89ad14](https://github.com/Likounsee/PeaceEmu-GB/commit/d89ad140c8feb730ace731657b24a409ffcaa82f), with the audit detail recorded in [PHASE1_CORE_AUDIT.md](PHASE1_CORE_AUDIT.md).
+
+This does not complete multiplayer serial transfers or the SIO subsystem. Multiplayer payload exchange, player IDs, synchronized peer timing, UART and JOYBUS remain Phase 1 work. Phase 2 remains blocked. Overall project estimate remains 15%; this narrow register correction does not justify changing the project-level percentage. CI for the new code commit is not yet confirmed.
