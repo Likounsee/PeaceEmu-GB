@@ -1342,6 +1342,44 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn uart_non_fifo_send_flag_stays_full_until_frame_completion() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x7400, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x5a, MemoryAccess::NonSeq);
+        assert_ne!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0010, 0);
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0x5a));
+        assert_eq!(gba.take_uart_transmit_byte(), None, "one UART frame may be in flight");
+        assert_ne!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0010, 0);
+        assert!(gba.complete_uart_transmit_byte());
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0010, 0);
+        gba.sysbus.store_16(0x0400_012a, 0xa5, MemoryAccess::NonSeq);
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0xa5));
+    }
+
+    #[test]
+    fn uart_mode_change_waits_until_send_and_receive_are_disabled() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x7c00, MemoryAccess::NonSeq);
+        // Request normal 8-bit mode while both UART directions are enabled.
+        // The write disables both directions but must not switch modes yet.
+        gba.sysbus.store_16(0x0400_0128, 0x4000, MemoryAccess::NonSeq);
+        assert_eq!(gba.uart_baud_rate(), Some(9_600));
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0c00, 0);
+        // A subsequent write may select normal mode now that TX/RX are off.
+        gba.sysbus.store_16(0x0400_0128, 0x4000, MemoryAccess::NonSeq);
+        assert_eq!(gba.uart_baud_rate(), None);
+    }
+
+    #[test]
+    fn uart_rcnt_cannot_switch_to_gpio_while_send_or_receive_is_enabled() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x7c80, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0134, 0x8000, MemoryAccess::NonSeq);
+        assert_eq!(gba.sysbus.load_16(0x0400_0134, MemoryAccess::NonSeq) & 0x8000, 0);
+        assert_eq!(gba.uart_data_bits(), Some(8));
+    }
+
+    #[test]
     fn uart_cts_blocks_transmit_until_peer_asserts_ready() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_0128, 0x7404, MemoryAccess::NonSeq);
