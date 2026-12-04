@@ -176,6 +176,7 @@ pub struct SerialController {
     // External pin levels are supplied by the host/link endpoint, not hardware state.
     #[serde(skip, default = "default_gpio_external_inputs")]
     gpio_external_inputs: u8,
+    joybus: JoyBusController,
 }
 
 /// Serialized UART/multiplayer fields from the save-state layout immediately
@@ -229,6 +230,7 @@ impl Default for SerialController {
             uart_rx_len: 0,
             uart_cts_ready: default_uart_cts_ready(),
             gpio_external_inputs: default_gpio_external_inputs(),
+            joybus: JoyBusController::default(),
         }
     }
 }
@@ -714,6 +716,7 @@ impl SerialController {
             uart_rx_len: 0,
             uart_cts_ready: default_uart_cts_ready(),
             gpio_external_inputs: default_gpio_external_inputs(),
+            joybus: JoyBusController::default(),
         }
     }
 
@@ -751,6 +754,7 @@ impl SerialController {
             uart_rx_len: 0,
             uart_cts_ready: default_uart_cts_ready(),
             gpio_external_inputs: default_gpio_external_inputs(),
+            joybus: JoyBusController::default(),
         }
     }
 
