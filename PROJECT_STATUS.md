@@ -359,3 +359,18 @@ The GreenSwap register is implemented, but Phase 1 remains incomplete. The next 
 The hardware has six distinct modes: normal 8-bit, normal 32-bit, multiplayer 16-bit, UART, general-purpose GPIO and JOYBUS. These modes share register addresses but have different semantics; implementation will use a dedicated serial controller and mode-specific handlers. Normal internal-clock transfers can be validated locally with idle-high SI behavior when no peer is attached. External-clock transfers must wait for actual clock edges. Multiplayer/UART/GPIO/JOYBUS must not be approximated as normal-mode loopback. A frontend-independent link endpoint will be a separate later integration boundary.
 
 Hardware references and the detailed implementation constraints are recorded in `PHASE1_CORE_AUDIT.md`. Phase 2 remains blocked until the core audit and critical hardware gates are sufficiently complete. Overall project estimate remains 15%.
+
+
+## Current Phase 1 checkpoint — normal SIO transfer engine — 2026-12-04
+
+The first normal-mode SIO implementation is on `main`:
+- Register decoding for SIODATA8, SIODATA32, SIOCNT and RCNT.
+- Normal 8-bit/32-bit transfers with both documented internal clock rates and scheduler completion events.
+- No-peer receive behavior uses idle-high SI (all received bits are one); external-clock transfers wait for real peer clock edges.
+- Start-bit clearing and optional serial IRQ are implemented.
+- Serial state has its own versioned save-state field; the immediately previous save-state layout is migrated explicitly.
+- Tests cover register windows, timing, 8-bit IRQ completion, 32-bit fast completion without IRQ, external-clock persistence and mode guards.
+
+This is only the first SIO slice. Multiplayer, UART, GPIO pin semantics, JOYBUS and peer-to-peer clock/data exchange remain Phase 1 work. Phase 2 remains blocked. Overall project estimate remains 15%.
+
+CI for commit `6e44ac3` has passed workspace check, full tests and debugger-feature check on Ubuntu; macOS/Windows were still in progress at the time this note was written. The preceding code slice (`9764d7e`) passed all three platforms. No local Cargo run was available. Development remains directly on `main`, with no open PRs or issues.
