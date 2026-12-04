@@ -257,3 +257,8 @@ Current branch remains `main`; no pull requests or issues are open. Phase 1 rema
 
 
 The follow-up review also checked 32-bit accesses spanning readable and write-only registers. A word read at `0x04000050` contains readable `BLDCNT` in its lower half and write-only `BLDALPHA` in its upper half; it must not return the upper register's internal state. Commit `fedb9a0` makes this mixed word return zero and adds a regression test for the classification. The new code commit requires its own CI result; no local tests were run.
+
+
+## Correction to the BLDALPHA audit — 2026-12-04
+
+The register access table in `core/src/iodev.rs` marks `BLDALPHA` (`0x04000052`) as R/W, not write-only. The temporary classification introduced in commit `9c66763` and the mixed-width zero-return special case in `fedb9a0` were based on an incorrect assumption and have been reverted in `82de8f5`. A regression test now explicitly verifies that both `BLDCNT` and `BLDALPHA` remain readable while `BLDY` remains write-only. Treat `9c66763` and `fedb9a0` as superseded; CI for the corrective commit is pending. No local tests were run.
