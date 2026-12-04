@@ -1251,8 +1251,8 @@ mod dma_execution_tests {
         let prefetched = gba.cpu.get_prefetched_opcode();
         let unused_registers = [
             0x0400_00a8, 0x0400_00e0, 0x0400_0110, 0x0400_012c,
-            0x0400_0138, 0x0400_0142, 0x0400_015a, 0x0400_0206,
-            0x0400_020a, 0x0400_0302,
+            0x0400_0138, 0x0400_0144, 0x0400_015c, 0x0400_020a,
+            0x0400_0302,
         ];
 
         for addr in unused_registers {
@@ -1287,6 +1287,21 @@ mod dma_execution_tests {
     fn mixed_32bit_io_reads_keep_readable_low_halfword() {
         let mut gba = test_gba();
 
+        gba.sysbus.store_16(0x0400_004c, 0x1234, MemoryAccess::NonSeq);
+        assert_eq!(
+            gba.sysbus.load_32(0x0400_004c, MemoryAccess::NonSeq),
+            0x0000_1234,
+            "MOSAIC followed by an unused halfword must retain the readable low half"
+        );
+
+        gba.sysbus.store_16(0x0400_0052, 0x2345, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0054, 7, MemoryAccess::NonSeq);
+        assert_eq!(
+            gba.sysbus.load_32(0x0400_0052, MemoryAccess::NonSeq),
+            0x0000_2345,
+            "BLDALPHA followed by write-only BLDY must zero the upper halfword"
+        );
+
         gba.sysbus.store_16(0x0400_0204, 0x1234, MemoryAccess::NonSeq);
         assert_eq!(
             gba.sysbus.load_32(0x0400_0204, MemoryAccess::NonSeq),
@@ -1300,6 +1315,18 @@ mod dma_execution_tests {
             1,
             "POSTFLG/HALTCNT followed by unused I/O must not become open bus"
         );
+    }
+
+    #[test]
+    fn documented_zero_read_io_slots_return_zero() {
+        let mut gba = test_gba();
+        for addr in [0x0400_0136, 0x0400_0142, 0x0400_015a, 0x0400_0206] {
+            assert_eq!(
+                gba.sysbus.load_16(addr, MemoryAccess::NonSeq),
+                0,
+                "documented zero-read I/O slot {addr:#010x}"
+            );
+        }
     }
 
     #[test]
