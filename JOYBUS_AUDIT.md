@@ -33,7 +33,8 @@ Primary reference: [AGB Programming Manual v1.1, §13.5 JOY Bus Communication, p
   - `0x00` Type/Status Request: reply with device type `0x0400` and the low byte of JOYSTAT.
   - `0x15` AGB Data Write: receive four bytes into JOY_RECV, then set JOYCNT bit 1 and return the low byte of JOYSTAT.
   - `0x14` AGB Data Read: transmit the four bytes in JOY_TRANS plus the low byte of JOYSTAT, then set JOYCNT bit 2.
-- The manual specifies byte transfers MSB-first. The host drives the command; the GBA cannot initiate JOYBUS commands itself.
+- The manual specifies MSB-first bit order within each byte. Its command tables define the four data-byte order explicitly as JOY_RECV/JOY_TRANS_L low byte, JOY_RECV/JOY_TRANS_L high byte, JOY_RECV/JOY_TRANS_H low byte, then JOY_RECV/JOY_TRANS_H high byte. Thus a register value of `0x12345678` is transferred as bytes `78 56 34 12`; this is not a big-endian serialization of the 32-bit register.
+- The host drives the command; the GBA cannot initiate JOYBUS commands itself.
 
 ## IRQ-enable bit: primary-source cross-check
 
