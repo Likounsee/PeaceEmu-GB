@@ -983,7 +983,11 @@ impl BusIO for SysBus {
             IWRAM_ADDR => self.iwram.read_32(addr & 0x7ffc),
             IOMEM_ADDR => {
                 let io_offset = addr & 0x00ff_ffff;
-                if io_read_access_is_mapped(io_offset, MemoryAccessWidth::MemoryAccess32) {
+                if io_offset & 0x00ff_fffc == 0x0000_0150
+                    && let Some(value) = self.io.joybus_read_receive_word()
+                {
+                    value
+                } else if io_read_access_is_mapped(io_offset, MemoryAccessWidth::MemoryAccess32) {
                     if io_word_is_write_only(addr) {
                         self.read_invalid(addr)
                     } else {
@@ -1135,7 +1139,13 @@ impl BusIO for SysBus {
             IWRAM_ADDR => self.iwram.write_32(addr & 0x7ffc, value),
             IOMEM_ADDR => {
                 let addr = addr & 0x00ff_ffff;
-                self.io.write_32(addr, value)
+                if addr & 0x00ff_fffc == 0x0000_0154
+                    && self.io.joybus_write_transmit_word(value)
+                {
+                    // JOY_TRANS's bit-1 status side effect is word-write-only.
+                } else {
+                    self.io.write_32(addr, value)
+                }
             }
             PALRAM_ADDR | VRAM_ADDR | OAM_ADDR => self.io.gpu.write_32(addr, value),
             GAMEPAK_WS0_LO => self.cartridge.write_32(addr, value),
