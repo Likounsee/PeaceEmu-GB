@@ -241,3 +241,15 @@ A shared `io_register_is_unused` decoder now drives both CPU I/O-read mapping an
 The new tests exercise CPU byte/halfword/word reads from representative gaps, check all byte lanes, and verify adjacent implemented registers remain readable. DMA tests cover representative word/halfword reads across the documented holes and verify the requesting channel's retained data latch is preserved.
 
 The latest code commit is `7a8d266`; its CI run must complete across all three operating systems before this batch is considered validated. No local test execution was available.
+
+
+
+## Correction — I/O holes, zero-return slots and mixed-width reads — 2026-12-04
+
+The first systematic-hole pass overgeneralized several entries in the register map. In particular, it classified `0x142`, `0x15A` and `0x206` as open bus. The mGBA reference implementation explicitly returns zero for those halfword reads (and for prototype IR at `0x136`); they therefore remain mapped to the device's zero fallback rather than the CPU-prefetch path. This is reference behavior, not a claim that mGBA is the hardware specification. See [mGBA GBA I/O read switch](https://sources.debian.org/src/mgba/0.8.4%2Bdfsg-2/src/gba/io.c/) and the [GBATEK unused/write-only I/O rules](https://mgba-emu.github.io/gbatek/#gba-unpredictable-things).
+
+The current open-bus ranges are now limited to the documented unused slots: `0x4E–0x4F`, `0x56–0x5F`, `0x8C–0x8F`, `0xA8–0xAF`, `0xE0–0xFF`, `0x110–0x11F`, `0x12C–0x2F`, `0x138–0x13F`, `0x144–0x14F`, `0x15C–0x1FF`, `0x20A–0x2FF`, and `0x302–0x3FF`. The zero-return slots `0x136`, `0x142`, `0x15A` and `0x206` are kept mapped. The table's explicit readback behavior takes precedence over treating every “Not used” label identically.
+
+The same pass corrected mixed-width handling. A 32-bit I/O read is classified by its lower halfword; when that lower fragment is readable and the upper halfword is unused or write-only, the upper half contributes zero instead of forcing the entire word to open bus or exposing a write-only register's internal value. MOSAIC at `0x4C` remains readable for this behavior; BLDY at `0x54` remains write-only. Tests now cover MOSAIC, BLDALPHA/BLDY, WAITCNT/unused, POSTFLG/HALTCNT, zero-return slots, and CPU/DMA reads across the reserved ranges.
+
+The first CI attempt for the broad pass, [47292145422](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47292145422), failed three regression tests because the test vectors still treated zero-return slots and the reserved I/O tail as mapped/open-bus opposites incorrectly. Those expectations were corrected in commits `6da8f7a` through `d3d7f38`; the follow-up run [47292651334](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47292651334) was cancelled by subsequent pushes. The latest code commit `d3d7f38` has no confirmed completed CI run yet. No local tests were run.
