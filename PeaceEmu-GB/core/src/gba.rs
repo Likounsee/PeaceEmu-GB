@@ -1275,8 +1275,8 @@ mod dma_execution_tests {
     fn uart_fifo_holds_four_bytes_and_preserves_order() {
         let mut gba = test_gba();
         // UART mode, FIFO enabled, transmitter and receiver enabled, IRQ enabled.
-        gba.sysbus.store_16(0x0400_0128, 0x4c00, MemoryAccess::NonSeq);
-        gba.sysbus.store_16(0x0400_0128, 0x4d00, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7c00, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7d00, MemoryAccess::NonSeq);
         for byte in [0x11u16, 0x22, 0x33, 0x44, 0x55] {
             gba.sysbus.store_16(0x0400_012a, byte, MemoryAccess::NonSeq);
         }
@@ -1298,8 +1298,8 @@ mod dma_execution_tests {
     #[test]
     fn uart_receive_fifo_reports_full_and_drains_in_order() {
         let mut gba = test_gba();
-        gba.sysbus.store_16(0x0400_0128, 0x4c00, MemoryAccess::NonSeq);
-        gba.sysbus.store_16(0x0400_0128, 0x4d00, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7c00, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7d00, MemoryAccess::NonSeq);
         for (index, byte) in [0xa1u8, 0xb2, 0xc3, 0xd4].into_iter().enumerate() {
             assert_eq!(gba.receive_uart_byte(byte, false), index == 3);
         }
@@ -1316,7 +1316,7 @@ mod dma_execution_tests {
     fn uart_non_fifo_overrun_sets_read_to_clear_error() {
         let mut gba = test_gba();
         // UART mode, receiver enabled, serial IRQ enabled, FIFO disabled.
-        gba.sysbus.store_16(0x0400_0128, 0x4c00, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7c00, MemoryAccess::NonSeq);
         assert!(gba.receive_uart_byte(0x42, false));
         assert!(gba.receive_uart_byte(0x43, false));
         let first_status = gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq);
@@ -1329,7 +1329,7 @@ mod dma_execution_tests {
     #[test]
     fn uart_transmit_completion_requests_irq_when_enabled() {
         let mut gba = test_gba();
-        gba.sysbus.store_16(0x0400_0128, 0x4400, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7400, MemoryAccess::NonSeq);
         assert!(!gba.complete_uart_transmit_byte(), "completion without a pending byte must be ignored");
         gba.sysbus.store_16(0x0400_012a, 0x5a, MemoryAccess::NonSeq);
         assert_eq!(gba.take_uart_transmit_byte(), Some(0x5a));
@@ -1355,7 +1355,7 @@ mod dma_execution_tests {
     fn uart_reports_baud_width_and_parity_configuration() {
         let mut gba = test_gba();
         assert_eq!(gba.uart_baud_rate(), None);
-        gba.sysbus.store_16(0x0400_0128, 0x4c00, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7c00, MemoryAccess::NonSeq);
         assert_eq!(gba.uart_baud_rate(), Some(9_600));
         assert_eq!(gba.uart_data_bits(), Some(7));
         assert_eq!(gba.uart_parity(), Some(None));
@@ -1368,7 +1368,7 @@ mod dma_execution_tests {
     #[test]
     fn uart_seven_bit_mode_masks_transmit_and_receive_data() {
         let mut gba = test_gba();
-        gba.sysbus.store_16(0x0400_0128, 0x4c00, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7c00, MemoryAccess::NonSeq);
         gba.sysbus.store_16(0x0400_012a, 0x00ff, MemoryAccess::NonSeq);
         assert_eq!(gba.take_uart_transmit_byte(), Some(0x7f));
         assert!(!gba.receive_uart_byte(0xff, false));
@@ -1378,8 +1378,8 @@ mod dma_execution_tests {
     #[test]
     fn uart_byte_writes_do_not_consume_receive_fifo() {
         let mut gba = test_gba();
-        gba.sysbus.store_16(0x0400_0128, 0x4c00, MemoryAccess::NonSeq);
-        gba.sysbus.store_16(0x0400_0128, 0x4d00, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7c00, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7d00, MemoryAccess::NonSeq);
         assert!(!gba.receive_uart_byte(0x33, false));
         gba.sysbus.store_8(0x0400_012b, 0x99, MemoryAccess::NonSeq);
         assert_eq!(gba.take_uart_transmit_byte(), None, "high-byte write must be ignored");
@@ -1392,8 +1392,8 @@ mod dma_execution_tests {
     #[test]
     fn uart_fifo_and_pending_receive_data_survive_save_state() {
         let mut gba = test_gba();
-        gba.sysbus.store_16(0x0400_0128, 0x4c00, MemoryAccess::NonSeq);
-        gba.sysbus.store_16(0x0400_0128, 0x4d00, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7c00, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7d00, MemoryAccess::NonSeq);
         gba.sysbus.store_16(0x0400_012a, 0x12, MemoryAccess::NonSeq);
         gba.sysbus.store_16(0x0400_012a, 0x34, MemoryAccess::NonSeq);
         assert!(!gba.receive_uart_byte(0x56, false));
@@ -1411,10 +1411,10 @@ mod dma_execution_tests {
     #[test]
     fn uart_fifo_requires_uart_mode_to_be_selected_first() {
         let mut gba = test_gba();
-        gba.sysbus.store_16(0x0400_0128, 0x4d00, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7d00, MemoryAccess::NonSeq);
         assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0100, 0);
-        gba.sysbus.store_16(0x0400_0128, 0x4c00, MemoryAccess::NonSeq);
-        gba.sysbus.store_16(0x0400_0128, 0x4d00, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7c00, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7d00, MemoryAccess::NonSeq);
         assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0100, 0x0100);
     }
 
