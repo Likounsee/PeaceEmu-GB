@@ -322,3 +322,20 @@ Design constraints for implementation:
 7. Test register masks/readback, mode transitions, internal/external clock behavior, transfer completion timing, IRQ gating, peer/no-peer behavior and save-state migration.
 
 References: [GBATEK communication ports](https://mgba-emu.github.io/gbatek/), [Nintendo AGB Programming Manual — Communication Functions](https://mutantstargoat.com/~nuclear/tmp/gba_prog_manual.pdf), [mGBA SIO implementation](https://sources.debian.org/src/mgba/0.8.4%2Bdfsg-2/src/gba/sio.c). mGBA is an implementation reference, not a substitute for hardware documentation. No SIO runtime behavior has been claimed implemented by this audit.
+
+
+## Phase 1 implementation — normal SIO 8-bit/32-bit modes — 2026-12-04
+
+The first executable slice of the serial controller is now implemented:
+- SIODATA8 (0x0400012A), SIODATA32 lower/upper (0x04000120/0x04000122), SIOCNT (0x04000128), and RCNT (0x04000134) are decoded by the I/O device.
+- SIOCNT masks reserved/read-only bits and reports SI high while no peer is connected. RCNT writes abort any in-flight normal transfer; GPIO/JOYBUS selection does not accidentally start the normal-mode engine.
+- Normal 8-bit and 32-bit transfers support internal clock selection at 256 kHz (64 CPU cycles/bit) and 2 MHz (8 cycles/bit). Start bit 7 clears on completion. If SIOCNT IRQ-enable bit 14 is set, the existing serial IRQ source (IF bit 7) is raised.
+- With no connected peer, SI floats high and completed receive data is all ones. External-clock mode remains busy until actual external clock edges arrive; it is not given a fabricated completion timer.
+- Multiplayer and UART modes are deliberately not passed through the normal transfer engine. GPIO and JOYBUS are not implemented yet.
+- The serial runtime state is stored as a separate field in the current outer save-state format. SaveStateV7 exactly represents the previous format and migrates with a default serial controller; earlier formats continue through their existing migration chain. The scheduler event variant was appended so older serialized event discriminants remain stable.
+
+Regression coverage now includes register/data-window selection, normal internal-clock timing, 8-bit completion and IRQ, 32-bit fast completion without IRQ, external-clock pending behavior across save/load, and preventing GPIO/JOYBUS RCNT modes from entering the normal transfer engine.
+
+CI for commit [6e44ac3](https://github.com/Likounsee/PeaceEmu-GB/commit/6e44ac3e1d931b0e9f97fb6ded4e86d4c39dc2f8) has passed workspace check, full workspace tests, and debugger-feature check on Ubuntu. macOS and Windows jobs are still running at the time of this checkpoint. The previous complete CI run for the initial normal-SIO slice, commit [9764d7e](https://github.com/Likounsee/PeaceEmu-GB/commit/9764d7efdf8e65b8ed1891d9010f218b7109f3b7), passed all three platforms.
+
+Remaining SIO work: implement GPIO pin direction/state semantics, multiplayer transfer behavior and IDs, UART framing/FIFOs/IRQ behavior, JOYBUS registers/protocol, and a frontend-independent peer/link endpoint that can supply external clock edges and exchanged data. No Phase 2 work has started.
