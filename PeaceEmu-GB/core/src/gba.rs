@@ -1190,6 +1190,33 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn cpu_byte_read_from_haltcnt_uses_open_bus_but_postflg_is_readable() {
+        let mut gba = test_gba();
+        const EXEC_ADDR: u32 = 0x0300_0100;
+
+        // Put a distinctive ARM instruction in the pipeline so HALTCNT's
+        // open-bus byte cannot accidentally match its internal zero readback.
+        gba.sysbus.store_32(EXEC_ADDR, 0xe1a0_0000, MemoryAccess::NonSeq);
+        gba.sysbus.store_32(EXEC_ADDR + 4, 0xe1a0_1234, MemoryAccess::NonSeq);
+        gba.cpu.pc = EXEC_ADDR;
+        gba.cpu.reload_pipeline32();
+        let prefetched = gba.cpu.get_prefetched_opcode();
+        let expected_haltcnt = (prefetched >> 8) as u8;
+        assert_ne!(expected_haltcnt, 0, "test instruction must expose a nonzero HALTCNT lane");
+
+        assert_eq!(
+            gba.sysbus.load_8(0x0400_0301, MemoryAccess::NonSeq),
+            expected_haltcnt,
+            "HALTCNT byte reads must use the CPU open-bus lane"
+        );
+        assert_eq!(
+            gba.sysbus.load_8(0x0400_0300, MemoryAccess::NonSeq),
+            gba.io_devs.post_boot_flag as u8,
+            "POSTFLG remains a readable byte register"
+        );
+    }
+
+    #[test]
     fn cpu_reads_from_write_only_video_registers_use_open_bus() {
         let mut gba = test_gba();
         let prefetched = gba.cpu.get_prefetched_opcode();
