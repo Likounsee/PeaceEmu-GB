@@ -1120,6 +1120,41 @@ mod dma_execution_tests {
         assert_eq!(gba.sysbus.load_32(EWRAM + 0x108, MemoryAccess::NonSeq), 0);
     }
 
+    #[test]
+    fn cpu_reads_from_write_only_dma_address_registers_use_open_bus() {
+        let mut gba = test_gba();
+        let prefetched = gba.cpu.get_prefetched_opcode();
+
+        // DMA source and destination registers are write-only. Their
+        // halfword reads expose the CPU's open-bus prefetch, not zero or
+        // the internal register storage.
+        assert_eq!(
+            gba.sysbus.load_16(0x0400_00b0, MemoryAccess::NonSeq),
+            prefetched as u16
+        );
+        assert_eq!(
+            gba.sysbus.load_16(0x0400_00b2, MemoryAccess::NonSeq),
+            (prefetched >> 16) as u16
+        );
+        assert_eq!(
+            gba.sysbus.load_16(0x0400_00b4, MemoryAccess::NonSeq),
+            prefetched as u16
+        );
+        assert_eq!(
+            gba.sysbus.load_32(0x0400_00b0, MemoryAccess::NonSeq),
+            prefetched
+        );
+        assert_eq!(
+            gba.sysbus.load_32(0x0400_00b4, MemoryAccess::NonSeq),
+            prefetched
+        );
+
+        // DMA count registers are readable as zero; the control halfword
+        // remains independently decoded by the existing register handler.
+        assert_eq!(gba.sysbus.load_16(0x0400_00b8, MemoryAccess::NonSeq), 0);
+        assert_eq!(gba.sysbus.load_32(0x0400_00b8, MemoryAccess::NonSeq), 0);
+    }
+
     fn test_gba_with_sram(save_path: Option<&std::path::Path>) -> GameBoyAdvance {
         let mut rom = vec![0; 0x200];
         rom[0xa0..0xac].copy_from_slice(b"SRAM TEST   ");
