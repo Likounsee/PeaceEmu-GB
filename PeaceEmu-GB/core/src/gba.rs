@@ -749,7 +749,11 @@ impl GameBoyAdvance {
     /// Take one pending UART byte for the host-side serial line adapter.
     /// The adapter is responsible for clocking the frame at the configured baud rate.
     pub fn take_uart_transmit_byte(&mut self) -> Option<u8> {
-        self.io_devs.serial.uart_take_transmit_byte()
+        let byte = self.io_devs.serial.uart_take_transmit_byte();
+        if byte.is_some() && self.io_devs.serial.uart_tx_fifo_empty_interrupt() {
+            signal_irq(&self.io_devs.intc.interrupt_flags, Interrupt::SerialCommunication);
+        }
+        byte
     }
 
     /// Notify the emulated UART that a byte has finished transmitting.
