@@ -896,6 +896,18 @@ mod haltcnt_tests {
     }
 
     #[test]
+    fn multiplayer_serial_data_register_window_is_fully_mapped() {
+        let mut io = test_io_devices();
+        io.write_16(0x0128, 0x2000);
+
+        // All four 16-bit multiplayer receive slots share the 0x120..=0x126
+        // aperture. With no connected peers, the serial input line is idle high.
+        for addr in [0x0120, 0x0122, 0x0124, 0x0126] {
+            assert_eq!(io.read_16(addr), 0xffff, "unmapped multiplayer slot {addr:#06x}");
+        }
+    }
+
+    #[test]
     fn normal_serial_internal_clock_uses_hardware_transfer_cycles() {
         let mut io = test_io_devices();
         io.write_16(0x0128, 0x4081);
