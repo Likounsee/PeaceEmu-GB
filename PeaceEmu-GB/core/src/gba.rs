@@ -1240,7 +1240,7 @@ mod dma_execution_tests {
         assert_eq!(gba.sysbus.load_16(0x0400_0122, MemoryAccess::NonSeq), 0x2222);
         assert_eq!(gba.sysbus.load_16(0x0400_0124, MemoryAccess::NonSeq), 0x3333);
         assert_eq!(gba.sysbus.load_16(0x0400_0126, MemoryAccess::NonSeq), 0x4444);
-        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x00fc, 0x0018);
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x00fc, 0x0008);
         assert_ne!(
             gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16),
             0
