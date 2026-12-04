@@ -1250,7 +1250,8 @@ mod dma_execution_tests {
         let mut gba = test_gba();
         let prefetched = gba.cpu.get_prefetched_opcode();
         let unused_registers = [
-            0x0400_00a8, 0x0400_00e0, 0x0400_0110, 0x0400_012c,
+            0x0400_004e, 0x0400_0056, 0x0400_008c, 0x0400_00a8,
+            0x0400_00e0, 0x0400_0110, 0x0400_012c,
             0x0400_0138, 0x0400_0144, 0x0400_015c, 0x0400_020a,
             0x0400_0302,
         ];
@@ -2690,7 +2691,8 @@ mod dma_execution_tests {
         // Each documented unused I/O block must use CPU prefetch without
         // replacing the requesting DMA channel's retained source-data latch.
         for addr in [
-            0x0400_00a8, 0x0400_00e0, 0x0400_0110, 0x0400_012c,
+            0x0400_004e, 0x0400_0056, 0x0400_008c, 0x0400_00a8,
+            0x0400_00e0, 0x0400_0110, 0x0400_012c,
             0x0400_0138, 0x0400_0144, 0x0400_015c, 0x0400_0180,
             0x0400_020a, 0x0400_020c, 0x0400_0304,
         ] {
