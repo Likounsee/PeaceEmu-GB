@@ -353,3 +353,10 @@ The GPIO portion of RCNT is now partially implemented:
 Regression tests cover GPIO direction/pin readback, disconnected pull-ups, external SI falling-edge IRQ, no IRQ on rising edges, and RCNT mode separation. CI for [d55e9b0](https://github.com/Likounsee/PeaceEmu-GB/commit/d55e9b07985ee7296d4218e6ea07796eb00a2f2d) passed workspace check, full workspace tests and debugger-feature check on Ubuntu, macOS and Windows ([run 47426043782](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47426043782)).
 
 Remaining SIO work is still substantial: multiplayer transfer and player IDs, UART framing/FIFOs/status/IRQ, JOYBUS protocol and registers, and a link endpoint that exchanges clock edges and data between emulated consoles. GPIO pin input is now host-drivable, but there is not yet a complete peer/link protocol. No Phase 2 work has started.
+
+
+## Phase 1 GPIO save-state boundary regression — 2026-12-04
+
+Added an end-to-end GameBoyAdvance regression test for the ownership boundary between emulated GPIO state and host-provided electrical pin levels. The test configures GPIO mode with SI falling-edge IRQ enabled, drives an external SI-low level, saves and restores the console, and verifies that the restored disconnected port reads all four input pins high through the RCNT bus register while retaining GPIO mode and IRQ configuration. This locks down the documented policy that RCNT hardware state is serialized but host/link-adapter input levels are not.
+
+The test is committed in b0166d4. CI validation is pending for the new test commit; no local Cargo run was available. This is a focused Phase 1 regression improvement, not completion of the serial subsystem. Multiplayer, UART, JOYBUS and external peer/link timing remain open. Phase 2 remains blocked.
