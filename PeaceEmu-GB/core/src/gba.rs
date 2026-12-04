@@ -1240,6 +1240,15 @@ mod dma_execution_tests {
         assert!(child.begin_multiplayer_transfer_from_link());
         assert!(child.multiplayer_transfer_active());
 
+        // Slave Start/Busy is read-only: rewriting the IRQ/control bits with
+        // Start=0 must not cancel the parent's in-flight transfer.
+        child.sysbus.store_16(0x0400_0128, 0x6000, MemoryAccess::NonSeq);
+        assert!(child.multiplayer_transfer_active());
+        assert_eq!(
+            child.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0080,
+            0x0080
+        );
+
         // The adapter provides each endpoint's remote words; the core inserts
         // that endpoint's own SIOMLT_SEND value into its assigned player slot.
         assert!(parent.complete_multiplayer_transfer(
