@@ -1702,14 +1702,22 @@ mod tests {
 
         for addr in [
             0x0200_0000 - 1,
-            0x0400_0110, // unused timer-to-serial I/O gap
-            0x0400_011f,
-            0x0400_0400, // unmapped I/O
+            0x0400_00a8, // unused after sound FIFO
+            0x0400_00e0, // unused after DMA
+            0x0400_0110, // unused between timers and serial
+            0x0400_012c, // unused after serial
+            0x0400_0138, // unused after RCNT/IR
+            0x0400_0142, // unused after JOYCNT
+            0x0400_015a, // unused after JOYSTAT
+            0x0400_0206, // unused after WAITCNT
+            0x0400_020a, // unused after IME
+            0x0400_0302, // unused after POSTFLG/HALTCNT
+            0x0400_0400, // outside the I/O aperture
             0x0400_0804, // outside the special mirrored register
             0x0401_0000, // unmapped I/O mirror page
         ] {
             assert!(!is_dma_internal_source_address(addr), "addr={addr:#010x}");
-            if (addr >> 24 == PAGE_IOMEM as u32) {
+            if (addr >> 24) as usize == PAGE_IOMEM {
                 assert!(dma_source_uses_open_bus(3, addr), "addr={addr:#010x}");
                 assert!(dma_source_uses_cpu_prefetch(addr), "addr={addr:#010x}");
             }
