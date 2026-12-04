@@ -73,6 +73,12 @@ The first JOYBUS controller layer is now present on `main`:
 
 This is a **first functional host-assisted JOYBUS foundation**, not a complete GameCube link implementation. Remaining work includes validating exact response framing/byte order against hardware-backed traces, protocol edge cases and reset semantics, full register masks, and host-side integration/testing with a real peer. The controller does not model cable line transitions, bit-level timing, or command timeouts.
 
+## Follow-up validation — data-register byte order — 2026-12-05
+
+The command-level regression test now exercises a non-zero JOY_TRANS word through the word-write path and checks the exact four-byte AGB Data Read response. For register value `0x12345678`, the response payload is `78 56 34 12`, matching the order in Nintendo's §13.5.8 transfer table. The test also checks that the status byte is sampled with the send-status bit set before the command clears it. The AGB Data Write test already verifies the inverse mapping from `78 56 34 12` to register value `0x12345678`.
+
+Code commits: `043c022` (initial assertion) and `31e6e4b` (word-write fixture correction). The first CI attempt was cancelled during the follow-up push; no successful CI result is claimed for this test change yet. The code must be revalidated by a complete CI run before this checkpoint is considered closed.
+
 ## Phase status
 
 JOYBUS has moved from audited-only to **partially implemented**. It is not complete and does not close Phase 1. UART remains a partial host-assisted implementation. Phase 1 remains open, and Phase 2 must not start until the core correctness/compatibility gates are met.
