@@ -1262,6 +1262,7 @@ mod dma_execution_tests {
     fn multiplayer_registers_survive_save_state_round_trip() {
         let mut gba = test_gba();
         gba.set_multiplayer_link_status(false, true, None);
+        gba.sysbus.store_16(0x0400_0128, 0x6000, MemoryAccess::NonSeq);
         gba.sysbus.store_16(0x0400_012a, 0xbeef, MemoryAccess::NonSeq);
         gba.sysbus.store_16(0x0400_0128, 0x6080, MemoryAccess::NonSeq);
         assert!(gba.complete_multiplayer_transfer(
@@ -1297,13 +1298,16 @@ mod dma_execution_tests {
 
         parent.set_multiplayer_link_status(false, true, None);
         child.set_multiplayer_link_status(true, true, None);
+        // Select multiplayer mode before writing the shared SIOMLT_SEND
+        // register; this address is SIODATA8 in normal 8-bit mode.
+        parent.sysbus.store_16(0x0400_0128, 0x6000, MemoryAccess::NonSeq);
+        child.sysbus.store_16(0x0400_0128, 0x6000, MemoryAccess::NonSeq);
         parent.sysbus.store_16(0x0400_012a, 0xaaaa, MemoryAccess::NonSeq);
         child.sysbus.store_16(0x0400_012a, 0xbbbb, MemoryAccess::NonSeq);
 
-        // Both endpoints enable the completion IRQ. Only the parent may set
-        // Start; the host adapter marks the child busy on receipt of that edge.
+        // Only the parent may set Start; the host adapter marks the child
+        // busy on receipt of that edge.
         parent.sysbus.store_16(0x0400_0128, 0x6080, MemoryAccess::NonSeq);
-        child.sysbus.store_16(0x0400_0128, 0x6000, MemoryAccess::NonSeq);
         assert!(parent.multiplayer_transfer_active());
         assert!(child.begin_multiplayer_transfer_from_link());
         assert!(child.multiplayer_transfer_active());
@@ -1349,6 +1353,7 @@ mod dma_execution_tests {
     fn multiplayer_link_endpoint_completes_transfer_and_raises_irq() {
         let mut gba = test_gba();
         gba.set_multiplayer_link_status(false, true, None);
+        gba.sysbus.store_16(0x0400_0128, 0x6000, MemoryAccess::NonSeq);
         gba.sysbus.store_16(0x0400_012a, 0xbeef, MemoryAccess::NonSeq);
         gba.sysbus.store_16(0x0400_0128, 0x6080, MemoryAccess::NonSeq);
 
