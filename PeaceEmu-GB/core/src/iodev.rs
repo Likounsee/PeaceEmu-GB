@@ -1053,7 +1053,7 @@ mod haltcnt_tests {
         io.write_16(0x0128, 0x2000);
 
         // All four 16-bit multiplayer receive slots share the 0x120..=0x126
-        // aperture. With no connected peers, the serial input line is idle high.
+        // aperture. Until a transfer supplies remote words, each slot is FFFF.
         for addr in [0x0120, 0x0122, 0x0124, 0x0126] {
             assert_eq!(io.read_16(addr), 0xffff, "unmapped multiplayer slot {addr:#06x}");
         }
@@ -1106,13 +1106,11 @@ mod haltcnt_tests {
     }
 
     #[test]
-    fn multiplayer_si_and_sd_terminal_bits_are_read_only_pulled_up_status() {
+    fn multiplayer_si_and_sd_terminal_bits_are_read_only_when_disconnected() {
         let mut io = test_io_devices();
 
-        // The disconnected serial pins are pulled high. In multiplayer mode
-        // this means SI identifies this unit as a slave and SD reports idle.
-        // Attempt to set SD, ID, error and Start/Busy bits. A disconnected
-        // unit remains a child with SD low and cannot initiate a transfer.
+        // With no cable, SI is high (child) while SD is low (not all GBAs ready).
+        // Attempt to set SD, ID, error and Start/Busy bits; all remain read-only.
         io.write_16(0x0128, 0x20fb);
         assert_eq!(io.read_16(0x0128) & 0x00fc, 0x0004);
 
