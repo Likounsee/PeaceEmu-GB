@@ -1284,9 +1284,13 @@ mod dma_execution_tests {
         assert_ne!(status & 0x0010, 0, "TX FIFO full status must assert");
         assert_ne!(status & 0x0020, 0, "RX FIFO empty status must assert");
         assert_eq!(gba.take_uart_transmit_byte(), Some(0x11));
+        assert!(!gba.complete_uart_transmit_byte());
         assert_eq!(gba.take_uart_transmit_byte(), Some(0x22));
+        assert!(!gba.complete_uart_transmit_byte());
         assert_eq!(gba.take_uart_transmit_byte(), Some(0x33));
+        assert!(!gba.complete_uart_transmit_byte());
         assert_eq!(gba.take_uart_transmit_byte(), Some(0x44));
+        assert!(!gba.complete_uart_transmit_byte());
         assert_eq!(gba.take_uart_transmit_byte(), None);
         assert_ne!(
             gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16),
