@@ -67,6 +67,26 @@ fn dma_channel_can_read_gamepak(channel_id: usize) -> bool {
     channel_id != 0
 }
 
+/// I/O halfwords explicitly marked unused in the GBA register map.
+/// Keep this shared by CPU and DMA decoding so both bus masters observe
+/// the same unmapped/open-bus regions.
+#[inline]
+fn io_register_is_unused(offset: Addr) -> bool {
+    matches!(
+        offset & 0x00ff_ffff,
+        0x00a8..=0x00af
+            | 0x00e0..=0x00ff
+            | 0x0110..=0x011f
+            | 0x012c..=0x012f
+            | 0x0138..=0x013f
+            | 0x0142..=0x014f
+            | 0x015a..=0x01ff
+            | 0x0206..=0x0207
+            | 0x020a..=0x02ff
+            | 0x0302..=0x03ff
+    )
+}
+
 /// Check whether an address is backed by an internal GBA memory region
 /// that DMA can read. EWRAM, IWRAM and video-memory regions are mirrored
 /// throughout their 16 MiB page; I/O is only decoded in its 1 KiB block,
@@ -78,7 +98,7 @@ fn is_dma_internal_source_address(addr: Addr) -> bool {
         PAGE_EWRAM | PAGE_IWRAM | PAGE_PALRAM | PAGE_VRAM | PAGE_OAM => true,
         PAGE_IOMEM => {
             let offset = addr & 0x00ff_ffff;
-            (offset <= 0x03ff && !matches!(offset, 0x0110..=0x011f))
+            (offset <= 0x03ff && !io_register_is_unused(offset))
                 || (0x0800..=0x0803).contains(&(offset & 0xffff))
         }
         _ => false,
@@ -118,10 +138,7 @@ fn io_read_access_is_mapped(offset: Addr, width: MemoryAccessWidth) -> bool {
     let last_register = (offset + byte_count - 1) & !1;
 
     (first_register..=last_register).step_by(2).all(|register| {
-        // 0x04000110..=0x0400011F is an unused I/O gap between the
-        // timer block and serial registers. It must use CPU open bus rather
-        // than IoDevices' generic zero fallback.
-        !matches!(register & 0xffff, 0x0110..=0x011e)
+        !io_register_is_unused(register)
             && (register <= 0x03fe
                 || matches!(register & 0xffff, 0x0800 | 0x0802)
                 || DebugPort::is_debug_access(IOMEM_ADDR + register))
@@ -1402,15 +1419,25 @@ mod tests {
         assert!(!io_read_access_is_mapped(0x0404, MemoryAccessWidth::MemoryAccess16));
         assert!(!io_read_access_is_mapped(0x0904, MemoryAccessWidth::MemoryAccess16));
 
-        // The timer block ends at 0x10E; 0x110..0x11F is an unused
-        // 16-byte hole before the serial interface registers.
-        for offset in [0x0110, 0x0112, 0x0114, 0x0118, 0x011c] {
-            assert!(!io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess8));
-            assert!(!io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess16));
-            assert!(!io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess32));
+        // Register-map holes are open bus, not generic IoDevices zero reads.
+        for offset in [
+            0x00a8, 0x00aa, 0x00ac, 0x00ae, // sound/FIFO to DMA
+            0x00e0, 0x00f0,                 // DMA to timers
+            0x0110, 0x0118,                 // timers to serial
+            0x012c,                         // serial to keypad
+            0x0138,                         // RCNT/IR to JOYCNT
+            0x0142, 0x0148,                 // JOYCNT to JOY data
+            0x015a, 0x0180,                 // JOYSTAT to interrupt control
+            0x0206, 0x020a, 0x0280,         // WAITCNT/IME and unused control area
+            0x0302, 0x03fc,                 // POSTFLG/HALTCNT to I/O aperture end
+        ] {
+            assert!(!io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess8), "byte {offset:#x}");
+            assert!(!io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess16), "halfword {offset:#x}");
+            assert!(!io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess32), "word {offset:#x}");
         }
-        assert!(io_read_access_is_mapped(0x010e, MemoryAccessWidth::MemoryAccess16));
-        assert!(io_read_access_is_mapped(0x0120, MemoryAccessWidth::MemoryAccess16));
+        for offset in [0x00a7, 0x00de, 0x010e, 0x012a, 0x0134, 0x0140, 0x0158, 0x0204, 0x0208, 0x0300] {
+            assert!(io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess16), "valid register {offset:#x}");
+        }
     }
 
     #[test]
