@@ -229,3 +229,15 @@ Commit `3f3a18a` excludes this gap from DMA's internal-source classification. It
 The authoritative register map lists timers beginning at `0x04000100`, serial hardware beginning at `0x04000120`, and no register block in between: [gbadoc register map](https://gbadev.net/gbadoc/registers.html). GBATEK's GBA memory map also marks the I/O address range above the mapped registers as unused: [GBATEK](https://mgba-emu.github.io/gbatek/).
 
 CI for these commits has been triggered by the push and must be checked before considering the lot validated. No local test execution was available.
+
+
+
+## Systematic GBA I/O hole map — 2026-12-04
+
+The earlier timer-to-serial correction revealed that the decoder's broad `0x04000000–0x040003FF` acceptance still treated several other explicitly unused register slots as mapped. The GBA register table marks these gaps unused: `0xA8–0xAF`, `0xE0–0xFF`, `0x110–0x11F`, `0x12C–0x12F`, `0x138–0x13F`, `0x142–0x14F`, `0x15A–0x1FF`, `0x206–0x207`, `0x20A–0x2FF`, and `0x302–0x3FF`. The table also identifies the valid register blocks around those gaps. See [GBATEK I/O Map](https://mgba-emu.github.io/gbatek/) and [gbadoc register map](https://gbadev.net/gbadoc/registers.html).
+
+A shared `io_register_is_unused` decoder now drives both CPU I/O-read mapping and DMA internal-source classification. This prevents a CPU/DMA disagreement where DMA could treat a reserved register slot as real internal I/O and mutate its source latch. The prototype-only IR slot at `0x136` is intentionally not classified as unused because the source describes it as a legacy prototype register rather than a standard unused slot.
+
+The new tests exercise CPU byte/halfword/word reads from representative gaps, check all byte lanes, and verify adjacent implemented registers remain readable. DMA tests cover representative word/halfword reads across the documented holes and verify the requesting channel's retained data latch is preserved.
+
+The latest code commit is `7a8d266`; its CI run must complete across all three operating systems before this batch is considered validated. No local test execution was available.
