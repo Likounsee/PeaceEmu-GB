@@ -295,3 +295,15 @@ The CPU open-bus fix for `0x04000110–0x0400011F` exposed a second inconsistenc
 Relevant commits: [3f3a18a](https://github.com/Likounsee/PeaceEmu-GB/commit/3f3a18a815c43d6b54e268aa07a20f6fdfd1be0a), [092276f](https://github.com/Likounsee/PeaceEmu-GB/commit/092276fdca2ff91a07865aa5205c61ed046abef7). Hardware map reference: [gbadoc register map](https://gbadev.net/gbadoc/registers.html).
 
 The CI run triggered by the latest code commit is being checked separately; no local tests were run. Phase 1 remains active; Phase 2 has not started.
+
+
+
+## Phase 1 follow-up — systematic documented I/O holes — 2026-12-04
+
+Extended the earlier `0x110–0x11F` fix into a shared register-map decoder. The following explicitly unused GBA I/O ranges now use CPU open bus: `0xA8–0xAF`, `0xE0–0xFF`, `0x110–0x11F`, `0x12C–0x12F`, `0x138–0x13F`, `0x142–0x14F`, `0x15A–0x1FF`, `0x206–0x207`, `0x20A–0x2FF`, and `0x302–0x3FF`. The prototype-only IR register at `0x136` remains outside this list.
+
+The shared decoder is used by both CPU reads and DMA source classification. Tests cover CPU 8/16/32-bit reads and lane selection, adjacent mapped registers, DMA reads from representative gaps, and preservation of DMA channel latches.
+
+Hardware basis: [GBATEK I/O Map](https://mgba-emu.github.io/gbatek/) and [gbadoc register map](https://gbadev.net/gbadoc/registers.html). Code commits: [4f8bd3c](https://github.com/Likounsee/PeaceEmu-GB/commit/4f8bd3c879e83c9eaeac3baf8ad6561353c4b677), [8000e4f](https://github.com/Likounsee/PeaceEmu-GB/commit/8000e4f8fc5eaf24a66ca8e36967d543ec47a0d0), [c447a8b](https://github.com/Likounsee/PeaceEmu-GB/commit/c447a8bcd96cc4f3e361eb990966790dc123899e), [5a94487](https://github.com/Likounsee/PeaceEmu-GB/commit/5a944870cf260448c31e52ac6232cd27a5f742a7), [6f5c49d](https://github.com/Likounsee/PeaceEmu-GB/commit/6f5c49de567e8afa5270ae86a3b319b2851cfda1), [7a8d266](https://github.com/Likounsee/PeaceEmu-GB/commit/7a8d26656f031e04d1943e653cc33bb447194fb2).
+
+CI for the current batch is pending/in progress and must be checked before declaring validation. No local tests were run. Phase 1 remains active; Phase 2 has not started.
