@@ -276,3 +276,19 @@ CI history for this correction:
 Current CI run [47293340320](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47293340320): Ubuntu workspace check, workspace tests and debugger-feature check have passed; macOS workspace check passed and tests are running; Windows is still waiting for its workspace check. The cross-platform run is not yet complete. No local test execution was available.
 
 The next Phase 1 hardware gaps found during the register sweep are not being silently treated as implemented: `REG_GREENSWAP` is declared but has no I/O read/write dispatch or GPU pixel effect, and the SIO/serial register block has no serial device state or transfer engine in `IoDevices`. These need separate hardware-accurate work, including save-state design and external-link behavior, before Phase 1 can be considered complete.
+
+
+## Phase 1 follow-up — GreenSwap register and final pixel output — 2026-12-04
+
+Implemented the GBA GreenSwap register at `0x04000002`:
+- Reads expose bit 0; writes retain bit 0 and ignore bits 1–15.
+- The GPU applies the swap after final BG/OBJ composition, exchanging only the green channel of each adjacent even/odd pixel pair. It does not alter source layer colors or red/blue components.
+- The output format uses expanded 5-bit channels (`Rgb15::to_rgb24` shifts each channel left by three), so the green mask is `0x0000F800`; bits 8–10 remain part of blue and must not be swapped.
+- The runtime flag is excluded from the nested GPU serialization layout and stored as a separate trailing field in the current save-state format. The previous SaveStateV6 and all older formats migrate with GreenSwap disabled. A round-trip test verifies register readback and persistence.
+- Tests cover register masking, adjacent-pair channel exchange, and save-state restoration.
+
+Relevant commits: [8b1d88f](https://github.com/Likounsee/PeaceEmu-GB/commit/8b1d88f3f2189402429c202d7cf1172b9632faa6), [c7b0e27](https://github.com/Likounsee/PeaceEmu-GB/commit/c7b0e27849b38d86cb9b24fb404156869ce6a944), [83a89b7](https://github.com/Likounsee/PeaceEmu-GB/commit/83a89b74d3cf50e9f2e27db6e314d6de8c014c5c), [9ff8f84](https://github.com/Likounsee/PeaceEmu-GB/commit/9ff8f84678e8e33942889af0933ee4a371ab35c9).
+
+Hardware basis: [GBATEK — Green Swap](https://mgba-emu.github.io/gbatek/#4000002h-undocumented-green-swap-rw). This behavior is a final-output operation after BG/OBJ mixing. The SIO/serial block remains unimplemented and is the next major Phase 1 subsystem to audit and implement. No Phase 2 integration work has started.
+
+CI for this code batch is still running/queued and must pass on Ubuntu, macOS and Windows before this work is considered validated. No local Cargo tests were available in the remote editing environment.
