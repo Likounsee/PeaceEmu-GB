@@ -331,7 +331,14 @@ impl SerialController {
     pub(crate) fn uart_transmit_completed(&self) -> bool {
         self.normal_mode() == 0x3000
             && self.control & 0x4000 != 0
-            && (self.control & 0x0100 == 0 || self.uart_tx_len == 0)
+            && self.control & 0x0100 == 0
+    }
+
+    pub(crate) fn uart_tx_fifo_empty_interrupt(&self) -> bool {
+        self.normal_mode() == 0x3000
+            && self.control & 0x4000 != 0
+            && self.control & 0x0100 != 0
+            && self.uart_tx_len == 0
     }
 
     /// Inject a completed frame from the external UART line decoder.
