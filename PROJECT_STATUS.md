@@ -262,3 +262,8 @@ The follow-up review also checked 32-bit accesses spanning readable and write-on
 ## Correction to the BLDALPHA audit — 2026-12-04
 
 The register access table in `core/src/iodev.rs` marks `BLDALPHA` (`0x04000052`) as R/W, not write-only. The temporary classification introduced in commit `9c66763` and the mixed-width zero-return special case in `fedb9a0` were based on an incorrect assumption and have been reverted in `82de8f5`. A regression test now explicitly verifies that both `BLDCNT` and `BLDALPHA` remain readable while `BLDY` remains write-only. Treat `9c66763` and `fedb9a0` as superseded; CI for the corrective commit is pending. No local tests were run.
+
+
+## HALTCNT readback audit — 2026-12-04
+
+A register-map sweep found another write-only I/O location not covered by the generic halfword ranges: `HALTCNT` at byte address `0x04000301`. The adjacent `POSTFLG` byte at `0x04000300` is readable. Commit `8fbfa5f` adds the HALTCNT byte address to the SysBus write-only predicate and a regression test that distinguishes the two adjacent bytes. This targets byte reads; mixed-width accesses spanning POSTFLG/HALTCNT still require explicit hardware-rule verification before adding special behavior. CI is pending and no local test run was available.
