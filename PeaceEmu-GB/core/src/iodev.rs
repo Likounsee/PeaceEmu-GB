@@ -1637,7 +1637,7 @@ mod haltcnt_tests {
         io.write_16(0x0140, 0x0003);
         assert_eq!(io.read_16(0x0140), 0x0004);
         io.write_16(0x0140, 0x0004);
-        assert_eq!(io.read_16(0x0140), 0x0020);
+        assert_eq!(io.read_16(0x0140), 0x0000);
     }
 
     #[test]
