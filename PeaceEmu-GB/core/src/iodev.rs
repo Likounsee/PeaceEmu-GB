@@ -1677,11 +1677,16 @@ mod haltcnt_tests {
         assert_eq!(io.serial.joybus.receive, 0x1234_5678);
         assert_eq!(io.read_16(0x0140), 0x0023);
 
+        // The manual's transfer table sends JOY_TRANS_L low byte, JOY_TRANS_L
+        // high byte, JOY_TRANS_H low byte, then JOY_TRANS_H high byte.
+        // Bit order within each byte is MSB-first; byte order is not a u32 BE dump.
+        io.write_16(0x0154, 0x5678);
+        io.write_16(0x0156, 0x1234);
         let (read_response, read_len, read_irq) = io.joybus_execute_host_command(0x14, [0; 4]).unwrap();
         assert_eq!(read_len, 5);
         assert!(read_irq);
-        assert_eq!(&read_response[..4], &[0, 0, 0, 0]);
-        assert_eq!(read_response[4], 0x08);
+        assert_eq!(&read_response[..4], &[0x78, 0x56, 0x34, 0x12]);
+        assert_eq!(read_response[4], 0x0a);
         assert_eq!(io.read_16(0x0140), 0x0027);
         assert_eq!(io.read_16(0x0158), 0x0008);
 
