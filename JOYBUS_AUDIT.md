@@ -82,3 +82,10 @@ Code commits: `043c022` (initial assertion) and `31e6e4b` (word-write fixture co
 ## Phase status
 
 JOYBUS has moved from audited-only to **partially implemented**. It is not complete and does not close Phase 1. UART remains a partial host-assisted implementation. Phase 1 remains open, and Phase 2 must not start until the core correctness/compatibility gates are met.
+
+
+## Follow-up validation — host command mode gate — 2026-12-05
+
+The host-facing command entry point is guarded by `RCNT & 0xC000 == 0xC000`. A regression test now verifies that a Device Reset command is rejected while the serial port is in its default mode and that JOYCNT remains unchanged. This protects the external adapter boundary from mutating JOYBUS state when the hardware port is configured for another serial mode.
+
+Code commit: [1fa5dc4](https://github.com/Likounsee/PeaceEmu-GB/commit/1fa5dc4ef59f16fb58133ce202c162c4518cd03b). CI run [47446070259](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47446070259) passed workspace check, all workspace tests and debugger-feature check on Ubuntu, Windows and macOS.
