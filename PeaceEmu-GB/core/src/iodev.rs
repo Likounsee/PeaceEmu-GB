@@ -72,6 +72,15 @@ pub struct SerialController {
     multiplayer_sd_terminal: bool,
     multiplayer_player_id: Option<u8>,
     multiplayer_error: bool,
+    uart_tx_data: u8,
+    uart_rx_data: u8,
+    uart_tx_full: bool,
+    uart_rx_ready: bool,
+    uart_error: bool,
+    uart_tx_fifo: [u8; 4],
+    uart_tx_len: u8,
+    uart_rx_fifo: [u8; 4],
+    uart_rx_len: u8,
     // External pin levels are supplied by the host/link endpoint, not hardware state.
     #[serde(skip, default = "default_gpio_external_inputs")]
     gpio_external_inputs: u8,
@@ -91,6 +100,15 @@ impl Default for SerialController {
             multiplayer_sd_terminal: false,
             multiplayer_player_id: None,
             multiplayer_error: false,
+            uart_tx_data: 0,
+            uart_rx_data: 0,
+            uart_tx_full: false,
+            uart_rx_ready: false,
+            uart_error: false,
+            uart_tx_fifo: [0; 4],
+            uart_tx_len: 0,
+            uart_rx_fifo: [0; 4],
+            uart_rx_len: 0,
             gpio_external_inputs: default_gpio_external_inputs(),
         }
     }
@@ -105,7 +123,33 @@ impl SerialController {
         if self.rcnt & 0x8000 != 0 { 0xffff } else { self.control & 0x3000 }
     }
 
-    fn read_register(&self, addr: Addr) -> u16 {
+    fn read_register(&mut self, addr: Addr) -> u16 {
+        if self.normal_mode() == 0x3000 {
+            match addr {
+                REG_SIODATA8 => {
+                    if self.control & 0x0100 != 0 {
+                        if self.uart_rx_len == 0 { return 0; }
+                        let value = self.uart_rx_fifo[0];
+                        self.uart_rx_fifo.copy_within(1..4, 0);
+                        self.uart_rx_len -= 1;
+                        return value as u16;
+                    }
+                    if !self.uart_rx_ready { return 0; }
+                    self.uart_rx_ready = false;
+                    return self.uart_rx_data as u16;
+                }
+                REG_SIOCNT => {
+                    let mut status = self.control & Self::SIOCNT_WRITABLE_MASK;
+                    if self.uart_tx_full || (self.control & 0x0100 != 0 && self.uart_tx_len == 4) { status |= 0x0010; }
+                    let rx_empty = if self.control & 0x0100 != 0 { self.uart_rx_len == 0 } else { !self.uart_rx_ready };
+                    if rx_empty { status |= 0x0020; }
+                    if self.uart_error { status |= 0x0040; }
+                    self.uart_error = false;
+                    return status;
+                }
+                _ => {}
+            }
+        }
         match addr {
             REG_SIODATA32_L if self.normal_mode() == 0x1000 => self.data32 as u16,
             REG_SIODATA32_H if self.normal_mode() == 0x1000 => (self.data32 >> 16) as u16,
@@ -154,6 +198,14 @@ impl SerialController {
             }
             REG_SIODATA8 if self.normal_mode() == 0 => self.data8 = value as u8,
             REG_SIODATA8 if self.normal_mode() == 0x2000 => self.multi_send = value,
+            REG_SIODATA8 if self.normal_mode() == 0x3000 => {
+                if self.control & 0x0400 != 0 {
+                    let byte = value as u8;
+                    if self.control & 0x0100 != 0 {
+                        if self.uart_tx_len < 4 { self.uart_tx_fifo[self.uart_tx_len as usize] = byte; self.uart_tx_len += 1; }
+                    } else if !self.uart_tx_full { self.uart_tx_data = byte; self.uart_tx_full = true; }
+                }
+            }
             addr @ REG_SIODATA32_L..=REG_SIOMULTI3 if self.normal_mode() == 0x2000 => {
                 self.multi_data[((addr - REG_SIODATA32_L) / 2) as usize] = value;
             }
@@ -183,6 +235,12 @@ impl SerialController {
         scheduler.cancel_pending(EventType::SerialTransferComplete);
         self.transfer_active = false;
         self.control = (value & Self::SIOCNT_WRITABLE_MASK) | 0x0004;
+
+        if self.control & 0x3000 == 0x3000 && self.rcnt & 0x8000 == 0 {
+            if value & 0x0100 == 0 { self.uart_tx_fifo = [0; 4]; self.uart_tx_len = 0; self.uart_rx_fifo = [0; 4]; self.uart_rx_len = 0; }
+            self.control &= !0x0080;
+            return;
+        }
 
         if self.rcnt & 0x8000 != 0 {
             self.control &= !0x0080;
@@ -355,6 +413,15 @@ impl SerialController {
             multiplayer_sd_terminal: false,
             multiplayer_player_id: None,
             multiplayer_error: false,
+            uart_tx_data: 0,
+            uart_rx_data: 0,
+            uart_tx_full: false,
+            uart_rx_ready: false,
+            uart_error: false,
+            uart_tx_fifo: [0; 4],
+            uart_tx_len: 0,
+            uart_rx_fifo: [0; 4],
+            uart_rx_len: 0,
             gpio_external_inputs: default_gpio_external_inputs(),
         }
     }
@@ -381,6 +448,15 @@ impl SerialController {
             multiplayer_sd_terminal: false,
             multiplayer_player_id: None,
             multiplayer_error: false,
+            uart_tx_data: 0,
+            uart_rx_data: 0,
+            uart_tx_full: false,
+            uart_rx_ready: false,
+            uart_error: false,
+            uart_tx_fifo: [0; 4],
+            uart_tx_len: 0,
+            uart_rx_fifo: [0; 4],
+            uart_rx_len: 0,
             gpio_external_inputs: default_gpio_external_inputs(),
         }
     }
