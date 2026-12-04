@@ -131,11 +131,6 @@ fn dma_source_uses_cpu_prefetch(addr: Addr) -> bool {
 /// 0x0800..=0x0803; mGBA's debug port is separately decoded at 0x04FF_F600..=0x04FF_F781.
 #[inline]
 fn io_read_access_is_mapped(offset: Addr, width: MemoryAccessWidth) -> bool {
-    let byte_count = match width {
-        MemoryAccessWidth::MemoryAccess8 => 1,
-        MemoryAccessWidth::MemoryAccess16 => 2,
-        MemoryAccessWidth::MemoryAccess32 => 4,
-    };
     // CPU halfword accesses are aligned down; byte accesses select the
     // containing halfword. Word accesses are aligned to four bytes and use
     // their lower halfword to decide whether the word is mapped.
