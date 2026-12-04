@@ -1203,6 +1203,40 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn unused_io_gap_reads_use_cpu_open_bus_for_all_access_widths() {
+        let mut gba = test_gba();
+        let prefetched = gba.cpu.get_prefetched_opcode();
+
+        // 0x04000110..=0x0400011F is not assigned to a GBA I/O device.
+        // Seed the real CPU pipeline so this checks SysBus open-bus routing,
+        // not just the address-classification helper.
+        for addr in [0x0400_0110, 0x0400_0114, 0x0400_0118, 0x0400_011c] {
+            assert_eq!(
+                gba.sysbus.load_32(addr, MemoryAccess::NonSeq),
+                prefetched,
+                "unused I/O word at {addr:#010x} must expose CPU open bus"
+            );
+            assert_eq!(
+                gba.sysbus.load_16(addr, MemoryAccess::NonSeq),
+                prefetched as u16,
+                "unused I/O halfword at {addr:#010x} must select the low bus lane"
+            );
+            assert_eq!(
+                gba.sysbus.load_16(addr + 2, MemoryAccess::NonSeq),
+                (prefetched >> 16) as u16,
+                "unused I/O halfword at {:#010x} must select the high bus lane",
+                addr + 2
+            );
+        }
+
+        assert_eq!(
+            gba.sysbus.load_16(0x0400_010e, MemoryAccess::NonSeq),
+            gba.io_devs.timers.timers[3].counter,
+            "the adjacent TM3CNT_H register must remain readable"
+        );
+    }
+
+    #[test]
     fn wave_ram_sysbus_access_targets_the_bank_not_currently_played() {
         let mut gba = test_gba();
         const SOUNDCNT_X: u32 = 0x0400_0084;
