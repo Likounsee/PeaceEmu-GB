@@ -7,6 +7,17 @@ use super::regs::*;
 use super::layer::*;
 use super::*;
 
+/// Exchange the green channel of each even/odd output pixel pair.
+/// Applied after BG/OBJ composition, at the final display output stage.
+fn swap_green_channels(pixels: &mut [u32]) {
+    for pair in pixels.chunks_exact_mut(2) {
+        let left_green = pair[0] & 0x0000_ff00;
+        let right_green = pair[1] & 0x0000_ff00;
+        pair[0] = (pair[0] & !0x0000_ff00) | right_green;
+        pair[1] = (pair[1] & !0x0000_ff00) | left_green;
+    }
+}
+
 impl Rgb15 {
     fn blend_with(self, other: Rgb15, my_weight: u16, other_weight: u16) -> Rgb15 {
         let r = cmp::min(31, (self.r() * my_weight + other.r() * other_weight) >> 4);
@@ -86,6 +97,7 @@ impl Gpu {
                 }
             }
             if occupied_count == DISPLAY_WIDTH {
+                if self.green_swap { swap_green_channels(output); }
                 return;
             }
             if self.dispcnt.enable_window1 && self.win1.contains_y(y) {
@@ -108,6 +120,7 @@ impl Gpu {
                 }
             }
             if occupied_count == DISPLAY_WIDTH {
+                if self.green_swap { swap_green_channels(output); }
                 return;
             }
             let win_out = WindowInfo::new(WindowType::WinOut, self.winout_flags);
@@ -143,6 +156,11 @@ impl Gpu {
                         .to_rgb24();
                 }
             }
+        }
+    }
+
+        if self.green_swap {
+            swap_green_channels(output);
         }
     }
 
@@ -246,6 +264,13 @@ impl Gpu {
 mod tests {
     use super::*;
     use std::{cell::Cell, rc::Rc};
+
+    #[test]
+    fn green_swap_exchanges_only_green_channels_in_adjacent_pairs() {
+        let mut pixels = [0x0011_2233, 0x0044_5566, 0x0077_8899, 0x00aa_bbcc];
+        swap_green_channels(&mut pixels);
+        assert_eq!(pixels, [0x0011_5533, 0x0044_2266, 0x0077_bb99, 0x00aa_88cc]);
+    }
 
     #[test]
     fn alpha_blend_coefficients_are_clamped_to_sixteen() {

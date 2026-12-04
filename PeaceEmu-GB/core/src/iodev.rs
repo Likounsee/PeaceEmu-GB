@@ -141,6 +141,7 @@ impl BusIO for IoDevices {
 
         match io_addr {
             REG_DISPCNT => io.gpu.dispcnt.read(),
+            REG_GREENSWAP => u16::from(io.gpu.green_swap),
             REG_DISPSTAT => io.gpu.dispstat.read(),
             REG_VCOUNT => io.gpu.vcount as u16,
             REG_BG0CNT => io.gpu.bgcnt[0].read(),
@@ -260,6 +261,7 @@ impl BusIO for IoDevices {
 
         match io_addr {
             REG_DISPCNT => io.gpu.write_dispcnt(value),
+            REG_GREENSWAP => io.gpu.green_swap = value & 1 != 0,
             REG_DISPSTAT => io.gpu.dispstat.write(value),
             REG_BG0CNT => io.gpu.bgcnt[0].write(value),
             REG_BG1CNT => io.gpu.bgcnt[1].write(value),
@@ -704,6 +706,18 @@ mod haltcnt_tests {
             sound,
             scheduler.make_shared(),
         )
+    }
+
+    #[test]
+    fn green_swap_register_reads_and_writes_only_bit_zero() {
+        let mut io = test_io_devices();
+        assert_eq!(io.read_16(0x0002), 0);
+        io.write_16(0x0002, 0xffff);
+        assert!(io.gpu.green_swap);
+        assert_eq!(io.read_16(0x0002), 1);
+        io.write_16(0x0002, 0xfffe);
+        assert!(!io.gpu.green_swap);
+        assert_eq!(io.read_16(0x0002), 0);
     }
 
     #[test]

@@ -58,6 +58,7 @@ struct SaveState {
     dma_shared_bus_value: u32,
     dma_start_pc: Option<u32>,
     extended_waitcnt: u32,
+    green_swap: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -169,7 +170,7 @@ impl From<SaveStateV6> for SaveState {
             backup_save_snapshot:p.backup_save_snapshot, cpu_open_bus_latch:p.cpu_open_bus_latch,
             iwram_open_bus:p.iwram_open_bus, dma_bus_values:p.dma_bus_values,
             dma_shared_bus_value:p.dma_shared_bus_value, dma_start_pc:p.dma_start_pc,
-            extended_waitcnt:0x0d00_0020 }
+            extended_waitcnt:0x0d00_0020, green_swap:false }
     }
 }
 
@@ -444,6 +445,7 @@ impl GameBoyAdvance {
     ) -> Result<GameBoyAdvance, bincode::error::DecodeError> {
         let mut decoded = decode_save_state(savestate)?;
         decoded.io_devs.extended_waitcnt = decoded.extended_waitcnt;
+        decoded.io_devs.gpu.green_swap = decoded.green_swap;
         let cpu_open_bus_latch = decoded.cpu_open_bus_latch;
         let iwram_open_bus = decoded.iwram_open_bus;
         let dma_bus_values = decoded.dma_bus_values;
@@ -508,6 +510,7 @@ impl GameBoyAdvance {
             dma_shared_bus_value: self.sysbus.dma_shared_bus_value(),
             dma_start_pc: self.sysbus.dma_start_pc(),
             extended_waitcnt: self.io_devs.extended_waitcnt,
+            green_swap: self.io_devs.gpu.green_swap,
         };
 
         bincode::serde::encode_to_vec(&s, CONFIG)
@@ -516,6 +519,7 @@ impl GameBoyAdvance {
     pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), bincode::error::DecodeError> {
         let mut decoded = decode_save_state(bytes)?;
         decoded.io_devs.extended_waitcnt = decoded.extended_waitcnt;
+        decoded.io_devs.gpu.green_swap = decoded.green_swap;
         let cpu_open_bus_latch = decoded.cpu_open_bus_latch;
         let iwram_open_bus = decoded.iwram_open_bus;
         let dma_bus_values = decoded.dma_bus_values;

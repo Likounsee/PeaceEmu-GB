@@ -112,6 +112,9 @@ pub struct Gpu {
     pub vcount: usize, // VCOUNT
     pub dispcnt: DisplayControl,
     pub dispstat: DisplayStatus,
+    // Stored separately by SaveState to preserve historical bincode layouts.
+    #[serde(skip)]
+    pub green_swap: bool,
 
     pub bgcnt: [BgControl; 4],
     pub bg_vofs: [u16; 4],
@@ -154,6 +157,7 @@ impl Gpu {
             interrupt_flags,
             dispcnt: DisplayControl::from(0x80),
             dispstat: Default::default(),
+            green_swap: false,
             bgcnt: Default::default(),
             bg_vofs: [0; 4],
             bg_hofs: [0; 4],
