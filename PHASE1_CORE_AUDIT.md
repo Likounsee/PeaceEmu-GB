@@ -189,3 +189,8 @@ CI validation for `9c66763` is pending; do not treat this correction as validate
 
 
 A further width-specific gap was found after adding the BLDALPHA halfword rule: a 32-bit read at `0x04000050` bypassed the halfword predicate and called `IoDevices::read_32` directly, exposing the internal BLDALPHA value in the upper half. Commit `fedb9a0` adds `io_word_read_returns_zero` for the case where the low halfword is readable and the high halfword is write-only, and applies it before the device read. The unit test covers the BLDCNT/BLDALPHA boundary and confirms the other tested word classes are not misclassified. CI validation is pending.
+
+
+## Correction: BLDALPHA access mode
+
+The previous follow-up note incorrectly stated that `BLDALPHA` at `0x04000052` is write-only. The repository's own register map at `core/src/iodev.rs` line 493 labels it `R/W`, consistent with the read implementation in `IoDevices::read_16`. The write-only decoder must therefore not mask this register. Commits `9c66763` and `fedb9a0` temporarily introduced an incorrect write-only classification and a mixed-word zero path based on it; commit `82de8f5` removes both behaviors and adds a test asserting that `BLDCNT` and `BLDALPHA` are readable while `BLDY` remains write-only. The earlier BLDALPHA write-only conclusions above are superseded. The latest correction's CI is pending.
