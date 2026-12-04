@@ -429,3 +429,10 @@ The SIO multiplayer register audit has been extended beyond basic address decodi
 Relevant code commits: [e48ae58](https://github.com/Likounsee/PeaceEmu-GB/commit/e48ae58e34f85a05f825e53a4ca66b1e4c8246b8), [0fd9e7b](https://github.com/Likounsee/PeaceEmu-GB/commit/0fd9e7b3903dc91d3b11f42f1e72e289c32e0621), [89b0841](https://github.com/Likounsee/PeaceEmu-GB/commit/89b084121faf9016f7047c1b1690b4698eeb93f9), [d2de70e](https://github.com/Likounsee/PeaceEmu-GB/commit/d2de70e2f4fb080033511734652eb36cb150482c), [7d35400](https://github.com/Likounsee/PeaceEmu-GB/commit/7d35400a43297be6e8a1965bc52aa48b63cc0e0f).
 
 The full multiplayer cable protocol and synchronized multi-instance link endpoint remain unimplemented; UART and JOYBUS remain outstanding. Phase 1 stays active, Phase 2 stays blocked, and the global estimate remains 15%. CI for the latest code changes is pending; no completion claim is made before all platforms finish.
+
+
+## Phase 1 checkpoint — multiplayer host endpoint — 2026-12-04
+
+The backend now has an explicit host integration boundary for multiplayer SIO. The host can inject SI/SD readiness and player identity, observe the parent send word and busy state, mark child consoles busy, and deliver synchronized four-player receive words. Completion updates the four SIOMULTI registers, player ID/error status, clears busy, and requests the serial IRQ when enabled. External link status is intentionally not persisted and must be reattached after loading a save state.
+
+Two-console integration tests exercise parent/child role status, the child busy transition, receive-word distribution, and IRQ completion. This is not yet a cycle-accurate cable implementation: host orchestration, transfer timing, disconnect/error edge cases, and stress tests remain open. UART and JOYBUS are still unimplemented. Phase 1 remains active; Phase 2 remains blocked; overall estimate remains 15%. CI for the latest code commit is pending.
