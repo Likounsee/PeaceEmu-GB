@@ -1253,6 +1253,67 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn uart_fifo_holds_four_bytes_and_preserves_order() {
+        let mut gba = test_gba();
+        // UART mode, FIFO enabled, transmitter and receiver enabled, IRQ enabled.
+        gba.sysbus.store_16(0x0400_0128, 0x4d00, MemoryAccess::NonSeq);
+        for byte in [0x11u16, 0x22, 0x33, 0x44, 0x55] {
+            gba.sysbus.store_16(0x0400_012a, byte, MemoryAccess::NonSeq);
+        }
+        let status = gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq);
+        assert_ne!(status & 0x0010, 0, "TX FIFO full status must assert");
+        assert_ne!(status & 0x0020, 0, "RX FIFO empty status must assert");
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0x11));
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0x22));
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0x33));
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0x44));
+        assert_eq!(gba.take_uart_transmit_byte(), None);
+    }
+
+    #[test]
+    fn uart_receive_fifo_reports_full_and_drains_in_order() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x4d00, MemoryAccess::NonSeq);
+        for byte in [0xa1u8, 0xb2, 0xc3, 0xd4] {
+            assert!(gba.receive_uart_byte(byte, false));
+        }
+        let status = gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq);
+        assert_ne!(status & 0x0010, 0, "RX FIFO full shares the receive-ready status bit");
+        assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0xa1);
+        assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0xb2);
+        assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0xc3);
+        assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0xd4);
+        assert_ne!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0020, 0);
+    }
+
+    #[test]
+    fn uart_non_fifo_overrun_sets_read_to_clear_error() {
+        let mut gba = test_gba();
+        // UART mode, receiver enabled, serial IRQ enabled, FIFO disabled.
+        gba.sysbus.store_16(0x0400_0128, 0x4c00, MemoryAccess::NonSeq);
+        assert!(!gba.receive_uart_byte(0x42, false));
+        assert!(gba.receive_uart_byte(0x43, false));
+        let first_status = gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq);
+        assert_ne!(first_status & 0x0040, 0, "overrun must set the error flag");
+        let second_status = gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq);
+        assert_eq!(second_status & 0x0040, 0, "reading SIOCNT clears the error flag");
+        assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0x42);
+    }
+
+    #[test]
+    fn uart_transmit_completion_requests_irq_when_enabled() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x4400, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x5a, MemoryAccess::NonSeq);
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0x5a));
+        assert!(gba.complete_uart_transmit_byte());
+        assert_ne!(
+            gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16),
+            0
+        );
+    }
+
+    #[test]
     fn normal_serial_transfer_completes_after_512_cycles_and_raises_irq() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_012a, 0x005a, MemoryAccess::NonSeq);
