@@ -74,7 +74,10 @@ fn dma_channel_can_read_gamepak(channel_id: usize) -> bool {
 fn io_register_is_unused(offset: Addr) -> bool {
     matches!(
         offset & 0x00ff_ffff,
-        0x00a8..=0x00af
+        0x004e..=0x004f
+            | 0x0056..=0x005f
+            | 0x008c..=0x008f
+            | 0x00a8..=0x00af
             | 0x00e0..=0x00ff
             | 0x0110..=0x011f
             | 0x012c..=0x012f
@@ -1445,6 +1448,9 @@ mod tests {
 
         // Register-map holes are open bus, not generic IoDevices zero reads.
         for offset in [
+            0x004e,                         // WINOUT/MOSAIC to blending
+            0x0056, 0x005c,                 // BLDY to sound
+            0x008c,                         // SOUNDBIAS to wave RAM
             0x00a8, 0x00aa, 0x00ac, 0x00ae, // sound/FIFO to DMA
             0x00e0, 0x00f0,                 // DMA to timers
             0x0110, 0x0118,                 // timers to serial
@@ -1736,6 +1742,9 @@ mod tests {
 
         for addr in [
             0x0200_0000 - 1,
+            0x0400_004e, // unused after MOSAIC
+            0x0400_0056, // unused after BLDY
+            0x0400_008c, // unused before wave RAM
             0x0400_00a8, // unused after sound FIFO
             0x0400_00e0, // unused after DMA
             0x0400_0110, // unused between timers and serial
