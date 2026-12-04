@@ -1680,8 +1680,7 @@ mod haltcnt_tests {
         // The manual's transfer table sends JOY_TRANS_L low byte, JOY_TRANS_L
         // high byte, JOY_TRANS_H low byte, then JOY_TRANS_H high byte.
         // Bit order within each byte is MSB-first; byte order is not a u32 BE dump.
-        io.write_16(0x0154, 0x5678);
-        io.write_16(0x0156, 0x1234);
+        assert!(io.joybus_write_transmit_word(0x1234_5678));
         let (read_response, read_len, read_irq) = io.joybus_execute_host_command(0x14, [0; 4]).unwrap();
         assert_eq!(read_len, 5);
         assert!(read_irq);
