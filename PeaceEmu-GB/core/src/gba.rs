@@ -1363,6 +1363,19 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn uart_byte_writes_do_not_consume_receive_fifo() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x4d00, MemoryAccess::NonSeq);
+        assert!(!gba.receive_uart_byte(0x33, false));
+        gba.sysbus.store_8(0x0400_012b, 0x99, MemoryAccess::NonSeq);
+        assert_eq!(gba.take_uart_transmit_byte(), None, "high-byte write must be ignored");
+        gba.sysbus.store_8(0x0400_012a, 0x77, MemoryAccess::NonSeq);
+        assert_eq!(gba.sysbus.load_8(0x0400_012b, MemoryAccess::NonSeq), 0);
+        assert_eq!(gba.sysbus.load_8(0x0400_012a, MemoryAccess::NonSeq), 0x33);
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0x77));
+    }
+
+    #[test]
     fn normal_serial_transfer_completes_after_512_cycles_and_raises_irq() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_012a, 0x005a, MemoryAccess::NonSeq);
