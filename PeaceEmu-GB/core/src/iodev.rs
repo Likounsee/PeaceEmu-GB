@@ -58,6 +58,8 @@ pub struct SerialController {
     data8: u8,
     // SIOMLT_SEND shares the SIODATA8 address in multiplayer mode.
     multi_send: u16,
+    // SIOMULTI0..3 receive/result registers, initialized to the idle bus value.
+    multi_data: [u16; 4],
     control: u16,
     rcnt: u16,
     transfer_active: bool,
@@ -72,6 +74,7 @@ impl Default for SerialController {
             data32: 0,
             data8: 0,
             multi_send: 0,
+            multi_data: [u16::MAX; 4],
             control: 0,
             rcnt: 0,
             transfer_active: false,
@@ -96,10 +99,10 @@ impl SerialController {
             REG_SIODATA8 if self.normal_mode() == 0 => self.data8 as u16,
             REG_SIODATA8 if self.normal_mode() == 0x2000 => self.multi_send,
             REG_SIOCNT if self.normal_mode() == 0x2000 => {
-                // In multiplayer mode SI/SD are input status pins, not writable
-                // control bits. With no attached cable endpoint both pins are
-                // pulled high; the unit therefore observes itself as a slave.
-                (self.control & Self::SIOCNT_WRITABLE_MASK) | 0x000c
+                // With no attached cable, SI is high (this unit is not the
+                // parent) while SD is low (the multiplayer chain is not ready).
+                // Both are read-only status inputs, not writable control bits.
+                (self.control & (Self::SIOCNT_WRITABLE_MASK & !0x0008)) | 0x0004
             }
             REG_SIOCNT => (self.control & Self::SIOCNT_WRITABLE_MASK) | 0x0004,
             REG_RCNT if self.rcnt & 0xc000 == 0x8000 => {
@@ -111,7 +114,9 @@ impl SerialController {
                 (self.rcnt & !0x000f) | pin_values
             }
             REG_RCNT => self.rcnt & Self::RCNT_WRITABLE_MASK,
-            REG_SIODATA32_L..=REG_SIOMULTI3 if self.normal_mode() == 0x2000 => 0xffff,
+            addr @ REG_SIODATA32_L..=REG_SIOMULTI3 if self.normal_mode() == 0x2000 => {
+                self.multi_data[((addr - REG_SIODATA32_L) / 2) as usize]
+            }
             REG_SIODATA32_L..=REG_SIOMULTI3 | REG_SIODATA8 => 0,
             _ => 0,
         }
@@ -127,6 +132,9 @@ impl SerialController {
             }
             REG_SIODATA8 if self.normal_mode() == 0 => self.data8 = value as u8,
             REG_SIODATA8 if self.normal_mode() == 0x2000 => self.multi_send = value,
+            addr @ REG_SIODATA32_L..=REG_SIOMULTI3 if self.normal_mode() == 0x2000 => {
+                self.multi_data[((addr - REG_SIODATA32_L) / 2) as usize] = value;
+            }
             REG_SIOCNT => self.write_control(value, scheduler),
             REG_RCNT => {
                 self.rcnt = if value & 0xc000 == 0x8000 {
@@ -159,9 +167,19 @@ impl SerialController {
         }
 
         self.transfer_active = true;
-        // Multiplayer and UART have different wire protocols and are not
-        // approximated as a normal-mode transfer here.
-        if self.control & 0x3000 != 0 && self.control & 0x3000 != 0x1000 {
+        // A disconnected multiplayer unit sees SI high (child role), and the
+        // Start bit is read-only for slaves. Do not leave a phantom transfer
+        // active or schedule a completion without a master/link endpoint.
+        if self.control & 0x3000 == 0x2000 {
+            self.control &= !0x0080;
+            self.transfer_active = false;
+            return;
+        }
+        // UART has a different wire protocol and is not approximated as a
+        // normal-mode transfer here.
+        if self.control & 0x3000 == 0x3000 {
+            self.control &= !0x0080;
+            self.transfer_active = false;
             return;
         }
         // External-clock mode remains busy until an external peer supplies edges.
@@ -919,6 +937,36 @@ mod haltcnt_tests {
     }
 
     #[test]
+    fn multiplayer_receive_slots_are_independent_read_write_registers() {
+        let mut io = test_io_devices();
+        io.write_16(0x0128, 0x2000);
+
+        for (addr, value) in [
+            (0x0120, 0x1111),
+            (0x0122, 0x2222),
+            (0x0124, 0x3333),
+            (0x0126, 0x4444),
+        ] {
+            io.write_16(addr, value);
+        }
+
+        assert_eq!(io.read_16(0x0120), 0x1111);
+        assert_eq!(io.read_16(0x0122), 0x2222);
+        assert_eq!(io.read_16(0x0124), 0x3333);
+        assert_eq!(io.read_16(0x0126), 0x4444);
+    }
+
+    #[test]
+    fn disconnected_multiplayer_slave_cannot_start_a_transfer() {
+        let mut io = test_io_devices();
+        io.write_16(0x0128, 0x2081);
+
+        assert_eq!(io.read_16(0x0128) & 0x0080, 0);
+        assert!(!io.serial.transfer_active);
+        assert_ne!(io.scheduler.peek_next(), Some(EventType::SerialTransferComplete));
+    }
+
+    #[test]
     fn multiplayer_send_register_is_distinct_from_normal_8_bit_data() {
         let mut io = test_io_devices();
 
@@ -941,13 +989,13 @@ mod haltcnt_tests {
         // The disconnected serial pins are pulled high. In multiplayer mode
         // this means SI identifies this unit as a slave and SD reports idle.
         io.write_16(0x0128, 0x2073);
-        assert_eq!(io.read_16(0x0128) & 0x007c, 0x000c);
+        assert_eq!(io.read_16(0x0128) & 0x007c, 0x0004);
 
         // Attempts to clear the status pins or set the read-only ID/error
         // fields must not change their externally visible values.
         io.write_16(0x0128, 0x2003);
         let status = io.read_16(0x0128);
-        assert_eq!(status & 0x007c, 0x000c);
+        assert_eq!(status & 0x007c, 0x0004);
         assert_eq!(status & 0x0030, 0);
     }
 
