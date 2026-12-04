@@ -217,11 +217,21 @@ impl SerialController {
             }
             REG_SIOCNT => self.write_control(value, scheduler),
             REG_RCNT => {
-                self.rcnt = if value & 0xc000 == 0x8000 {
+                let requested_rcnt = if value & 0xc000 == 0x8000 {
                     // GPIO mode: bit 14 must be zero.
                     value & 0x81ff
                 } else {
                     value & Self::RCNT_WRITABLE_MASK
+                };
+                // UART send/receive must be disabled before RCNT selects GPIO
+                // or JOYBUS mode. Keep the serial-mode selector until then.
+                self.rcnt = if self.normal_mode() == 0x3000
+                    && requested_rcnt & 0x8000 != 0
+                    && self.control & 0x0c00 != 0
+                {
+                    requested_rcnt & !0x8000
+                } else {
+                    requested_rcnt
                 };
                 self.abort_transfer(scheduler);
             }
