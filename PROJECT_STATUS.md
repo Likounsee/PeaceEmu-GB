@@ -374,3 +374,17 @@ The first normal-mode SIO implementation is on `main`:
 This is only the first SIO slice. Multiplayer, UART, GPIO pin semantics, JOYBUS and peer-to-peer clock/data exchange remain Phase 1 work. Phase 2 remains blocked. Overall project estimate remains 15%.
 
 CI for commit `6e44ac3` has passed workspace check, full tests and debugger-feature check on Ubuntu; macOS/Windows were still in progress at the time this note was written. The preceding code slice (`9764d7e`) passed all three platforms. No local Cargo run was available. Development remains directly on `main`, with no open PRs or issues.
+
+
+## Phase 1 checkpoint — SIO normal modes and GPIO input — 2026-12-04
+
+SIO progress on `main` now includes normal 8-bit/32-bit transfers and a first GPIO implementation:
+- Normal 8/32-bit mode register decoding, internal clock rates, scheduler completion, idle-high no-peer receive values, start-bit clearing and optional serial IRQ.
+- External-clock normal transfers remain pending until an external clock source is integrated.
+- GPIO RCNT directions and pin levels are modeled. Disconnected inputs are pulled high; `GameBoyAdvance::set_serial_gpio_inputs` lets a host/link adapter drive pins. Enabled SI high-to-low transitions request serial IRQ.
+- External electrical pin levels are host state and reset to pulled-high when restoring a save state; internal RCNT and serial state are saved separately with legacy migration.
+- Tests cover normal 8/32-bit transfers, external-clock pending behavior, save-state persistence, GPIO direction/readback and SI falling-edge IRQ.
+
+The full CI run for commit `d55e9b0` passed workspace checks, all tests and debugger-feature checks on Ubuntu, macOS and Windows. CI: [47426043782](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47426043782).
+
+Multiplayer, UART and JOYBUS remain unimplemented; GPIO still needs full external-device validation. Phase 1 is not complete and Phase 2 has not started. Overall project estimate remains 15%.
