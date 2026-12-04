@@ -70,9 +70,7 @@ pub struct SerialController {
     multiplayer_si_terminal: bool,
     #[serde(skip)]
     multiplayer_sd_terminal: bool,
-    #[serde(skip)]
     multiplayer_player_id: Option<u8>,
-    #[serde(skip)]
     multiplayer_error: bool,
     // External pin levels are supplied by the host/link endpoint, not hardware state.
     #[serde(skip, default = "default_gpio_external_inputs")]
@@ -332,6 +330,33 @@ impl SerialController {
         };
 
         gpio_mode && !si_is_output && self.rcnt & 0x0100 != 0 && old_si && !new_si
+    }
+
+    /// Rebuild the serial controller from the save-state layout that already
+    /// contained SIOMULTI0..3 but predated persistent player ID/error status.
+    pub(crate) fn from_v9_state(
+        data32: u32,
+        data8: u8,
+        multi_send: u16,
+        multi_data: [u16; 4],
+        control: u16,
+        rcnt: u16,
+        transfer_active: bool,
+    ) -> Self {
+        Self {
+            data32,
+            data8,
+            multi_send,
+            multi_data,
+            control,
+            rcnt,
+            transfer_active,
+            multiplayer_si_terminal: default_multiplayer_si_terminal(),
+            multiplayer_sd_terminal: false,
+            multiplayer_player_id: None,
+            multiplayer_error: false,
+            gpio_external_inputs: default_gpio_external_inputs(),
+        }
     }
 
     /// Rebuild the serial controller from the save-state layout used before
