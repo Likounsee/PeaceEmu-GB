@@ -1348,7 +1348,7 @@ mod dma_execution_tests {
     #[test]
     fn uart_non_fifo_send_flag_stays_full_until_frame_completion() {
         let mut gba = test_gba();
-        gba.sysbus.store_16(0x0400_0128, 0x7400, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7480, MemoryAccess::NonSeq);
         gba.sysbus.store_16(0x0400_012a, 0x5a, MemoryAccess::NonSeq);
         assert_ne!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0010, 0);
         assert_eq!(gba.take_uart_transmit_byte(), Some(0x5a));
@@ -1469,6 +1469,7 @@ mod dma_execution_tests {
         gba.restore_state(&state).expect("UART save state should restore");
 
         assert_eq!(gba.take_uart_transmit_byte(), Some(0x12));
+        assert!(!gba.complete_uart_transmit_byte(), "FIFO mode does not request the non-FIFO completion IRQ");
         assert_eq!(gba.take_uart_transmit_byte(), Some(0x34));
         assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0x56);
     }
