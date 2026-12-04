@@ -32,7 +32,8 @@ This is an estimate against the goal of a reliable, integrated, release-ready Pe
 ### Latest checkpoint — 2026-12-04
 
 - UART follow-up fixes are validated by CI run [47439836430](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47439836430) on commit `2e8b149`: workspace check, workspace tests, and debugger-feature check passed on Ubuntu, Windows, and macOS.
-- The current `main` head is a documentation-only JOYBUS audit commit. No JOYBUS runtime code has been implemented yet.
+- JOYBUS moved beyond the audit-only stage: the initial host-assisted controller and save-state migration are implemented. The current CI run is still validating this code; see the JOYBUS audit for the remaining protocol limitations.
+- JOYBUS has its first host-assisted implementation: dedicated controller state, mode-gated register routing, four command handlers, host API, JOYCNT bit-5 IRQ gating, word-only JOYSTAT side effects, and V10 save-state migration. It remains partial: no bit-level cable timing or real peer integration. See `JOYBUS_AUDIT.md`.
 - `JOYBUS_AUDIT.md` records the register/command contract and confirms JOYCNT IRQ-enable bit 5 against both Nintendo's 2001 and 2005 programming manuals. Secondary GBATEK mirrors disagree on bit 6; the implementation will follow the Nintendo manuals and retain regression tests for IRQ gating.
 - Phase 1 remains active. Phase 2 has not started. No open pull requests or issues were present at this checkpoint.
 
