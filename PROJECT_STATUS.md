@@ -350,3 +350,12 @@ Code commits: [8b1d88f](https://github.com/Likounsee/PeaceEmu-GB/commit/8b1d88f3
 The SIO/serial register block (normal, multiplayer, UART, GPIO and JOYBUS modes) remains a Phase 1 gap. The next work is a hardware-mode inventory and a serial-device state/transfer design, with external-peer behavior kept distinct from local emulation. The overall project estimate remains 15%; this focused PPU register addition does not justify a broader percentage increase.
 
 CI for the GreenSwap code batch has not yet completed across all three operating systems. No local test run was available. No PRs or issues are open; development remains directly on `main`.
+
+
+## Next Phase 1 subsystem — SIO/serial
+
+The GreenSwap register is implemented, but Phase 1 remains incomplete. The next substantial subsystem is SIO. The audit found the serial IRQ bit already exists, but there is no serial controller state, no serial scheduler event/handler, and the SIODATA/SIOMULTI/SIOCNT register declarations remain commented out. RCNT and JOYBUS constants exist without a corresponding device implementation.
+
+The hardware has six distinct modes: normal 8-bit, normal 32-bit, multiplayer 16-bit, UART, general-purpose GPIO and JOYBUS. These modes share register addresses but have different semantics; implementation will use a dedicated serial controller and mode-specific handlers. Normal internal-clock transfers can be validated locally with idle-high SI behavior when no peer is attached. External-clock transfers must wait for actual clock edges. Multiplayer/UART/GPIO/JOYBUS must not be approximated as normal-mode loopback. A frontend-independent link endpoint will be a separate later integration boundary.
+
+Hardware references and the detailed implementation constraints are recorded in `PHASE1_CORE_AUDIT.md`. Phase 2 remains blocked until the core audit and critical hardware gates are sufficiently complete. Overall project estimate remains 15%.
