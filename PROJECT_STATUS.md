@@ -493,3 +493,10 @@ The project remains in **Phase 1**. Phase 2 has not started. Overall estimate re
 A second UART hardening pass corrected the lifetime of the non-FIFO send-full flag, prevented multiple bytes from being dequeued while one frame is in flight, and enforced Nintendo's requirement that both UART send and receive enables be cleared before leaving UART mode. RCNT mode changes are now guarded too, and UART bit 7 is preserved during RCNT writes. New regression tests cover these transitions and in-flight save-state restoration.
 
 This follow-up is committed on `main`, but its CI is not yet confirmed. The last fully green CI [47435255379](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47435255379) predates these changes. UART remains host-assisted and not cycle-accurate; Phase 1 remains active, Phase 2 remains blocked, and the overall estimate stays at 15% pending full hardware and compatibility validation.
+
+
+## Phase 1 follow-up — JOYBUS data-byte order — 2026-12-05
+
+Added a regression assertion for the non-zero JOYBUS Data Read payload: a JOY_TRANS value of `0x12345678` must be returned as `78 56 34 12`, following the byte sequence in Nintendo's JOYBUS transfer table. The test uses the word-write path so it also checks the send-status flag in the response before the command clears it. The inverse Data Write mapping was already covered.
+
+Code commit: [31e6e4b](https://github.com/Likounsee/PeaceEmu-GB/commit/31e6e4bc633ac3fb1bb94cbf1caad4312d69a8f7). The first CI attempt was cancelled during the follow-up push; the latest test change is **not yet CI-validated**. Phase 1 remains active; Phase 2 has not started. The overall project estimate remains 15%.
