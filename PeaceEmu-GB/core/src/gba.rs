@@ -1072,6 +1072,54 @@ mod dma_execution_tests {
         assert_eq!(gba.sysbus.cpu_open_bus_latch(), CpuOpenBusLatch::from_word(Some(0x89ab_cdef)));
     }
 
+    #[test]
+    fn disabled_ewram_routes_cpu_and_dma_accesses_to_iwram_backing() {
+        let mut gba = test_gba();
+        const EWRAM: u32 = 0x0200_0000;
+        const IWRAM: u32 = 0x0300_0000;
+
+        // Start with a value in physical EWRAM so the test can prove that
+        // disabling the window redirects accesses rather than modifying it.
+        gba.sysbus.store_32(EWRAM + 0x100, 0xcafe_babe, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(IWRAM + 0x100, 0x1122, MemoryAccess::NonSeq);
+
+        // Disable the 256 KiB EWRAM window (extended WRAM control bit 5).
+        gba.sysbus.store_16(0x0400_0800, 0x0000, MemoryAccess::NonSeq);
+        assert_eq!(gba.io_devs.extended_waitcnt & (1 << 5), 0);
+
+        // CPU byte, halfword and word writes through the EWRAM aperture
+        // must update the corresponding IWRAM physical bytes.
+        gba.sysbus.store_8(EWRAM + 0x100, 0xa5, MemoryAccess::NonSeq);
+        assert_eq!(gba.sysbus.load_8(IWRAM + 0x100, MemoryAccess::NonSeq), 0xa5);
+
+        gba.sysbus.store_16(EWRAM + 0x102, 0xbeef, MemoryAccess::NonSeq);
+        assert_eq!(gba.sysbus.load_16(IWRAM + 0x102, MemoryAccess::NonSeq), 0xbeef);
+        assert_eq!(gba.sysbus.load_16(EWRAM + 0x102, MemoryAccess::NonSeq), 0xbeef);
+
+        gba.sysbus.store_32(EWRAM + 0x104, 0x1234_5678, MemoryAccess::NonSeq);
+        assert_eq!(gba.sysbus.load_32(IWRAM + 0x104, MemoryAccess::NonSeq), 0x1234_5678);
+        assert_eq!(gba.sysbus.load_32(EWRAM + 0x104, MemoryAccess::NonSeq), 0x1234_5678);
+
+        // The 32 KiB IWRAM backing repeats throughout the complete 16 MiB
+        // EWRAM address window, including its physical end boundary.
+        gba.sysbus.store_8(EWRAM + 0x7fff, 0x5a, MemoryAccess::NonSeq);
+        assert_eq!(gba.sysbus.load_8(IWRAM + 0x7fff, MemoryAccess::NonSeq), 0x5a);
+        gba.sysbus.store_16(EWRAM + 0x8000, 0x6677, MemoryAccess::NonSeq);
+        assert_eq!(gba.sysbus.load_16(IWRAM, MemoryAccess::NonSeq), 0x6677);
+
+        // DMA uses the same backing-store mapping for both source and target.
+        gba.sysbus.dma_store_32(1, EWRAM + 0x108, 0xdead_c0de, MemoryAccess::NonSeq);
+        assert_eq!(gba.sysbus.load_32(IWRAM + 0x108, MemoryAccess::NonSeq), 0xdead_c0de);
+        assert_eq!(gba.sysbus.dma_load_32(1, EWRAM + 0x108, MemoryAccess::NonSeq), 0xdead_c0de);
+
+        // The physical EWRAM contents remain untouched while its window is
+        // mapped onto IWRAM.
+        gba.sysbus.store_16(0x0400_0800, 0x0020, MemoryAccess::NonSeq);
+        assert_eq!(gba.sysbus.load_32(EWRAM + 0x100, MemoryAccess::NonSeq), 0xcafe_babe);
+        assert_eq!(gba.sysbus.load_32(EWRAM + 0x104, MemoryAccess::NonSeq), 0);
+        assert_eq!(gba.sysbus.load_32(EWRAM + 0x108, MemoryAccess::NonSeq), 0);
+    }
+
     fn test_gba_with_sram(save_path: Option<&std::path::Path>) -> GameBoyAdvance {
         let mut rom = vec![0; 0x200];
         rom[0xa0..0xac].copy_from_slice(b"SRAM TEST   ");
