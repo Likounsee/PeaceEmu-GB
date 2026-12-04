@@ -967,15 +967,15 @@ impl BusIO for SysBus {
                     if io_word_is_write_only(addr) {
                         self.read_invalid(addr)
                     } else {
-                    match dma_io_register_read(addr) {
-                        // GBATEK specifies that a 32-bit I/O read uses open bus
-                        // when its lower halfword is write-only. If the lower
-                        // halfword is readable (including CNT_L, which reads
-                        // as zero), the 32-bit read returns zero.
-                        Some(DmaIoRegisterRead::OpenBus) => self.read_invalid(addr),
-                        Some(DmaIoRegisterRead::Zero | DmaIoRegisterRead::Control { .. }) => 0,
-                        None => self.io.read_32(io_offset),
-                    }
+                        match dma_io_register_read(addr) {
+                            // GBATEK specifies that a 32-bit I/O read uses open bus
+                            // when its lower halfword is write-only. If the lower
+                            // halfword is readable (including CNT_L, which reads
+                            // as zero), the 32-bit read returns zero.
+                            Some(DmaIoRegisterRead::OpenBus) => self.read_invalid(addr),
+                            Some(DmaIoRegisterRead::Zero | DmaIoRegisterRead::Control { .. }) => 0,
+                            None => self.io.read_32(io_offset),
+                        }
                     }
                 } else {
                     self.read_invalid(addr)
@@ -1015,14 +1015,14 @@ impl BusIO for SysBus {
                     if io_register_is_write_only(addr) {
                         self.read_invalid(addr) as u16
                     } else {
-                    match dma_io_register_read(addr) {
-                        Some(DmaIoRegisterRead::OpenBus) => self.read_invalid(addr) as u16,
-                        Some(DmaIoRegisterRead::Zero) => 0,
-                        Some(DmaIoRegisterRead::Control { channel_id }) => {
-                            self.io.read_16(io_offset) & dma_control_read_mask(channel_id)
+                        match dma_io_register_read(addr) {
+                            Some(DmaIoRegisterRead::OpenBus) => self.read_invalid(addr) as u16,
+                            Some(DmaIoRegisterRead::Zero) => 0,
+                            Some(DmaIoRegisterRead::Control { channel_id }) => {
+                                self.io.read_16(io_offset) & dma_control_read_mask(channel_id)
+                            }
+                            None => self.io.read_16(io_offset),
                         }
-                        None => self.io.read_16(io_offset),
-                    }
                     }
                 } else {
                     self.read_invalid(addr) as u16
@@ -1062,16 +1062,16 @@ impl BusIO for SysBus {
                     if io_register_is_write_only(addr) {
                         self.read_invalid(addr) as u8
                     } else {
-                    match dma_io_register_read(addr) {
-                        Some(DmaIoRegisterRead::OpenBus) => self.read_invalid(addr) as u8,
-                        Some(DmaIoRegisterRead::Zero) => 0,
-                        Some(DmaIoRegisterRead::Control { channel_id }) => {
-                            let control = self.io.read_16(io_offset & !1)
-                                & dma_control_read_mask(channel_id);
-                            (control >> ((addr & 1) * 8)) as u8
+                        match dma_io_register_read(addr) {
+                            Some(DmaIoRegisterRead::OpenBus) => self.read_invalid(addr) as u8,
+                            Some(DmaIoRegisterRead::Zero) => 0,
+                            Some(DmaIoRegisterRead::Control { channel_id }) => {
+                                let control = self.io.read_16(io_offset & !1)
+                                    & dma_control_read_mask(channel_id);
+                                (control >> ((addr & 1) * 8)) as u8
+                            }
+                            None => self.io.read_8(io_offset),
                         }
-                        None => self.io.read_8(io_offset),
-                    }
                     }
                 } else {
                     self.read_invalid(addr) as u8
@@ -1360,6 +1360,21 @@ mod tests {
     fn halt_control_byte_is_write_only_but_post_boot_flag_is_readable() {
         assert!(!io_register_is_write_only(0x0400_0300)); // POSTFLG
         assert!(io_register_is_write_only(0x0400_0301)); // HALTCNT
+    }
+
+    #[test]
+    fn io_word_write_only_decode_only_matches_fully_write_only_words() {
+        for addr in [
+            0x0400_0010, 0x0400_003c, 0x0400_0040, 0x0400_0044,
+            0x0400_004c, 0x0400_0054, 0x0400_00a0, 0x0400_00a4,
+        ] {
+            assert!(io_word_is_write_only(addr), "expected {addr:#010x} to be write-only");
+        }
+
+        // POSTFLG/HALTCNT is a mixed byte pair; wider access behavior is
+        // intentionally not classified until its hardware semantics are verified.
+        assert!(!io_word_is_write_only(0x0400_0300));
+        assert!(!io_word_is_write_only(0x0400_0050)); // BLDCNT/BLDALPHA are readable
     }
 
     #[test]
