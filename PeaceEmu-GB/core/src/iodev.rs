@@ -234,6 +234,30 @@ impl Default for SerialController {
 }
 
 impl SerialController {
+    pub(crate) fn to_v10_state(&self) -> SerialControllerV10 {
+        SerialControllerV10 {
+            data32: self.data32,
+            data8: self.data8,
+            multi_send: self.multi_send,
+            multi_data: self.multi_data,
+            control: self.control,
+            rcnt: self.rcnt,
+            transfer_active: self.transfer_active,
+            multiplayer_player_id: self.multiplayer_player_id,
+            multiplayer_error: self.multiplayer_error,
+            uart_tx_data: self.uart_tx_data,
+            uart_rx_data: self.uart_rx_data,
+            uart_tx_full: self.uart_tx_full,
+            uart_tx_in_flight: self.uart_tx_in_flight,
+            uart_rx_ready: self.uart_rx_ready,
+            uart_error: self.uart_error,
+            uart_tx_fifo: self.uart_tx_fifo,
+            uart_tx_len: self.uart_tx_len,
+            uart_rx_fifo: self.uart_rx_fifo,
+            uart_rx_len: self.uart_rx_len,
+        }
+    }
+
     pub(crate) fn from_v10_state(previous: SerialControllerV10) -> Self {
         Self {
             data32: previous.data32,
