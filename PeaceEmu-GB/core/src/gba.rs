@@ -555,7 +555,8 @@ fn decode_save_state(
             "trailing bytes in save state",
         )),
         Err(current_error) => {
-            decode_previous!(SaveStateV10);\n            decode_previous!(SaveStateV9);
+            decode_previous!(SaveStateV10);
+            decode_previous!(SaveStateV9);
             decode_previous!(SaveStateV8);
             decode_previous!(SaveStateV7);
             decode_previous!(SaveStateV6);
