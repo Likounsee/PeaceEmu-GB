@@ -335,3 +335,18 @@ The I/O decoder now aligns reads according to access width: byte/halfword access
 CI runs [47292957786](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47292957786) and [47293227915](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47293227915) exposed stale test expectations for unaligned bus accesses; those were corrected in the latest commits. In [47293340320](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47293340320), Ubuntu has passed workspace check, tests and debugger-feature check; macOS workspace check passed and tests are running; Windows is still pending. No local tests were run.
 
 The register audit also confirms two remaining Phase 1 gaps: `REG_GREENSWAP` is only declared and is not connected to GPU state/pixel output; the SIO/serial register block has no serial device or transfer implementation. Phase 1 remains active; Phase 2 has not started; overall estimate remains 15%.
+
+
+## Current checkpoint — GreenSwap hardware register — 2026-12-04
+
+**Phase 1 remains active; Phase 2 has not started.** The previously missing GBA GreenSwap register is now implemented on `main`:
+- `0x04000002` reads/writes bit 0 and ignores reserved bits.
+- The GPU swaps only the 5-bit green channel between each adjacent even/odd pixel pair after final BG/OBJ composition. Red, blue, source layers and non-paired pixels remain unchanged.
+- The state is included in the current save-state format without changing the serialized GPU layout; SaveStateV6 and older formats migrate with GreenSwap off.
+- Regression coverage includes register masking, channel isolation/pairing, and save-state round-trip restoration.
+
+Code commits: [8b1d88f](https://github.com/Likounsee/PeaceEmu-GB/commit/8b1d88f3f2189402429c202d7cf1172b9632faa6), [c7b0e27](https://github.com/Likounsee/PeaceEmu-GB/commit/c7b0e27849b38d86cb9b24fb404156869ce6a944), [83a89b7](https://github.com/Likounsee/PeaceEmu-GB/commit/83a89b74d3cf50e9f2e27db6e314d6de8c014c5c), [9ff8f84](https://github.com/Likounsee/PeaceEmu-GB/commit/9ff8f84678e8e33942889af0933ee4a371ab35c9).
+
+The SIO/serial register block (normal, multiplayer, UART, GPIO and JOYBUS modes) remains a Phase 1 gap. The next work is a hardware-mode inventory and a serial-device state/transfer design, with external-peer behavior kept distinct from local emulation. The overall project estimate remains 15%; this focused PPU register addition does not justify a broader percentage increase.
+
+CI for the GreenSwap code batch has not yet completed across all three operating systems. No local test run was available. No PRs or issues are open; development remains directly on `main`.
