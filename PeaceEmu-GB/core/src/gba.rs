@@ -4452,7 +4452,7 @@ mod dma_execution_tests {
         gba.key_poll();
         assert_ne!(gba.io_devs.intc.interrupt_flags.get().value() & irq_mask, 0);
 
-        gba.io_devs.intc.interrupt_flags.0 &= !irq_mask;
+        gba.io_devs.intc.clear(irq_mask);
         gba.key_poll();
         assert_eq!(gba.io_devs.intc.interrupt_flags.get().value() & irq_mask, 0);
     }
