@@ -255,7 +255,6 @@ impl SerialController {
             if self.control & 0x0100 == 0 { self.uart_tx_fifo = [0; 4]; self.uart_tx_len = 0; self.uart_rx_fifo = [0; 4]; self.uart_rx_len = 0; }
             if self.control & 0x0400 == 0 { self.uart_tx_in_flight = false; self.uart_tx_full = false; }
             if self.control & 0x0800 == 0 { self.uart_rx_ready = false; self.uart_rx_len = 0; }
-            self.control &= !0x0080;
             return;
         }
 
@@ -279,12 +278,6 @@ impl SerialController {
                 }
                 self.transfer_active = true;
             }
-            return;
-        }
-
-        // In UART mode bit 7 selects 7/8 data bits; it is not Start/Busy.
-        if self.control & 0x3000 == 0x3000 {
-            self.control &= !0x0080;
             return;
         }
 
