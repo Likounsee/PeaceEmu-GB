@@ -441,3 +441,8 @@ Two-console integration tests exercise parent/child role status, the child busy 
 ## Phase 1 follow-up — multiplayer slave busy semantics — 2026-12-04
 
 A further SIOCNT correctness issue was fixed: a child/slave's Start/Busy bit is read-only, so rewriting SIOCNT control/IRQ bits with Start=0 must not cancel an in-flight parent-driven receive. The controller now preserves the slave busy state until the host endpoint completes the transfer. The two-console test covers this sequence. See [PHASE1_CORE_AUDIT.md](PHASE1_CORE_AUDIT.md) and commits [5875cf4](https://github.com/Likounsee/PeaceEmu-GB/commit/5875cf455eec203431096c6cf1ba4ccb64f4814c), [221708f](https://github.com/Likounsee/PeaceEmu-GB/commit/221708f749e1d33e5ffc2f2bef8d2b324531ae77).
+
+
+## Phase 1 follow-up — multiplayer save-state status
+
+Multiplayer player ID and communication-error status now survive save/load because they are hardware-visible results of a completed transfer. External SI/SD line levels remain host-owned and reset to disconnected defaults on restore. A new SaveStateV9 migration preserves compatibility with the immediately previous receive-slot layout; SaveStateV8 migration remains in place. The round-trip test verifies send/receive data, player ID, error status, and external-line reset. See [PHASE1_CORE_AUDIT.md](PHASE1_CORE_AUDIT.md) and commits [1d6e827](https://github.com/Likounsee/PeaceEmu-GB/commit/1d6e827d4c8e93dc5b355db1e61b68cb9be4ab03), [cb0bafc](https://github.com/Likounsee/PeaceEmu-GB/commit/cb0bafcf0fc0a1aa0d2456473d30bf9e34707225), [70d6ab3](https://github.com/Likounsee/PeaceEmu-GB/commit/70d6ab3a8cc6912db99ae72b3f253629c5d8fdc7).
