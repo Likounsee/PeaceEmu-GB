@@ -1155,6 +1155,40 @@ mod dma_execution_tests {
         assert_eq!(gba.sysbus.load_32(0x0400_00b8, MemoryAccess::NonSeq), 0);
     }
 
+    #[test]
+    fn cpu_byte_reads_from_write_only_dma_registers_use_open_bus() {
+        let mut gba = test_gba();
+        let prefetched = gba.cpu.get_prefetched_opcode();
+
+        // Both byte lanes of SAD and DAD are write-only. Their byte reads
+        // must select the matching lane from the CPU's open-bus word.
+        for base in [0x0400_00b0, 0x0400_00b4] {
+            for lane in 0..4 {
+                assert_eq!(
+                    gba.sysbus.load_8(base + lane, MemoryAccess::NonSeq),
+                    (prefetched >> (lane * 8)) as u8,
+                    "unexpected open-bus byte at {:#010x}",
+                    base + lane
+                );
+            }
+        }
+
+        // CNT_L is write-only and reads as zero, including byte accesses.
+        assert_eq!(gba.sysbus.load_8(0x0400_00b8, MemoryAccess::NonSeq), 0);
+        assert_eq!(gba.sysbus.load_8(0x0400_00b9, MemoryAccess::NonSeq), 0);
+
+        // CNT_H remains readable, with its reserved bits masked. Channel 0
+        // exposes mask 0xF7E0, so its low byte is 0xE0 and high byte 0xF7.
+        gba.io_devs.dmac.channels[0].ctrl.0 = 0xffff;
+        assert_eq!(gba.sysbus.load_8(0x0400_00ba, MemoryAccess::NonSeq), 0xe0);
+        assert_eq!(gba.sysbus.load_8(0x0400_00bb, MemoryAccess::NonSeq), 0xf7);
+
+        // DMA3 additionally exposes the Game Pak DRQ bit (mask 0xFFE0).
+        gba.io_devs.dmac.channels[3].ctrl.0 = 0xffff;
+        assert_eq!(gba.sysbus.load_8(0x0400_00de, MemoryAccess::NonSeq), 0xe0);
+        assert_eq!(gba.sysbus.load_8(0x0400_00df, MemoryAccess::NonSeq), 0xff);
+    }
+
     fn test_gba_with_sram(save_path: Option<&std::path::Path>) -> GameBoyAdvance {
         let mut rom = vec![0; 0x200];
         rom[0xa0..0xac].copy_from_slice(b"SRAM TEST   ");
