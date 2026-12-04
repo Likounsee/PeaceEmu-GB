@@ -1330,9 +1330,11 @@ mod dma_execution_tests {
     fn uart_transmit_completion_requests_irq_when_enabled() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_0128, 0x4400, MemoryAccess::NonSeq);
+        assert!(!gba.complete_uart_transmit_byte(), "completion without a pending byte must be ignored");
         gba.sysbus.store_16(0x0400_012a, 0x5a, MemoryAccess::NonSeq);
         assert_eq!(gba.take_uart_transmit_byte(), Some(0x5a));
         assert!(gba.complete_uart_transmit_byte());
+        assert!(!gba.complete_uart_transmit_byte(), "a frame can complete only once");
         assert_ne!(
             gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16),
             0
