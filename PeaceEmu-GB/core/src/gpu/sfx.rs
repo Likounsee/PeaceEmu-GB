@@ -157,8 +157,6 @@ impl Gpu {
                 }
             }
         }
-    }
-
         if self.green_swap {
             swap_green_channels(output);
         }
