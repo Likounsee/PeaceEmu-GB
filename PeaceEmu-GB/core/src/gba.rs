@@ -1330,6 +1330,18 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn documented_zero_read_io_slots_return_zero() {
+        let mut gba = test_gba();
+        for addr in [0x0400_0136, 0x0400_0142, 0x0400_015a, 0x0400_0206] {
+            assert_eq!(
+                gba.sysbus.load_16(addr, MemoryAccess::NonSeq),
+                0,
+                "documented zero-read I/O slot {addr:#010x}"
+            );
+        }
+    }
+
+    #[test]
     fn wave_ram_sysbus_access_targets_the_bank_not_currently_played() {
         let mut gba = test_gba();
         const SOUNDCNT_X: u32 = 0x0400_0084;
@@ -2679,7 +2691,7 @@ mod dma_execution_tests {
         // replacing the requesting DMA channel's retained source-data latch.
         for addr in [
             0x0400_00a8, 0x0400_00e0, 0x0400_0110, 0x0400_012c,
-            0x0400_0138, 0x0400_0142, 0x0400_015a, 0x0400_0180,
+            0x0400_0138, 0x0400_0144, 0x0400_015c, 0x0400_0180,
             0x0400_020a, 0x0400_020c, 0x0400_0304,
         ] {
             assert_eq!(
@@ -2701,7 +2713,7 @@ mod dma_execution_tests {
             assert_eq!(gba.sysbus.dma_bus_value(0), prior_dma_value);
         }
 
-        for addr in [0x0400_0206, 0x0400_0302] {
+        for addr in [0x0400_0302] {
             assert_eq!(
                 gba.sysbus.dma_load_16(0, addr, MemoryAccess::NonSeq),
                 prefetch_opcode as u16,
