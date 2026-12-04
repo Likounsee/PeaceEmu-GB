@@ -77,7 +77,7 @@ This is a **first functional host-assisted JOYBUS foundation**, not a complete G
 
 The command-level regression test now exercises a non-zero JOY_TRANS word through the word-write path and checks the exact four-byte AGB Data Read response. For register value `0x12345678`, the response payload is `78 56 34 12`, matching the order in Nintendo's §13.5.8 transfer table. The test also checks that the status byte is sampled with the send-status bit set before the command clears it. The AGB Data Write test already verifies the inverse mapping from `78 56 34 12` to register value `0x12345678`.
 
-Code commits: `043c022` (initial assertion) and `31e6e4b` (word-write fixture correction). The first CI attempt was cancelled during the follow-up push; no successful CI result is claimed for this test change yet. The code must be revalidated by a complete CI run before this checkpoint is considered closed.
+Code commits: `043c022` (initial assertion) and `31e6e4b` (word-write fixture correction). The first CI attempt was cancelled, then CI run [47444530583](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47444530583) passed the workspace checks, full tests and debugger-feature check on Ubuntu, macOS and Windows. This validates the byte-order regression. A separate Type/Status Request regression was added in commit `51e19be`; its CI run [47445733661](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47445733661) is still running and must pass before that additional test is considered validated.
 
 ## Phase status
 
