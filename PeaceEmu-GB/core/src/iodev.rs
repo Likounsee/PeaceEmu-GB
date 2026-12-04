@@ -1588,6 +1588,10 @@ mod haltcnt_tests {
 
         io.write_16(0x0134, 0xc000);
         io.write_16(0x0140, 0xffff);
+        assert_eq!(io.read_16(0x0140), 0x0020);
+        io.joybus_execute_host_command(0xff, [0; 4]).unwrap();
+        io.joybus_execute_host_command(0x15, [0; 4]).unwrap();
+        io.joybus_execute_host_command(0x14, [0; 4]).unwrap();
         assert_eq!(io.read_16(0x0140), 0x0027);
         io.write_16(0x0140, 0x0003);
         assert_eq!(io.read_16(0x0140), 0x0024);
