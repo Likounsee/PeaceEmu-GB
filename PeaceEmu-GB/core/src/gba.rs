@@ -1189,6 +1189,68 @@ mod dma_execution_tests {
         assert_eq!(gba.sysbus.load_8(0x0400_00df, MemoryAccess::NonSeq), 0xff);
     }
 
+    #[test]
+    fn cpu_reads_from_write_only_video_registers_use_open_bus() {
+        let mut gba = test_gba();
+        let prefetched = gba.cpu.get_prefetched_opcode();
+
+        // Seed device state with values that must never leak through CPU
+        // reads of registers documented as write-only.
+        gba.io_devs.gpu.bg_hofs[0] = 0xaaaa;
+        gba.io_devs.gpu.bg_vofs[0] = 0xbbbb;
+        gba.io_devs.gpu.bg_aff[0].pa = 0x1234;
+        gba.io_devs.gpu.bg_aff[0].pb = 0x5678;
+
+        // Both halfwords of these words are write-only. Word reads expose
+        // the prefetched instruction, not the internal PPU register state.
+        for addr in [
+            0x0400_0010,
+            0x0400_0020,
+            0x0400_0028,
+            0x0400_0030,
+            0x0400_0038,
+            0x0400_0040,
+            0x0400_0044,
+            0x0400_00a0,
+            0x0400_00a4,
+        ] {
+            assert_eq!(
+                gba.sysbus.load_32(addr, MemoryAccess::NonSeq),
+                prefetched,
+                "unexpected write-only I/O word read at {addr:#010x}"
+            );
+        }
+
+        // Halfword and byte reads must preserve the address-selected lane.
+        assert_eq!(
+            gba.sysbus.load_16(0x0400_0010, MemoryAccess::NonSeq),
+            prefetched as u16
+        );
+        assert_eq!(
+            gba.sysbus.load_16(0x0400_0012, MemoryAccess::NonSeq),
+            (prefetched >> 16) as u16
+        );
+        assert_eq!(
+            gba.sysbus.load_8(0x0400_0011, MemoryAccess::NonSeq),
+            (prefetched >> 8) as u8
+        );
+        assert_eq!(
+            gba.sysbus.load_8(0x0400_0013, MemoryAccess::NonSeq),
+            (prefetched >> 24) as u8
+        );
+
+        // MOSAIC and BLDY each share a 32-bit fragment with an unused upper
+        // halfword, so those complete fragments also behave as open bus.
+        assert_eq!(
+            gba.sysbus.load_32(0x0400_004c, MemoryAccess::NonSeq),
+            prefetched
+        );
+        assert_eq!(
+            gba.sysbus.load_32(0x0400_0054, MemoryAccess::NonSeq),
+            prefetched
+        );
+    }
+
     fn test_gba_with_sram(save_path: Option<&std::path::Path>) -> GameBoyAdvance {
         let mut rom = vec![0; 0x200];
         rom[0xa0..0xac].copy_from_slice(b"SRAM TEST   ");
