@@ -1722,7 +1722,7 @@ mod tests {
             0x0601_8000, // VRAM mirror region
             0x0700_0400, // OAM mirror
             0x0400_0000, // mapped I/O
-            0x0400_03ff,
+            0x0400_0300, // final implemented register pair
             0x0400_0800, // undocumented mirrored I/O register
             0x0400_0142, // documented zero-read slot
             0x0400_015a, // documented zero-read slot
