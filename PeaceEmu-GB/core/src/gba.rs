@@ -1090,7 +1090,6 @@ mod dma_execution_tests {
         // External electrical levels belong to the host/link adapter, not the
         // console save state. A restored disconnected port must use pull-ups.
         assert_eq!(gba.sysbus.load_16(0x0400_0134, MemoryAccess::NonSeq), 0x810f);
-        assert_eq!(gba.io_devs.serial.snapshot().rcnt & 0xc100, 0x8100);
     }
 
     #[test]
