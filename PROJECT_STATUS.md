@@ -456,3 +456,14 @@ Multiplayer player ID and communication-error status now survive save/load becau
 - Added the UART hardware audit and implementation contract to [PHASE1_CORE_AUDIT.md](PHASE1_CORE_AUDIT.md), based on the Nintendo AGB Programming Manual §13.3 and GBATEK. UART remains unimplemented; no runtime behavior is claimed.
 - The overall project estimate remains **15%**. The test-fixture correction and documentation audit improve confidence and reduce uncertainty, but do not yet justify increasing the hardware-accuracy or integration completion estimates.
 - Development continues directly on `main`; no new branches or pull requests were created. The repository currently has no open pull requests or issues.
+
+
+## Phase 1 follow-up — initial UART runtime layer — 2026-12-04
+
+The UART work has moved beyond the hardware-only audit. The serial controller now has separate UART data registers, four-byte TX/RX FIFOs, FIFO status, overrun/frame-error state, SIOCNT error read-to-clear, baud/data-width/parity configuration, CTS gating, host byte transport methods and save-state round-trip coverage. Byte-wide SIODATA8 access was made side-effect-safe, and FIFO mode must be entered after selecting UART mode with FIFO disabled.
+
+This is an initial host-assisted UART layer, **not cycle-accurate UART**: frame bit generation/sampling, parity calculation, baud-timed scheduler edges and full pin-level integration remain outstanding. The full audit and implementation limitations are recorded in [PHASE1_CORE_AUDIT.md](PHASE1_CORE_AUDIT.md).
+
+Commits: [7e1f998](https://github.com/Likounsee/PeaceEmu-GB/commit/7e1f9980924ce91d4cbb0efd2f3b10e6ecd8acca), [23f85d2](https://github.com/Likounsee/PeaceEmu-GB/commit/23f85d2a29396868b5ed63b453b38fa39acd471b), [3008d3b](https://github.com/Likounsee/PeaceEmu-GB/commit/3008d3b677010592bd0680a972ac897ee0928846), [98de71a](https://github.com/Likounsee/PeaceEmu-GB/commit/98de71abf2f14dfeccac5d26bccc126d2ed677a8), [f60fcda](https://github.com/Likounsee/PeaceEmu-GB/commit/f60fcda401d53105ddeed7e79c8a7afa42514c92), [a0b2e8b](https://github.com/Likounsee/PeaceEmu-GB/commit/a0b2e8b4376ccd8b825f5f548e363eee16497a77), [5ef8e30](https://github.com/Likounsee/PeaceEmu-GB/commit/5ef8e304e9916fce1a84d4d122b6f1c3faf06a17).
+
+CI run [47433760986](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47433760986) is pending with no jobs assigned yet. No validation is claimed for this UART batch until a complete CI run passes. Phase 1 remains active; Phase 2 remains blocked; overall estimate remains 15%.
