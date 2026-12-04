@@ -1361,6 +1361,19 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn uart_non_fifo_in_flight_state_survives_save_state() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x7400, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x6b, MemoryAccess::NonSeq);
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0x6b));
+        let state = gba.save_state().expect("in-flight UART state should encode");
+        gba.restore_state(&state).expect("in-flight UART state should restore");
+        assert_eq!(gba.take_uart_transmit_byte(), None, "restored frame must remain in flight");
+        assert!(gba.complete_uart_transmit_byte());
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0010, 0);
+    }
+
+    #[test]
     fn uart_mode_change_waits_until_send_and_receive_are_disabled() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_0128, 0x7c00, MemoryAccess::NonSeq);
@@ -1372,6 +1385,16 @@ mod dma_execution_tests {
         // A subsequent write may select normal mode now that TX/RX are off.
         gba.sysbus.store_16(0x0400_0128, 0x4000, MemoryAccess::NonSeq);
         assert_eq!(gba.uart_baud_rate(), None);
+    }
+
+    #[test]
+    fn uart_rcnt_can_switch_to_gpio_after_disabling_both_directions() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x7c00, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7000, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0134, 0x8000, MemoryAccess::NonSeq);
+        assert_eq!(gba.uart_baud_rate(), None);
+        assert_eq!(gba.sysbus.load_16(0x0400_0134, MemoryAccess::NonSeq) & 0x8000, 0x8000);
     }
 
     #[test]
