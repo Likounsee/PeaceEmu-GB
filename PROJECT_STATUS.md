@@ -388,3 +388,10 @@ SIO progress on `main` now includes normal 8-bit/32-bit transfers and a first GP
 The full CI run for commit `d55e9b0` passed workspace checks, all tests and debugger-feature checks on Ubuntu, macOS and Windows. CI: [47426043782](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47426043782).
 
 Multiplayer, UART and JOYBUS remain unimplemented; GPIO still needs full external-device validation. Phase 1 is not complete and Phase 2 has not started. Overall project estimate remains 15%.
+
+
+## Latest Phase 1 checkpoint — GPIO save-state boundary — 2026-12-04
+
+Added an end-to-end regression test proving that GPIO RCNT mode and IRQ configuration survive save/load while host-provided external pin levels reset to disconnected pull-up defaults. The test exercises the public GameBoyAdvance and SysBus interfaces rather than private controller fields. Code commit: b0166d4.
+
+The preceding GPIO implementation commit d55e9b0 passed the complete CI matrix on Ubuntu, macOS and Windows (workspace check, tests and debugger-feature check). The new regression test still requires CI validation. No local Cargo run was available. Phase 1 remains in progress; multiplayer, UART, JOYBUS and peer/link exchange remain outstanding. Phase 2 has not started. The conservative overall project estimate remains 15%.
