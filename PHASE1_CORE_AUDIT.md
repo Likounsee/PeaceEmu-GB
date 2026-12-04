@@ -199,3 +199,10 @@ The previous follow-up note incorrectly stated that `BLDALPHA` at `0x04000052` i
 ## HALTCNT write-only byte read
 
 The I/O register map labels `POSTFLG` at `0x04000300` as one-byte R/W and `HALTCNT` at `0x04000301` as one-byte W. The previous write-only predicate covered the PPU/FIFO halfword regions and omitted this isolated byte register. Commit `8fbfa5f` adds offset `0x0301` to `io_register_is_write_only`; the existing SysBus byte-read path then returns the CPU open-bus value instead of calling `IoDevices::read_8`. A focused test ensures POSTFLG remains readable and HALTCNT is classified write-only. Reads spanning both bytes at wider widths are not specially altered pending confirmation of the hardware's mixed-width rule.
+
+
+## I/O word-read decoder validation — 2026-12-04
+
+The CI failure on commit `8fbfa5f` was a Rust parse error in the `SysBus::read_32` I/O branch: an extra closing delimiter remained after the write-only-word guard. Commit `866d5e8` corrected the control flow. CI run [47289301170](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47289301170) then passed workspace check, workspace tests and debugger-feature check on Ubuntu, macOS and Windows.
+
+The next audit step clarifies the distinction between fully write-only 32-bit words and mixed words. Commit `34589ed` reformats the 8/16/32-bit I/O read branches and adds a regression test for the exact set currently classified by `io_word_is_write_only`. It explicitly leaves the POSTFLG/HALTCNT mixed byte word unclassified pending hardware evidence. CI for `34589ed` is queued at the time of this note; no local test run was available.
