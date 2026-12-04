@@ -46,7 +46,7 @@ The core remains an internal component developed for PeaceEmu. Its existing Rust
 
 ### Medium priority
 
-5. **Debugger input polling is incomplete.** `GameBoyAdvance::key_poll` is still empty. This is debugger-only and should not block normal gameplay correctness.
+5. ~~Debugger keypad polling is incomplete.~~ **Resolved at the core polling boundary:** `GameBoyAdvance::key_poll` now samples the frontend-updated KEYINPUT state through the same rising-edge checker used by normal emulation, so debugger polling raises an enabled KEYCNT IRQ immediately and does not duplicate it on the next run slice. The frontend remains responsible for supplying key state. A debugger-feature regression test was added; the existing CI workflow compiles the debugger feature but does not yet execute tests with that feature, so the new test still needs an explicit feature-enabled test run.
 6. **CPU breakpoints are not serialized.** Breakpoint persistence across save-state restore needs a deliberate debugger-state policy.
 7. **EEPROM tests still contain a file-backed test shortcut.** The SPI read/write test initializes bytes by mutating the internal save buffer directly. A dedicated in-memory fixture would make this cleaner and avoid filesystem coupling.
 8. **Hardware-accuracy coverage is incomplete.** DMA, timers, interrupts, audio, PPU and bus behavior still need a broader set of documented hardware tests and legal homebrew/test-ROM fixtures.
