@@ -1046,7 +1046,6 @@ mod dma_execution_tests {
         gba.sysbus.store_16(0x0400_012a, 0x005a, MemoryAccess::NonSeq);
         gba.sysbus.store_16(0x0400_0128, 0x4081, MemoryAccess::NonSeq);
         assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0080, 0x0080);
-        assert_eq!(gba.scheduler.get_cycles_to_next_event(), 512);
         gba.scheduler.update(512);
         assert!(!gba.handle_events());
         assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0080, 0);

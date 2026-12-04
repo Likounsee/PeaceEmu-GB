@@ -133,7 +133,7 @@ impl SerialController {
 
     /// Completes an internally-clocked transfer with no connected peer.
     /// The disconnected SI line is pulled high, so each received bit is one.
-    fn complete_transfer(&mut self) -> bool {
+    pub(crate) fn complete_transfer(&mut self) -> bool {
         if !self.transfer_active {
             return false;
         }
