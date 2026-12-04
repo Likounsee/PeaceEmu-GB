@@ -21,6 +21,7 @@ use self::consts::*;
 const DEFAULT_EXTENDED_WAITCNT: u32 = 0x0d00_0020;
 
 fn default_gpio_external_inputs() -> u8 { 0x0f }
+fn default_multiplayer_si_terminal() -> bool { true }
 const INTERRUPT_REGISTER_MASK: u16 = 0x3fff;
 const WAITCNT_WRITABLE_MASK: u16 = 0x5fff;
 
@@ -63,6 +64,16 @@ pub struct SerialController {
     control: u16,
     rcnt: u16,
     transfer_active: bool,
+    // These are driven by the host link endpoint and are deliberately excluded
+    // from save states, like GPIO input levels.
+    #[serde(skip, default = "default_multiplayer_si_terminal")]
+    multiplayer_si_terminal: bool,
+    #[serde(skip)]
+    multiplayer_sd_terminal: bool,
+    #[serde(skip)]
+    multiplayer_player_id: Option<u8>,
+    #[serde(skip)]
+    multiplayer_error: bool,
     // External pin levels are supplied by the host/link endpoint, not hardware state.
     #[serde(skip, default = "default_gpio_external_inputs")]
     gpio_external_inputs: u8,
@@ -78,6 +89,10 @@ impl Default for SerialController {
             control: 0,
             rcnt: 0,
             transfer_active: false,
+            multiplayer_si_terminal: true,
+            multiplayer_sd_terminal: false,
+            multiplayer_player_id: None,
+            multiplayer_error: false,
             gpio_external_inputs: default_gpio_external_inputs(),
         }
     }
@@ -99,10 +114,14 @@ impl SerialController {
             REG_SIODATA8 if self.normal_mode() == 0 => self.data8 as u16,
             REG_SIODATA8 if self.normal_mode() == 0x2000 => self.multi_send,
             REG_SIOCNT if self.normal_mode() == 0x2000 => {
-                // With no attached cable, SI is high (this unit is not the
-                // parent) while SD is low (the multiplayer chain is not ready).
-                // Both are read-only status inputs, not writable control bits.
-                (self.control & (Self::SIOCNT_WRITABLE_MASK & !0x0008)) | 0x0004
+                // SI/SD, player ID, error and busy are endpoint/hardware status,
+                // never writable latches in multiplayer mode.
+                (self.control & (Self::SIOCNT_WRITABLE_MASK & !0x00fc))
+                    | (u16::from(self.multiplayer_si_terminal) << 2)
+                    | (u16::from(self.multiplayer_sd_terminal) << 3)
+                    | (u16::from(self.multiplayer_player_id.unwrap_or(0) & 3) << 4)
+                    | (u16::from(self.multiplayer_error) << 6)
+                    | (u16::from(self.transfer_active) << 7)
             }
             REG_SIOCNT => (self.control & Self::SIOCNT_WRITABLE_MASK) | 0x0004,
             REG_RCNT if self.rcnt & 0xc000 == 0x8000 => {
@@ -166,15 +185,21 @@ impl SerialController {
             return;
         }
 
-        self.transfer_active = true;
-        // A disconnected multiplayer unit sees SI high (child role), and the
-        // Start bit is read-only for slaves. Do not leave a phantom transfer
-        // active or schedule a completion without a master/link endpoint.
+        // Multiplayer Start/Busy is writable only on the parent. The host
+        // link endpoint owns wire timing and supplies the four received words
+        // through complete_multiplayer_transfer().
         if self.control & 0x3000 == 0x2000 {
             self.control &= !0x0080;
             self.transfer_active = false;
+            if value & 0x0080 != 0 && !self.multiplayer_si_terminal {
+                self.multi_data = [u16::MAX; 4];
+                self.transfer_active = true;
+                self.control |= 0x0080;
+                self.multiplayer_error = false;
+            }
             return;
         }
+
         // UART has a different wire protocol and is not approximated as a
         // normal-mode transfer here.
         if self.control & 0x3000 == 0x3000 {
@@ -182,6 +207,8 @@ impl SerialController {
             self.transfer_active = false;
             return;
         }
+
+        self.transfer_active = true;
         // External-clock mode remains busy until an external peer supplies edges.
         if self.control & 0x0001 == 0 {
             return;
@@ -208,6 +235,52 @@ impl SerialController {
         }
         self.control &= !0x0080;
         self.control & 0x4000 != 0
+    }
+
+    /// Update the externally driven multiplayer terminal and player status.
+    /// SI low identifies this unit as the parent; SD high means the entire
+    /// connected chain is ready. A player ID is undefined until a transfer
+    /// has completed.
+    pub fn set_multiplayer_link_status(
+        &mut self,
+        si_terminal: bool,
+        sd_terminal: bool,
+        player_id: Option<u8>,
+    ) {
+        self.multiplayer_si_terminal = si_terminal;
+        self.multiplayer_sd_terminal = sd_terminal;
+        self.multiplayer_player_id = player_id.filter(|id| *id < 4);
+    }
+
+    /// Return the local 16-bit multiplayer send word when multiplayer mode is active.
+    pub fn multiplayer_send_data(&self) -> Option<u16> {
+        (self.normal_mode() == 0x2000).then_some(self.multi_send)
+    }
+
+    pub fn multiplayer_transfer_active(&self) -> bool {
+        self.normal_mode() == 0x2000 && self.transfer_active
+    }
+
+    /// Complete a host-synchronized multiplayer transfer. The host supplies
+    /// the received word for each player; the local slot is always the value
+    /// transmitted by this console.
+    pub(crate) fn complete_multiplayer_transfer(
+        &mut self,
+        mut received_data: [u16; 4],
+        player_id: u8,
+        error: bool,
+    ) -> Option<bool> {
+        if self.normal_mode() != 0x2000 || !self.transfer_active || player_id >= 4 {
+            return None;
+        }
+
+        received_data[player_id as usize] = self.multi_send;
+        self.multi_data = received_data;
+        self.multiplayer_player_id = Some(player_id);
+        self.multiplayer_error = error;
+        self.transfer_active = false;
+        self.control &= !0x0080;
+        Some(self.control & 0x4000 != 0)
     }
 
     /// Update the four externally-driven GPIO input levels (SC, SD, SI, SO).
@@ -250,6 +323,10 @@ impl SerialController {
             control,
             rcnt,
             transfer_active,
+            multiplayer_si_terminal: true,
+            multiplayer_sd_terminal: false,
+            multiplayer_player_id: None,
+            multiplayer_error: false,
             gpio_external_inputs: default_gpio_external_inputs(),
         }
     }
