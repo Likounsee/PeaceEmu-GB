@@ -276,3 +276,12 @@ The Rust CI failure on `8fbfa5f` was traced to an extra closing brace in the 32-
 Commit `34589ed` adds focused coverage distinguishing fully write-only 32-bit I/O words from mixed words and cleans up the 8/16/32-bit I/O read branch formatting. The POSTFLG/HALTCNT mixed-width behavior remains deliberately unresolved pending hardware documentation or test evidence. Its CI run is queued; local tests were not run.
 
 Phase 1 remains active; Phase 2 has not started. No open PRs or issues were present at this update. Do not raise the overall project estimate above 15% based solely on these narrow audit and validation corrections.
+
+
+## Phase 1 follow-up — unused I/O gap — 2026-12-04
+
+A further register-map audit found that the unused I/O range `0x04000110–0x0400011F` was incorrectly treated as mapped because the decoder accepted the entire 1 KiB I/O aperture. Reads therefore returned the device layer's generic zero value instead of CPU open bus. The gap between `TM3CNT_H` and the serial interface now routes through the existing open-bus path. End-to-end CPU/SysBus tests cover byte, halfword and word reads and each byte lane; the neighboring timer control readback is checked against its hardware mask.
+
+Relevant commits: [d077803](https://github.com/Likounsee/PeaceEmu-GB/commit/d077803aff2ac7d2c969a88402278a0e1337fe4d), [315ac7b](https://github.com/Likounsee/PeaceEmu-GB/commit/315ac7b7a04b242a5cea7a4a77a829423f024e71), [34210f0](https://github.com/Likounsee/PeaceEmu-GB/commit/34210f09856070910959c2d7754500a9217d1533), [31fecae](https://github.com/Likounsee/PeaceEmu-GB/commit/31fecae8c0069ee857fe7b94994b6b0b4083a2d6). Hardware basis: [GBATEK — unused/write-only I/O reads](https://mgba-emu.github.io/gbatek/#gba-unpredictable-things).
+
+The CI run for the earlier SOUNDBIAS/Wave RAM commit `42571f4` was still pending at the last check, with no jobs exposed by the workflow API. No push workflow run was returned yet for the newer I/O-gap commits. No local tests were run. Phase 1 remains active; Phase 2 has not started; overall project estimate remains 15%.
