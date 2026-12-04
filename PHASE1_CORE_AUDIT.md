@@ -186,3 +186,6 @@ A review against the GBA register access table found that `0x04000052` (`BLDALPH
 Reference: [gbadoc GBA register map — affine/window/effects registers](https://github.com/gbadev-org/gbadoc/blob/main/content/registers.md), which explicitly labels BLDALPHA as write-only.
 
 CI validation for `9c66763` is pending; do not treat this correction as validated until its push workflow completes.
+
+
+A further width-specific gap was found after adding the BLDALPHA halfword rule: a 32-bit read at `0x04000050` bypassed the halfword predicate and called `IoDevices::read_32` directly, exposing the internal BLDALPHA value in the upper half. Commit `fedb9a0` adds `io_word_read_returns_zero` for the case where the low halfword is readable and the high halfword is write-only, and applies it before the device read. The unit test covers the BLDCNT/BLDALPHA boundary and confirms the other tested word classes are not misclassified. CI validation is pending.
