@@ -1581,6 +1581,72 @@ mod haltcnt_tests {
     }
 
     #[test]
+    fn joybus_registers_are_only_active_in_joybus_mode() {
+        let mut io = test_io_devices();
+        io.write_16(0x0140, 0x0020);
+        assert_eq!(io.read_16(0x0140), 0);
+
+        io.write_16(0x0134, 0xc000);
+        io.write_16(0x0140, 0xffff);
+        assert_eq!(io.read_16(0x0140), 0x0027);
+        io.write_16(0x0140, 0x0003);
+        assert_eq!(io.read_16(0x0140), 0x0024);
+        io.write_16(0x0140, 0x0004);
+        assert_eq!(io.read_16(0x0140), 0x0020);
+    }
+
+    #[test]
+    fn joybus_data_registers_and_status_flags_follow_access_width_rules() {
+        let mut io = test_io_devices();
+        io.write_16(0x0134, 0xc000);
+        io.write_16(0x0150, 0x5678);
+        io.write_16(0x0152, 0x1234);
+        assert_eq!(io.serial.joybus.receive, 0x1234_5678);
+        io.write_16(0x0158, 0x0030);
+        assert_eq!(io.read_16(0x0158), 0x0030);
+
+        assert!(io.joybus_write_transmit_word(0x89ab_cdef));
+        assert_eq!(io.read_16(0x0154), 0xcdef);
+        assert_eq!(io.read_16(0x0156), 0x89ab);
+        assert_eq!(io.read_16(0x0158), 0x0032);
+        assert_eq!(io.joybus_read_receive_word(), Some(0x1234_5678));
+        assert_eq!(io.read_16(0x0158), 0x0022);
+    }
+
+    #[test]
+    fn joybus_host_commands_update_registers_and_gate_irq_with_control_bit_five() {
+        let mut io = test_io_devices();
+        io.write_16(0x0134, 0xc000);
+        io.write_16(0x0140, 0x0020);
+
+        let (reset_response, reset_len, reset_irq) = io.joybus_execute_host_command(0xff, [0; 4]).unwrap();
+        assert_eq!(reset_len, 3);
+        assert_eq!(&reset_response[..3], &[0x00, 0x04, 0x00]);
+        assert!(reset_irq);
+        assert_eq!(io.read_16(0x0140), 0x0021);
+
+        let (write_response, write_len, write_irq) = io.joybus_execute_host_command(0x15, [0x78, 0x56, 0x34, 0x12]).unwrap();
+        assert_eq!(write_len, 1);
+        assert_eq!(write_response[0], 0x08);
+        assert!(write_irq);
+        assert_eq!(io.serial.joybus.receive, 0x1234_5678);
+        assert_eq!(io.read_16(0x0140), 0x0023);
+
+        let (read_response, read_len, read_irq) = io.joybus_execute_host_command(0x14, [0; 4]).unwrap();
+        assert_eq!(read_len, 5);
+        assert!(read_irq);
+        assert_eq!(&read_response[..4], &[0, 0, 0, 0]);
+        assert_eq!(read_response[4], 0x08);
+        assert_eq!(io.read_16(0x0140), 0x0027);
+        assert_eq!(io.read_16(0x0158), 0x0008);
+
+        io.write_16(0x0140, 0x0020);
+        let (_, _, irq_disabled) = io.joybus_execute_host_command(0x15, [1, 2, 3, 4]).unwrap();
+        assert!(!irq_disabled);
+        assert!(io.joybus_execute_host_command(0x99, [0; 4]).is_none());
+    }
+
+    #[test]
     fn green_swap_register_reads_and_writes_only_bit_zero() {
         let mut io = test_io_devices();
         assert_eq!(io.read_16(0x0002), 0);
