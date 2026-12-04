@@ -116,12 +116,17 @@ impl SerialController {
             REG_SIOCNT if self.normal_mode() == 0x2000 => {
                 // SI/SD, player ID, error and busy are endpoint/hardware status,
                 // never writable latches in multiplayer mode.
+                let si_status = if self.multiplayer_si_terminal { 0x0004 } else { 0 };
+                let sd_status = if self.multiplayer_sd_terminal { 0x0008 } else { 0 };
+                let player_id = u16::from(self.multiplayer_player_id.unwrap_or(0) & 3) << 4;
+                let error_status = if self.multiplayer_error { 0x0040 } else { 0 };
+                let busy_status = if self.transfer_active { 0x0080 } else { 0 };
                 (self.control & (Self::SIOCNT_WRITABLE_MASK & !0x00fc))
-                    | if self.multiplayer_si_terminal { 0x0004 } else { 0 }
-                    | if self.multiplayer_sd_terminal { 0x0008 } else { 0 }
-                    | (u16::from(self.multiplayer_player_id.unwrap_or(0) & 3) << 4)
-                    | if self.multiplayer_error { 0x0040 } else { 0 }
-                    | if self.transfer_active { 0x0080 } else { 0 }
+                    | si_status
+                    | sd_status
+                    | player_id
+                    | error_status
+                    | busy_status
             }
             REG_SIOCNT => (self.control & Self::SIOCNT_WRITABLE_MASK) | 0x0004,
             REG_RCNT if self.rcnt & 0xc000 == 0x8000 => {
