@@ -4440,6 +4440,23 @@ mod dma_execution_tests {
         }
     }
 
+    #[cfg(feature = "debugger")]
+    #[test]
+    fn debugger_key_poll_raises_keypad_irq_once_per_condition_edge() {
+        let mut gba = test_gba();
+        let irq_mask = 1 << Interrupt::Keypad as u16;
+        gba.io_devs.keycnt = (1 << 14) | 1;
+        gba.io_devs.intc.interrupt_enable.0 |= irq_mask;
+        gba.io_devs.keyinput = keypad::KEYINPUT_ALL_RELEASED & !1;
+
+        gba.key_poll();
+        assert_ne!(gba.io_devs.intc.interrupt_flags.get().value() & irq_mask, 0);
+
+        gba.io_devs.intc.interrupt_flags.0 &= !irq_mask;
+        gba.key_poll();
+        assert_eq!(gba.io_devs.intc.interrupt_flags.get().value() & irq_mask, 0);
+    }
+
     #[test]
     fn waking_from_stop_restores_the_run_limit_event() {
         let mut gba = test_gba();
