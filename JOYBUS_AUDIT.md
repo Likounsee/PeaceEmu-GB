@@ -2,7 +2,8 @@
 
 **Snapshot:** 2026-12-04  
 **Branch:** `main`  
-**Audited head:** `2e8b149dcd5bf3786138a0533f45f307b2d809c1`
+**Audited code head:** `2e8b149dcd5bf3786138a0533f45f307b2d809c1`  
+**Audit documentation commit:** `3113fcb7b58b94528461af57cfad176f12df92fe`
 
 ## Current repository state
 
@@ -34,9 +35,11 @@ Primary reference: [AGB Programming Manual v1.1, §13.5 JOY Bus Communication, p
   - `0x14` AGB Data Read: transmit the four bytes in JOY_TRANS plus the low byte of JOYSTAT, then set JOYCNT bit 2.
 - The manual specifies byte transfers MSB-first. The host drives the command; the GBA cannot initiate JOYBUS commands itself.
 
-## Source discrepancy that must not be papered over
+## IRQ-enable bit: primary-source cross-check
 
-Some secondary GBATEK mirrors describe the JOYCNT IRQ-enable bit as bit 6, while the Nintendo AGB Programming Manual v1.1 explicitly labels it **bit 5** (see pp. 150–153). The older Nintendo manual is the primary source for this audit. Before implementation, compare against the later AGB Programming Manual revision and hardware-backed emulator behavior. Do not silently adopt bit 6 or combine both bits.
+The IRQ-enable bit is **JOYCNT bit 5**. This is stated in the original Nintendo AGB Programming Manual (AGB-06-0001-002B4, 2001, pp. 150–153) and independently confirmed by the later *Game Boy Advance Programming Manual*, revision AGB-06-0001-002-B13 (released May 25, 2005, §13.5.1 and §13.5.6–13.5.8). The 2005 revision explicitly documents IRQ requests for Device Reset, AGB Data Write, and AGB Data Read when bit 5 is enabled.
+
+Some secondary GBATEK mirrors instead label bit 6 as the reset IRQ enable and describe completion IRQ behavior as unclear. For implementation, follow the two Nintendo manual revisions: bit 5 gates JOYBUS IRQs for the documented reset/read/write commands. Do not set or combine bit 6 based on the secondary summary. Keep this decision documented because older emulator/reference material disagrees.
 
 The older GBATEK material also has uncertainty around the exact JOYSTAT flag descriptions. The Nintendo manual v1.1 defines:
 - JOYSTAT bit 3: set when an AGB data-write signal is received; cleared by a word read of JOY_RECV.
@@ -57,4 +60,4 @@ These side effects should be tested at 32-bit access boundaries, not approximate
 
 ## Phase status
 
-JOYBUS is **audited but not implemented** at this snapshot. No JOYBUS runtime code or save-state schema has been changed by this audit. UART remains a partial host-assisted implementation; this document does not upgrade its completion status. Phase 1 remains open, and Phase 2 must not start until the core correctness/compatibility gates are met.
+JOYBUS is **audited but not implemented** at this snapshot. No JOYBUS runtime code or save-state schema has been changed by this audit. The IRQ-enable decision is now cross-checked against both the 2001 and 2005 Nintendo manuals; the next implementation lot must still add the controller, mode-aware register routing, explicit word-access side effects, host command boundary, save-state migration, and regression coverage. UART remains a partial host-assisted implementation; this document does not upgrade its completion status. Phase 1 remains open, and Phase 2 must not start until the core correctness/compatibility gates are met.
