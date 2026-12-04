@@ -200,16 +200,15 @@ fn io_register_is_write_only(addr: Addr) -> bool {
     ) || matches!(
         addr & 0xffff,
         0x0040..=0x0046
-            | 0x004c
             | 0x0054
             | 0x00a0..=0x00a7
             | 0x0301
     )
 }
 
-/// Fully write-only 32-bit I/O fragments. The ranges are aligned word
-/// pairs whose two halfwords are write-only, plus MOSAIC/BLDY words whose
-/// upper halfword is unused.
+/// 32-bit I/O fragments whose lower halfword is write-only. A readable
+/// lower halfword followed by an unused or write-only upper halfword is not
+/// an open-bus word; the upper half contributes zero instead.
 #[inline]
 fn io_word_is_write_only(addr: Addr) -> bool {
     matches!(
@@ -217,7 +216,6 @@ fn io_word_is_write_only(addr: Addr) -> bool {
         0x0010..=0x003c
             | 0x0040
             | 0x0044
-            | 0x004c
             | 0x0054
             | 0x00a0
             | 0x00a4
@@ -1006,7 +1004,21 @@ impl BusIO for SysBus {
                             // as zero), the 32-bit read returns zero.
                             Some(DmaIoRegisterRead::OpenBus) => self.read_invalid(addr),
                             Some(DmaIoRegisterRead::Zero | DmaIoRegisterRead::Control { .. }) => 0,
-                            None => self.io.read_32(io_offset),
+                            None => {
+                let word_offset = io_offset & !3;
+                let low = self.io.read_16(word_offset);
+                let high_offset = word_offset + 2;
+                let high = if io_read_access_is_mapped(
+                    high_offset,
+                    MemoryAccessWidth::MemoryAccess16,
+                ) && !io_register_is_write_only(IOMEM_ADDR + high_offset)
+                {
+                    self.io.read_16(high_offset)
+                } else {
+                    0
+                };
+                (low as u32) | ((high as u32) << 16)
+            },
                         }
                     }
                 } else {
@@ -1398,15 +1410,17 @@ mod tests {
     fn io_word_write_only_decode_only_matches_fully_write_only_words() {
         for addr in [
             0x0400_0010, 0x0400_003c, 0x0400_0040, 0x0400_0044,
-            0x0400_004c, 0x0400_0054, 0x0400_00a0, 0x0400_00a4,
+            0x0400_0054, 0x0400_00a0, 0x0400_00a4,
         ] {
             assert!(io_word_is_write_only(addr), "expected {addr:#010x} to be write-only");
         }
 
-        // POSTFLG/HALTCNT is a mixed byte pair; wider access behavior is
-        // intentionally not classified until its hardware semantics are verified.
+        // MOSAIC is readable even though its upper halfword is unused.
+        // POSTFLG/HALTCNT and BLDCNT/BLDALPHA are mixed/readable fragments.
+        assert!(!io_word_is_write_only(0x0400_004c));
+        assert!(!io_word_is_write_only(0x0400_0050));
+        assert!(!io_word_is_write_only(0x0400_0052));
         assert!(!io_word_is_write_only(0x0400_0300));
-        assert!(!io_word_is_write_only(0x0400_0050)); // BLDCNT/BLDALPHA are readable
     }
 
     #[test]
