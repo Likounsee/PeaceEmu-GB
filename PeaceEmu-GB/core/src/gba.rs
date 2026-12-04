@@ -952,9 +952,12 @@ impl GameBoyAdvance {
         self.check_breakpoint()
     }
 
+    /// Sample the host-updated KEYINPUT register while the debugger is active.
+    /// This keeps keypad IRQ edge detection responsive between CPU run slices;
+    /// the next run slice will not raise a duplicate IRQ for the same press.
     #[cfg(feature = "debugger")]
     pub fn key_poll(&mut self) {
-        //TODO
+        self.check_keypad_irq();
     }
 
     #[inline]
