@@ -282,14 +282,13 @@ impl SerialController {
             return;
         }
 
-        if value & 0x0080 == 0 {
+        // In UART mode bit 7 selects 7/8 data bits; it is not Start/Busy.
+        if self.control & 0x3000 == 0x3000 {
             self.control &= !0x0080;
             return;
         }
 
-        // UART has a different wire protocol and is not approximated as a
-        // normal-mode transfer here.
-        if self.control & 0x3000 == 0x3000 {
+        if value & 0x0080 == 0 {
             self.control &= !0x0080;
             return;
         }
