@@ -191,6 +191,7 @@ impl From<SaveStateV5> for SaveState {
             dma_shared_bus_value: previous.dma_shared_bus_value,
             dma_start_pc: previous.dma_start_pc,
             extended_waitcnt: 0x0d00_0020,
+            green_swap: false,
         }
     }
 }
@@ -212,6 +213,7 @@ impl From<SaveStateV4> for SaveState {
             dma_shared_bus_value: 0,
             dma_start_pc: None,
             extended_waitcnt: 0x0d00_0020,
+            green_swap: false,
         }
     }
 }
@@ -235,6 +237,7 @@ impl From<SaveStateV3> for SaveState {
             dma_shared_bus_value: 0,
             dma_start_pc: None,
             extended_waitcnt: 0x0d00_0020,
+            green_swap: false,
         }
     }
 }
@@ -256,6 +259,7 @@ impl From<SaveStateV2> for SaveState {
             dma_shared_bus_value: 0,
             dma_start_pc: None,
             extended_waitcnt: 0x0d00_0020,
+            green_swap: false,
         }
     }
 }
@@ -277,6 +281,7 @@ impl From<SaveStateV1> for SaveState {
             dma_shared_bus_value: 0,
             dma_start_pc: None,
             extended_waitcnt: 0x0d00_0020,
+            green_swap: false,
         }
     }
 }
@@ -298,6 +303,7 @@ impl From<SaveStateV0> for SaveState {
             dma_shared_bus_value: 0,
             dma_start_pc: None,
             extended_waitcnt: 0x0d00_0020,
+            green_swap: false,
         }
     }
 }
@@ -319,6 +325,7 @@ impl From<LegacySaveState> for SaveState {
             dma_shared_bus_value: 0,
             dma_start_pc: None,
             extended_waitcnt: 0x0d00_0020,
+            green_swap: false,
         }
     }
 }
@@ -972,6 +979,22 @@ mod dma_execution_tests {
         let start = gba.scheduler.timestamp();
         gba.sysbus.store_16(0x0200_0006, 0xdef0, MemoryAccess::NonSeq);
         assert_eq!(gba.scheduler.timestamp() - start, 2);
+    }
+
+    #[test]
+    fn green_swap_register_and_state_survive_save_state_round_trip() {
+        let mut gba = test_gba();
+        assert_eq!(gba.sysbus.load_16(0x0400_0002, MemoryAccess::NonSeq), 0);
+
+        gba.sysbus.store_16(0x0400_0002, 0xffff, MemoryAccess::NonSeq);
+        assert_eq!(gba.sysbus.load_16(0x0400_0002, MemoryAccess::NonSeq), 1);
+        let bytes = gba.save_state().expect("save state should encode");
+
+        gba.sysbus.store_16(0x0400_0002, 0, MemoryAccess::NonSeq);
+        assert_eq!(gba.sysbus.load_16(0x0400_0002, MemoryAccess::NonSeq), 0);
+        gba.restore_state(&bytes).expect("save state should restore");
+        assert_eq!(gba.sysbus.load_16(0x0400_0002, MemoryAccess::NonSeq), 1);
+        assert!(gba.io_devs.gpu.green_swap);
     }
 
     #[test]
