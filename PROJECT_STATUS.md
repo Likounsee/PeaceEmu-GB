@@ -307,3 +307,13 @@ The shared decoder is used by both CPU reads and DMA source classification. Test
 Hardware basis: [GBATEK I/O Map](https://mgba-emu.github.io/gbatek/) and [gbadoc register map](https://gbadev.net/gbadoc/registers.html). Code commits: [4f8bd3c](https://github.com/Likounsee/PeaceEmu-GB/commit/4f8bd3c879e83c9eaeac3baf8ad6561353c4b677), [8000e4f](https://github.com/Likounsee/PeaceEmu-GB/commit/8000e4f8fc5eaf24a66ca8e36967d543ec47a0d0), [c447a8b](https://github.com/Likounsee/PeaceEmu-GB/commit/c447a8bcd96cc4f3e361eb990966790dc123899e), [5a94487](https://github.com/Likounsee/PeaceEmu-GB/commit/5a944870cf260448c31e52ac6232cd27a5f742a7), [6f5c49d](https://github.com/Likounsee/PeaceEmu-GB/commit/6f5c49de567e8afa5270ae86a3b319b2851cfda1), [7a8d266](https://github.com/Likounsee/PeaceEmu-GB/commit/7a8d26656f031e04d1943e653cc33bb447194fb2).
 
 CI for the current batch is pending/in progress and must be checked before declaring validation. No local tests were run. Phase 1 remains active; Phase 2 has not started.
+
+
+
+## Phase 1 correction — I/O read semantics and CI — 2026-12-04
+
+The broad I/O-hole pass was refined after inspecting both the GBATEK read rules and mGBA's explicit I/O read switch. The slots `0x136`, `0x142`, `0x15A` and `0x206` return zero in the reference implementation and are no longer routed through CPU open bus. Additional confirmed open-bus holes around MOSAIC/BLDY and SOUNDBIAS/Wave RAM are now included. The decoder also distinguishes 32-bit mixed reads: a readable lower halfword remains readable while an unused or write-only upper halfword contributes zero. MOSAIC readback is preserved; BLDY remains write-only.
+
+Tests cover CPU and DMA paths, all CPU access widths, byte lanes, zero-return slots, DMA latch preservation, and mixed-width reads. CI run [47292145422](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47292145422) failed three tests whose expectations were stale after the register-map refinement. The affected cases were corrected; run [47292651334](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47292651334) was cancelled by newer pushes. The latest code batch is not yet CI-validated. No local tests were run.
+
+Phase 1 remains active; Phase 2 has not started. The overall estimate remains 15%.
