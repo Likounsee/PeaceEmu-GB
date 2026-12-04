@@ -306,6 +306,54 @@ impl SerialController {
         self.control & 0x4000 != 0
     }
 
+    /// Move the next UART transmit byte to the host-side line adapter.
+    pub(crate) fn uart_take_transmit_byte(&mut self) -> Option<u8> {
+        if self.normal_mode() != 0x3000 || self.control & 0x0400 == 0 { return None; }
+        if self.control & 0x0100 != 0 {
+            if self.uart_tx_len == 0 { return None; }
+            let byte = self.uart_tx_fifo[0];
+            self.uart_tx_fifo.copy_within(1..4, 0);
+            self.uart_tx_len -= 1;
+            Some(byte)
+        } else if self.uart_tx_full {
+            self.uart_tx_full = false;
+            Some(self.uart_tx_data)
+        } else { None }
+    }
+
+    /// Notify the core that a UART frame has finished leaving the TX pin.
+    pub(crate) fn uart_transmit_completed(&self) -> bool {
+        self.normal_mode() == 0x3000
+            && self.control & 0x4000 != 0
+            && (self.control & 0x0100 == 0 || self.uart_tx_len == 0)
+    }
+
+    /// Inject a completed frame from the external UART line decoder.
+    /// The caller reports parity/framing errors detected from the sampled bits.
+    pub(crate) fn uart_receive_byte(&mut self, value: u8, frame_error: bool) -> bool {
+        if self.normal_mode() != 0x3000 || self.control & 0x0800 == 0 { return false; }
+        if frame_error {
+            self.uart_error = true;
+            return self.control & 0x4000 != 0;
+        }
+        if self.control & 0x0100 != 0 {
+            if self.uart_rx_len == 4 {
+                self.uart_error = true;
+                return self.control & 0x4000 != 0;
+            }
+            self.uart_rx_fifo[self.uart_rx_len as usize] = value;
+            self.uart_rx_len += 1;
+            self.control & 0x4000 != 0 && self.uart_rx_len == 4
+        } else if self.uart_rx_ready {
+            self.uart_error = true;
+            self.control & 0x4000 != 0
+        } else {
+            self.uart_rx_data = value;
+            self.uart_rx_ready = true;
+            self.control & 0x4000 != 0
+        }
+    }
+
     /// Update the externally driven multiplayer terminal and player status.
     /// SI low identifies this unit as the parent; SD high means the entire
     /// connected chain is ready. A player ID is undefined until a transfer
