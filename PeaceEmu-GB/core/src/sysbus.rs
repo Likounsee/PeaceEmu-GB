@@ -78,7 +78,8 @@ fn is_dma_internal_source_address(addr: Addr) -> bool {
         PAGE_EWRAM | PAGE_IWRAM | PAGE_PALRAM | PAGE_VRAM | PAGE_OAM => true,
         PAGE_IOMEM => {
             let offset = addr & 0x00ff_ffff;
-            offset <= 0x03ff || (0x0800..=0x0803).contains(&(offset & 0xffff))
+            (offset <= 0x03ff && !matches!(offset, 0x0110..=0x011f))
+                || (0x0800..=0x0803).contains(&(offset & 0xffff))
         }
         _ => false,
     }
@@ -1674,11 +1675,17 @@ mod tests {
 
         for addr in [
             0x0200_0000 - 1,
+            0x0400_0110, // unused timer-to-serial I/O gap
+            0x0400_011f,
             0x0400_0400, // unmapped I/O
             0x0400_0804, // outside the special mirrored register
             0x0401_0000, // unmapped I/O mirror page
         ] {
             assert!(!is_dma_internal_source_address(addr), "addr={addr:#010x}");
+            if (addr >> 24 == PAGE_IOMEM as u32) {
+                assert!(dma_source_uses_open_bus(3, addr), "addr={addr:#010x}");
+                assert!(dma_source_uses_cpu_prefetch(addr), "addr={addr:#010x}");
+            }
         }
     }
 
