@@ -79,9 +79,8 @@ fn io_register_is_unused(offset: Addr) -> bool {
             | 0x0110..=0x011f
             | 0x012c..=0x012f
             | 0x0138..=0x013f
-            | 0x0142..=0x014f
-            | 0x015a..=0x01ff
-            | 0x0206..=0x0207
+            | 0x0144..=0x014f
+            | 0x015c..=0x01ff
             | 0x020a..=0x02ff
             | 0x0302..=0x03ff
     )
@@ -1450,21 +1449,21 @@ mod tests {
             0x0110, 0x0118,                 // timers to serial
             0x012c,                         // serial to keypad
             0x0138,                         // RCNT/IR to JOYCNT
-            0x0142, 0x0148,                 // JOYCNT to JOY data
-            0x015a, 0x0180,                 // JOYSTAT to interrupt control
-            0x0206, 0x020a, 0x0280,         // WAITCNT/IME and unused control area
+            0x0144, 0x0148,                 // gap after zero-read JOYCNT neighbor
+            0x015c, 0x0180,                 // gap after zero-read JOYSTAT neighbor
+            0x020a, 0x0280,                 // unused after IME
             0x0302, 0x03fc,                 // POSTFLG/HALTCNT to I/O aperture end
         ] {
             assert!(!io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess8), "byte {offset:#x}");
             assert!(!io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess16), "halfword {offset:#x}");
             assert!(!io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess32), "word {offset:#x}");
         }
-        for offset in [0x00a7, 0x00de, 0x010e, 0x012a, 0x0134, 0x0140, 0x0158, 0x0204, 0x0208, 0x0300] {
+        for offset in [0x00a7, 0x00de, 0x010e, 0x012a, 0x0134, 0x0140, 0x0142, 0x0158, 0x015a, 0x0204, 0x0206, 0x0208, 0x0300] {
             assert!(io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess16), "valid register {offset:#x}");
         }
         // A 32-bit read is decoded from its lower halfword. The upper
         // unused halfword contributes zero rather than forcing open bus.
-        for offset in [0x012a, 0x0134, 0x0140, 0x0158, 0x0204, 0x0208, 0x0300] {
+        for offset in [0x012a, 0x0134, 0x0140, 0x0142, 0x0158, 0x015a, 0x0204, 0x0206, 0x0208, 0x0300] {
             assert!(io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess32), "readable lower halfword {offset:#x}");
         }
         assert!(!io_read_access_is_mapped(0x0206, MemoryAccessWidth::MemoryAccess32));
@@ -1738,9 +1737,9 @@ mod tests {
             0x0400_0110, // unused between timers and serial
             0x0400_012c, // unused after serial
             0x0400_0138, // unused after RCNT/IR
-            0x0400_0142, // unused after JOYCNT
-            0x0400_015a, // unused after JOYSTAT
-            0x0400_0206, // unused after WAITCNT
+            0x0400_0144, // unused after zero-read JOYCNT neighbor
+            0x0400_015c, // unused after zero-read JOYSTAT neighbor
+            0x0400_020a, // unused after IME
             0x0400_020a, // unused after IME
             0x0400_0302, // unused after POSTFLG/HALTCNT
             0x0400_0400, // outside the I/O aperture
