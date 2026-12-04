@@ -2599,7 +2599,7 @@ mod dma_execution_tests {
     }
 
     #[test]
-    fn dma_reads_from_unused_timer_serial_io_gap_preserve_channel_latch() {
+    fn dma_reads_from_documented_unused_io_gaps_preserve_channel_latch() {
         let mut gba = test_gba();
         let prior_dma_value = 0xdead_beef;
         let prefetch_opcode = 0xe353_0000;
