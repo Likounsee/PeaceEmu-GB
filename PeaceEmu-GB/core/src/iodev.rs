@@ -1626,6 +1626,10 @@ mod haltcnt_tests {
         let mut io = test_io_devices();
         io.write_16(0x0140, 0x0020);
         assert_eq!(io.read_16(0x0140), 0);
+        // The host adapter must not be able to inject a JOYBUS command while
+        // the serial port is in its reset/default mode.
+        assert!(io.joybus_execute_host_command(0xff, [0; 4]).is_none());
+        assert_eq!(io.serial.joybus.control, 0);
 
         io.write_16(0x0134, 0xc000);
         io.write_16(0x0140, 0xffff);
