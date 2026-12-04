@@ -691,6 +691,12 @@ impl GameBoyAdvance {
         self.io_devs.serial.multiplayer_transfer_active()
     }
 
+    /// Mark this console's multiplayer slave endpoint busy when the host link
+    /// adapter observes a parent starting a transfer.
+    pub fn begin_multiplayer_transfer_from_link(&mut self) -> bool {
+        self.io_devs.serial.begin_multiplayer_transfer_from_link()
+    }
+
     /// Deliver the synchronized receive words from the host-side link adapter.
     /// Returns false if no multiplayer transfer is currently awaiting completion.
     pub fn complete_multiplayer_transfer(
@@ -1214,6 +1220,52 @@ mod dma_execution_tests {
         assert_eq!(gba.sysbus.load_16(0x0400_0122, MemoryAccess::NonSeq), 0x2222);
         assert_eq!(gba.sysbus.load_16(0x0400_0124, MemoryAccess::NonSeq), 0x3333);
         assert_eq!(gba.sysbus.load_16(0x0400_0126, MemoryAccess::NonSeq), 0x4444);
+    }
+
+    #[test]
+    fn multiplayer_link_endpoints_exchange_words_between_two_consoles() {
+        let mut parent = test_gba();
+        let mut child = test_gba();
+
+        parent.set_multiplayer_link_status(false, true, None);
+        child.set_multiplayer_link_status(true, true, None);
+        parent.sysbus.store_16(0x0400_012a, 0xaaaa, MemoryAccess::NonSeq);
+        child.sysbus.store_16(0x0400_012a, 0xbbbb, MemoryAccess::NonSeq);
+
+        // Both endpoints enable the completion IRQ. Only the parent may set
+        // Start; the host adapter marks the child busy on receipt of that edge.
+        parent.sysbus.store_16(0x0400_0128, 0x6080, MemoryAccess::NonSeq);
+        child.sysbus.store_16(0x0400_0128, 0x6000, MemoryAccess::NonSeq);
+        assert!(parent.multiplayer_transfer_active());
+        assert!(child.begin_multiplayer_transfer_from_link());
+        assert!(child.multiplayer_transfer_active());
+
+        // The adapter provides each endpoint's remote words; the core inserts
+        // that endpoint's own SIOMLT_SEND value into its assigned player slot.
+        assert!(parent.complete_multiplayer_transfer(
+            [0, 0xbbbb, u16::MAX, u16::MAX],
+            0,
+            false,
+        ));
+        assert!(child.complete_multiplayer_transfer(
+            [0xaaaa, 0, u16::MAX, u16::MAX],
+            1,
+            false,
+        ));
+
+        for (gba, expected) in [
+            (&parent, [0xaaaa, 0xbbbb, u16::MAX, u16::MAX]),
+            (&child, [0xaaaa, 0xbbbb, u16::MAX, u16::MAX]),
+        ] {
+            for (index, value) in expected.into_iter().enumerate() {
+                let addr = 0x0400_0120 + index as u32 * 2;
+                assert_eq!(gba.sysbus.load_16(addr, MemoryAccess::NonSeq), value);
+            }
+            assert_eq!(
+                gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16),
+                0
+            );
+        }
     }
 
     #[test]
