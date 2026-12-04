@@ -731,6 +731,29 @@ impl GameBoyAdvance {
         self.io_devs.set_serial_gpio_inputs(input_levels);
     }
 
+    /// Take one pending UART byte for the host-side serial line adapter.
+    /// The adapter is responsible for clocking the frame at the configured baud rate.
+    pub fn take_uart_transmit_byte(&mut self) -> Option<u8> {
+        self.io_devs.serial.uart_take_transmit_byte()
+    }
+
+    /// Notify the emulated UART that a byte has finished transmitting.
+    /// Returns true when the UART interrupt condition is asserted.
+    pub fn complete_uart_transmit_byte(&mut self) -> bool {
+        let request_irq = self.io_devs.serial.uart_transmit_completed();
+        if request_irq { signal_irq(&self.io_devs.intc.interrupt_flags, Interrupt::SerialCommunication); }
+        request_irq
+    }
+
+    /// Deliver one received UART byte after the host adapter has sampled and
+    /// decoded its frame. frame_error represents parity or framing failure.
+    /// Returns true when this receive/error event requests the serial IRQ.
+    pub fn receive_uart_byte(&mut self, value: u8, frame_error: bool) -> bool {
+        let request_irq = self.io_devs.serial.uart_receive_byte(value, frame_error);
+        if request_irq { signal_irq(&self.io_devs.intc.interrupt_flags, Interrupt::SerialCommunication); }
+        request_irq
+    }
+
     /// Drive multiplayer link status from a host-side cable/link adapter.
     /// SI low marks this console as the parent; SD high means every connected
     /// console is ready. Pass no player ID until the first transfer completes.
