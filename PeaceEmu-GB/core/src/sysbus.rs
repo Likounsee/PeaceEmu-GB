@@ -171,6 +171,7 @@ fn io_register_is_write_only(addr: Addr) -> bool {
             | 0x004c
             | 0x0054
             | 0x00a0..=0x00a7
+            | 0x0301
     )
 }
 
@@ -1354,6 +1355,12 @@ mod tests {
         assert!(!io_register_is_write_only(0x0400_0050)); // BLDCNT
         assert!(!io_register_is_write_only(0x0400_0052)); // BLDALPHA
         assert!(io_register_is_write_only(0x0400_0054)); // BLDY
+    }
+
+    #[test]
+    fn halt_control_byte_is_write_only_but_post_boot_flag_is_readable() {
+        assert!(!io_register_is_write_only(0x0400_0300)); // POSTFLG
+        assert!(io_register_is_write_only(0x0400_0301)); // HALTCNT
     }
 
     #[test]
