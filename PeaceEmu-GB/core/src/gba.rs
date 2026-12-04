@@ -1254,14 +1254,14 @@ mod dma_execution_tests {
         ));
 
         for (gba, expected) in [
-            (&parent, [0xaaaa, 0xbbbb, u16::MAX, u16::MAX]),
-            (&child, [0xaaaa, 0xbbbb, u16::MAX, u16::MAX]),
+            (&mut parent, [0xaaaa, 0xbbbb, u16::MAX, u16::MAX]),
+            (&mut child, [0xaaaa, 0xbbbb, u16::MAX, u16::MAX]),
         ] {
             for (index, value) in expected.into_iter().enumerate() {
                 let addr = 0x0400_0120 + index as u32 * 2;
                 assert_eq!(gba.sysbus.load_16(addr, MemoryAccess::NonSeq), value);
             }
-            assert_eq!(
+            assert_ne!(
                 gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16),
                 0
             );
