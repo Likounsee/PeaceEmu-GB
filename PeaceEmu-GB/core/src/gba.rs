@@ -1278,7 +1278,7 @@ mod dma_execution_tests {
             assert!(gba.receive_uart_byte(byte, false));
         }
         let status = gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq);
-        assert_ne!(status & 0x0010, 0, "RX FIFO full shares the receive-ready status bit");
+        assert_eq!(status & 0x0020, 0, "RX FIFO must no longer report empty");
         assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0xa1);
         assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0xb2);
         assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0xc3);
