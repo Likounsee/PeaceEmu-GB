@@ -417,3 +417,28 @@ The host endpoint now preserves a slave's active/busy state across subsequent SI
 ### Save-state refinement: persistent multiplayer ID/error — 2026-12-04
 
 The host-driven SI/SD terminal levels remain external and are reset to disconnected defaults on restore. In contrast, the multiplayer player ID and communication-error flag are hardware-visible results of a completed transfer and are now persisted with the serial controller. The previous current layout is represented by SaveStateV9 and migrates with ID/error defaults; the older pre-receive-slot SaveStateV8 migration remains supported. A round-trip test completes a transfer as player 2 with the error flag set, saves/restores, verifies all four receive words and SIOMLT_SEND, confirms ID/error survive, and confirms external SI/SD return to disconnected defaults. Implementation commits: [1d6e827](https://github.com/Likounsee/PeaceEmu-GB/commit/1d6e827d4c8e93dc5b355db1e61b68cb9be4ab03), [cb0bafc](https://github.com/Likounsee/PeaceEmu-GB/commit/cb0bafcf0fc0a1aa0d2456473d30bf9e34707225), [70d6ab3](https://github.com/Likounsee/PeaceEmu-GB/commit/70d6ab3a8cc6912db99ae72b3f253629c5d8fdc7).
+
+
+## Phase 1 UART mode — hardware audit and implementation contract — 2026-12-04
+
+The UART path is still deliberately unsupported by the runtime. The current serial controller rejects SIOCNT mode 3 rather than incorrectly treating it as normal 8-bit serial. The next implementation must model UART as its own state machine and must not reuse the normal transfer-completion path.
+
+Hardware behavior established from the Nintendo AGB Programming Manual, Communication Functions §13.3 (pp. 142–145), cross-checked against GBATEK:
+- UART is selected when RCNT bit 15 is clear and SIOCNT bits 12–13 are both set. SIODATA8 is the shared 8-bit transmit/receive register; only its low byte is meaningful.
+- SIOCNT bits 0–1 select 9600, 38400, 57600 or 115200 baud. Bit 2 is CTS gating (transmit only while the peer's SC input is low); bit 3 selects even/odd parity.
+- Bits 4 and 5 are status, not ordinary control latches: send-full and receive-empty. Bit 6 is the communication error flag. Reading SIOCNT clears the error flag.
+- Bit 7 selects 7- or 8-bit data. Bit 8 enables 4-byte TX/RX FIFOs; bit 9 enables parity; bit 10 enables transmit; bit 11 enables receive; bit 14 enables the UART interrupt.
+- Without FIFO, a data-register write loads the TX shift register and a read accesses the RX shift register. With FIFO, SIODATA8 accesses 4-byte queues; the first queued TX byte can move into the shift register immediately.
+- With FIFO disabled, IRQ is requested on a completed send/receive or communication error. With FIFO enabled, IRQ is requested on TX FIFO becoming empty, RX FIFO becoming full, or communication error.
+- The error flag covers framing, parity and overrun errors. On receive error, the received shift-register byte is not committed to the receive data register/FIFO. Overrun occurs when a new frame completes while the non-FIFO RX register is still occupied, or while the RX FIFO is full.
+- Before leaving UART mode, software must disable both TX and RX. FIFO setup must enter UART mode with FIFO disabled first; disabling FIFO in UART mode resets its sequencer.
+
+Implementation constraints:
+1. Add separate UART TX/RX shift state and bounded four-byte FIFOs; preserve FIFO ordering and full/empty status exactly.
+2. Make status bits 4–6 read-only and implement read-to-clear for the error flag without clearing unrelated status/control bits.
+3. Implement 7/8-bit frames, optional parity, fixed start/stop framing, CTS gating, baud-rate cycle accounting and receive error handling. Do not invent peer data or complete a receive without actual host/link input.
+4. Keep host-provided line levels and connected-peer state outside save states. Persist UART hardware registers, FIFO contents/indices, shift progress and pending frame state in a new outer save-state version with explicit migration from the current serial-state layout.
+5. Define a frontend-independent byte/line endpoint for a future UART cable adapter. The GBA core owns UART framing/timing; the host adapter supplies incoming line transitions/bytes and observes outgoing frames. Do not add a process-global link manager to the core.
+6. Add tests for every status/control bit, FIFO full/empty transitions, FIFO reset sequence, 7/8-bit frames, parity success/failure, framing/overrun errors, CTS blocking, all four baud rates, IRQ modes, mode-switch restrictions, save-state round trips and legacy migration.
+
+References: [Nintendo AGB Programming Manual — Communication Functions, §13.3 UART (pp. 142–145)](https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf#page=142); [GBATEK — SIO UART mode](https://mgba-emu.github.io/gbatek/). The Nintendo manual is the primary behavioral reference; GBATEK is used as a secondary technical cross-check. This section records the hardware contract only; UART runtime support is not yet implemented.
