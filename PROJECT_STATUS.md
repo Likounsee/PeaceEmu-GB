@@ -267,3 +267,12 @@ The register access table in `core/src/iodev.rs` marks `BLDALPHA` (`0x04000052`)
 ## HALTCNT readback audit — 2026-12-04
 
 A register-map sweep found another write-only I/O location not covered by the generic halfword ranges: `HALTCNT` at byte address `0x04000301`. The adjacent `POSTFLG` byte at `0x04000300` is readable. Commit `8fbfa5f` adds the HALTCNT byte address to the SysBus write-only predicate and a regression test that distinguishes the two adjacent bytes. This targets byte reads; mixed-width accesses spanning POSTFLG/HALTCNT still require explicit hardware-rule verification before adding special behavior. CI is pending and no local test run was available.
+
+
+## Phase 1 follow-up — I/O read decoder — 2026-12-04
+
+The Rust CI failure on `8fbfa5f` was traced to an extra closing brace in the 32-bit SysBus I/O read branch, not to a platform-specific issue. Commit `866d5e8` corrected it; CI run [47289301170](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47289301170) passed the workspace check, full workspace tests and debugger-feature check on Ubuntu, macOS and Windows.
+
+Commit `34589ed` adds focused coverage distinguishing fully write-only 32-bit I/O words from mixed words and cleans up the 8/16/32-bit I/O read branch formatting. The POSTFLG/HALTCNT mixed-width behavior remains deliberately unresolved pending hardware documentation or test evidence. Its CI run is queued; local tests were not run.
+
+Phase 1 remains active; Phase 2 has not started. No open PRs or issues were present at this update. Do not raise the overall project estimate above 15% based solely on these narrow audit and validation corrections.
