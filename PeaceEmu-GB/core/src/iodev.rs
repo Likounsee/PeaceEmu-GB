@@ -74,6 +74,14 @@ impl SerialController {
             REG_SIODATA32_H if self.normal_mode() == 0x1000 => (self.data32 >> 16) as u16,
             REG_SIODATA8 if self.normal_mode() == 0 => self.data8 as u16,
             REG_SIOCNT => (self.control & Self::SIOCNT_WRITABLE_MASK) | 0x0004,
+            REG_RCNT if self.rcnt & 0xc000 == 0x8000 => {
+                let directions = (self.rcnt >> 4) & 0x0f;
+                let output_values = self.rcnt & 0x0f;
+                // Disconnected input pins use their internal pull-ups.
+                let input_high = !directions & 0x0f;
+                let pin_values = (output_values & directions) | input_high;
+                (self.rcnt & !0x000f) | pin_values
+            }
             REG_RCNT => self.rcnt & Self::RCNT_WRITABLE_MASK,
             REG_SIODATA32_L..=REG_SIOMULTI3 if self.normal_mode() == 0x2000 => 0xffff,
             REG_SIODATA32_L..=REG_SIOMULTI3 | REG_SIODATA8 => 0,
@@ -92,7 +100,12 @@ impl SerialController {
             REG_SIODATA8 if self.normal_mode() == 0 => self.data8 = value as u8,
             REG_SIOCNT => self.write_control(value, scheduler),
             REG_RCNT => {
-                self.rcnt = value & Self::RCNT_WRITABLE_MASK;
+                self.rcnt = if value & 0xc000 == 0x8000 {
+                    // GPIO mode: bit 14 must be zero.
+                    value & 0x81ff
+                } else {
+                    value & Self::RCNT_WRITABLE_MASK
+                };
                 self.abort_transfer(scheduler);
             }
             _ => {}
@@ -843,6 +856,23 @@ mod haltcnt_tests {
         io.scheduler.cancel_pending(EventType::SerialTransferComplete);
         io.write_16(0x0128, 0x5083);
         assert_eq!(io.scheduler.get_cycles_to_next_event(), 256);
+    }
+
+    #[test]
+    fn gpio_rcnt_reads_output_latches_and_pulled_up_input_pins() {
+        let mut io = test_io_devices();
+
+        io.write_16(0x0134, 0x80a0);
+        assert_eq!(io.read_16(0x0134), 0x80a5);
+
+        io.write_16(0x0134, 0x81fa);
+        assert_eq!(io.read_16(0x0134), 0x81ff);
+
+        // GPIO mode forces the reserved mode bit 14 low.
+        io.write_16(0x0134, 0xc1fa);
+        assert_eq!(io.read_16(0x0134) & 0xc000, 0xc000);
+        io.write_16(0x0134, 0x81fa);
+        assert_eq!(io.read_16(0x0134) & 0xc000, 0x8000);
     }
 
     #[test]
