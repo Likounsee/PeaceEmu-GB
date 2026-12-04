@@ -96,7 +96,7 @@ impl SerialController {
                 let directions = (self.rcnt >> 4) & 0x0f;
                 let output_values = self.rcnt & 0x0f;
                 // Disconnected input pins use their internal pull-ups.
-                let input_levels = self.gpio_external_inputs & 0x0f;
+                let input_levels = self.gpio_external_inputs as u16 & 0x0f;
                 let pin_values = (output_values & directions) | (input_levels & !directions & 0x0f);
                 (self.rcnt & !0x000f) | pin_values
             }
