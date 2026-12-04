@@ -254,3 +254,6 @@ The PPU write-only register audit found one omitted halfword: `BLDALPHA` at I/O 
 At the time of this update, the latest previously completed CI run is [47288028275](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47288028275), which passed on the PPU readback regression commit `3e856ba`. The new `BLDALPHA` commit requires its own CI run. No local test execution was available in this environment.
 
 Current branch remains `main`; no pull requests or issues are open. Phase 1 remains active; Phase 2 has not started. Overall project estimate remains 15% because this focused register correction does not change the larger compatibility and integration gates.
+
+
+The follow-up review also checked 32-bit accesses spanning readable and write-only registers. A word read at `0x04000050` contains readable `BLDCNT` in its lower half and write-only `BLDALPHA` in its upper half; it must not return the upper register's internal state. Commit `fedb9a0` makes this mixed word return zero and adds a regression test for the classification. The new code commit requires its own CI result; no local tests were run.
