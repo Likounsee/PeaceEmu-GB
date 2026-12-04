@@ -137,3 +137,10 @@ Regression tests cover the bit-5 enable predicate, IWRAM Thumb open-bus lane sel
 Bit 0 remains deliberately unresolved: GBATEK describes it as disabling both WRAM windows and includes an endrift note about swapping `0x00000000–0x01FFFFFF` with `0x02000000–0x03FFFFFF` while retaining BIOS protection. Those descriptions are not sufficiently precise to implement safely without a hardware-backed test. Bit 3 is documented as disabling the CGB boot ROM; its GBA relevance also remains unverified.
 
 References: [GBATEK — Internal Memory Control](https://mgba-emu.github.io/gbatek/#gba-system-control), [GBATEK archived technical notes](https://archive.ph/Ws1cO).
+
+
+## End-to-end validation added — 2026-12-04
+
+Commit `02965a7` adds `disabled_ewram_routes_cpu_and_dma_accesses_to_iwram_backing` to the real `GameBoyAdvance` test fixture. It verifies that, with extended WRAM control bit 5 clear, CPU byte/halfword/word stores and loads through the EWRAM window reach the IWRAM backing bytes; the mapping wraps at the 32 KiB IWRAM boundary throughout the EWRAM page; DMA stores and loads use the same mapping; and physical EWRAM contents remain unchanged. Re-enabling bit 5 restores access to the independent EWRAM backing store. This closes the previous gap where only helper predicates and timing tables were tested. It does not validate the unresolved bit-0 remap/disable behavior or establish real-hardware fidelity for undocumented WRAM control bits.
+
+Validation status for this test: GitHub Actions run [47286553511](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47286553511) was started for Ubuntu, macOS and Windows. All three jobs were still in progress at the time this note was written; do not treat the test as passing until the run completes.
