@@ -62,6 +62,38 @@ struct SaveState {
     serial: SerialController,
 }
 
+// Exact save-state layout before player ID/error status became persistent.
+#[derive(Serialize, Deserialize)]
+struct SerialControllerV9 {
+    data32: u32,
+    data8: u8,
+    multi_send: u16,
+    multi_data: [u16; 4],
+    control: u16,
+    rcnt: u16,
+    transfer_active: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SaveStateV9 {
+    scheduler: Scheduler,
+    io_devs: IoDevices,
+    cartridge: Cartridge,
+    ewram: Box<[u8]>,
+    iwram: Box<[u8]>,
+    interrupt_flags: u16,
+    cpu_state: arm7tdmi::SavedCpuState,
+    backup_save_snapshot: Option<Vec<u8>>,
+    cpu_open_bus_latch: CpuOpenBusLatch,
+    iwram_open_bus: u32,
+    dma_bus_values: [u32; 4],
+    dma_shared_bus_value: u32,
+    dma_start_pc: Option<u32>,
+    extended_waitcnt: u32,
+    green_swap: bool,
+    serial: SerialControllerV9,
+}
+
 // Exact save-state layout before the multiplayer receive-slot extension.
 #[derive(Serialize, Deserialize)]
 struct SerialControllerV8 {
@@ -204,6 +236,37 @@ struct LegacySaveState {
     iwram: Box<[u8]>,
     interrupt_flags: u16,
     cpu_state: arm7tdmi::SavedCpuState,
+}
+
+impl From<SaveStateV9> for SaveState {
+    fn from(p: SaveStateV9) -> Self {
+        Self {
+            scheduler: p.scheduler,
+            io_devs: p.io_devs,
+            cartridge: p.cartridge,
+            ewram: p.ewram,
+            iwram: p.iwram,
+            interrupt_flags: p.interrupt_flags,
+            cpu_state: p.cpu_state,
+            backup_save_snapshot: p.backup_save_snapshot,
+            cpu_open_bus_latch: p.cpu_open_bus_latch,
+            iwram_open_bus: p.iwram_open_bus,
+            dma_bus_values: p.dma_bus_values,
+            dma_shared_bus_value: p.dma_shared_bus_value,
+            dma_start_pc: p.dma_start_pc,
+            extended_waitcnt: p.extended_waitcnt,
+            green_swap: p.green_swap,
+            serial: SerialController::from_v9_state(
+                p.serial.data32,
+                p.serial.data8,
+                p.serial.multi_send,
+                p.serial.multi_data,
+                p.serial.control,
+                p.serial.rcnt,
+                p.serial.transfer_active,
+            ),
+        }
+    }
 }
 
 impl From<SaveStateV8> for SaveState {
@@ -448,6 +511,7 @@ fn decode_save_state(
             "trailing bytes in save state",
         )),
         Err(current_error) => {
+            decode_previous!(SaveStateV9);
             decode_previous!(SaveStateV8);
             decode_previous!(SaveStateV7);
             decode_previous!(SaveStateV6);
