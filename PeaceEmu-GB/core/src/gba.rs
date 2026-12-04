@@ -1385,6 +1385,24 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn uart_fifo_and_pending_receive_data_survive_save_state() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x4d00, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x12, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x34, MemoryAccess::NonSeq);
+        assert!(!gba.receive_uart_byte(0x56, false));
+        let state = gba.save_state().expect("UART save state should encode");
+
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0x12));
+        assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0x56);
+        gba.restore_state(&state).expect("UART save state should restore");
+
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0x12));
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0x34));
+        assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0x56);
+    }
+
+    #[test]
     fn normal_serial_transfer_completes_after_512_cycles_and_raises_irq() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_012a, 0x005a, MemoryAccess::NonSeq);
