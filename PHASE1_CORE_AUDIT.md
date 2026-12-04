@@ -216,4 +216,4 @@ Commit `d077803` excludes this gap from mapped I/O reads. Commit `315ac7b` adds 
 
 Hardware basis: [GBATEK — Reading from Unused or Write-Only I/O Ports](https://mgba-emu.github.io/gbatek/#gba-unpredictable-things), which describes open-bus behavior for wholly unused 32-bit I/O fragments.
 
-This is one confirmed gap only. Other reserved holes inside the I/O aperture still need a systematic register-map audit; do not infer that the entire 1 KiB aperture is populated. The new commits have not yet received a confirmed CI run, and no local test execution was available.
+This is one confirmed gap only. Other reserved holes inside the I/O aperture still need a systematic register-map audit; do not infer that the entire 1 KiB aperture is populated. CI run [47291200313](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47291200313) is currently in progress for the code changes: Ubuntu has completed workspace check and is running workspace tests; Windows is still checking out the repository; macOS is preparing the Cargo cache. No local test execution was available.
