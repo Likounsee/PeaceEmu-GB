@@ -1659,6 +1659,23 @@ mod haltcnt_tests {
     }
 
     #[test]
+    fn joybus_type_status_request_returns_device_type_and_status_without_completion_irq() {
+        let mut io = test_io_devices();
+        io.write_16(0x0134, 0xc000);
+        io.write_16(0x0140, 0x0020);
+        io.write_16(0x0158, 0x0030);
+
+        let (response, len, request_irq) =
+            io.joybus_execute_host_command(0x00, [0; 4]).unwrap();
+
+        assert_eq!(len, 3);
+        assert_eq!(&response[..len], &[0x00, 0x04, 0x30]);
+        assert!(!request_irq);
+        assert_eq!(io.read_16(0x0140), 0x0020);
+        assert_eq!(io.read_16(0x0158), 0x0030);
+    }
+
+    #[test]
     fn joybus_host_commands_update_registers_and_gate_irq_with_control_bit_five() {
         let mut io = test_io_devices();
         io.write_16(0x0134, 0xc000);
