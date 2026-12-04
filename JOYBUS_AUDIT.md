@@ -2,8 +2,8 @@
 
 **Snapshot:** 2026-12-04  
 **Branch:** `main`  
-**Audited code head:** `2e8b149dcd5bf3786138a0533f45f307b2d809c1`  
-**Audit documentation commit:** `3113fcb7b58b94528461af57cfad176f12df92fe`
+**Implementation head:** `3cc20f7dceb4e8f6c1b263c4e5017992d5fa540b`  
+**Validation:** CI run [47443607551](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47443607551), Ubuntu/macOS/Windows all green; 302 core tests passed on Ubuntu.
 
 ## Current repository state
 
@@ -68,7 +68,7 @@ The first JOYBUS controller layer is now present on `main`:
 - Host-facing `GameBoyAdvance::joybus_execute_host_command` accepts commands 0xFF, 0x00, 0x15 and 0x14 and returns the command response bytes. The host remains responsible for electrical timing and MSB-first framing; this API does not claim cycle-accurate serial signaling.
 - Word reads of JOY_RECV clear JOYSTAT bit 3; word writes of JOY_TRANS set JOYSTAT bit 1. Halfword accesses do not trigger those word-only side effects.
 - The current save-state format now includes JOYBUS state. SaveStateV10/SerialControllerV10 preserve the exact immediately previous wire layout and migrate old saves with default JOYBUS registers. Earlier V9/V8 and older migrations remain in the decoder.
-- Regression tests cover mode gating, W1C completion flags, data registers, all four host commands, IRQ gating, word-only status effects, current save-state round trips and V10 migration.
+- Regression tests cover mode gating, W1C completion flags, data registers, all four host commands, IRQ gating, word-only status effects, current save-state round trips and V10 migration. CI run [47443607551](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47443607551) passed workspace check, all workspace tests and debugger-feature check on Ubuntu, macOS and Windows (302 core tests passed on Ubuntu).
 
 This is a **first functional host-assisted JOYBUS foundation**, not a complete GameCube link implementation. Remaining work includes validating exact response framing/byte order against hardware-backed traces, protocol edge cases and reset semantics, full register masks, and host-side integration/testing with a real peer. The controller does not model cable line transitions, bit-level timing, or command timeouts.
 
