@@ -1396,6 +1396,7 @@ mod tests {
     fn blend_alpha_remains_readable_while_bldy_is_write_only() {
         assert!(!io_register_is_write_only(0x0400_0050)); // BLDCNT
         assert!(!io_register_is_write_only(0x0400_0052)); // BLDALPHA
+        assert!(!io_register_is_write_only(0x0400_004c)); // MOSAIC readback
         assert!(io_register_is_write_only(0x0400_0054)); // BLDY
     }
 
@@ -1723,6 +1724,9 @@ mod tests {
             0x0400_0000, // mapped I/O
             0x0400_03ff,
             0x0400_0800, // undocumented mirrored I/O register
+            0x0400_0142, // documented zero-read slot
+            0x0400_015a, // documented zero-read slot
+            0x0400_0206, // documented zero-read slot
             0x0401_0800,
             0x04ff_0803,
         ] {
@@ -1739,7 +1743,6 @@ mod tests {
             0x0400_0138, // unused after RCNT/IR
             0x0400_0144, // unused after zero-read JOYCNT neighbor
             0x0400_015c, // unused after zero-read JOYSTAT neighbor
-            0x0400_020a, // unused after IME
             0x0400_020a, // unused after IME
             0x0400_0302, // unused after POSTFLG/HALTCNT
             0x0400_0400, // outside the I/O aperture
