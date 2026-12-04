@@ -261,6 +261,22 @@ impl SerialController {
         self.normal_mode() == 0x2000 && self.transfer_active
     }
 
+    /// Mark a slave endpoint busy after the host link adapter observes the
+    /// parent's start condition. Slaves cannot set their own Start/Busy bit.
+    pub(crate) fn begin_multiplayer_transfer_from_link(&mut self) -> bool {
+        if self.normal_mode() != 0x2000
+            || !self.multiplayer_si_terminal
+            || self.transfer_active
+        {
+            return false;
+        }
+
+        self.multi_data = [u16::MAX; 4];
+        self.multiplayer_error = false;
+        self.transfer_active = true;
+        true
+    }
+
     /// Complete a host-synchronized multiplayer transfer. The host supplies
     /// the received word for each player; the local slot is always the value
     /// transmitted by this console.
