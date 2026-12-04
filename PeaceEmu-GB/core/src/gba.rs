@@ -1261,16 +1261,14 @@ mod dma_execution_tests {
     #[test]
     fn multiplayer_registers_survive_save_state_round_trip() {
         let mut gba = test_gba();
-        gba.sysbus.store_16(0x0400_0128, 0x2000, MemoryAccess::NonSeq);
+        gba.set_multiplayer_link_status(false, true, None);
         gba.sysbus.store_16(0x0400_012a, 0xbeef, MemoryAccess::NonSeq);
-        for (addr, value) in [
-            (0x0400_0120, 0x1111),
-            (0x0400_0122, 0x2222),
-            (0x0400_0124, 0x3333),
-            (0x0400_0126, 0x4444),
-        ] {
-            gba.sysbus.store_16(addr, value, MemoryAccess::NonSeq);
-        }
+        gba.sysbus.store_16(0x0400_0128, 0x6080, MemoryAccess::NonSeq);
+        assert!(gba.complete_multiplayer_transfer(
+            [0x1111, 0x2222, 0x3333, 0x4444],
+            2,
+            true,
+        ));
 
         let state = gba.save_state().expect("save state should encode");
         gba.sysbus.store_16(0x0400_012a, 0, MemoryAccess::NonSeq);
@@ -1282,8 +1280,14 @@ mod dma_execution_tests {
         assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0xbeef);
         assert_eq!(gba.sysbus.load_16(0x0400_0120, MemoryAccess::NonSeq), 0x1111);
         assert_eq!(gba.sysbus.load_16(0x0400_0122, MemoryAccess::NonSeq), 0x2222);
-        assert_eq!(gba.sysbus.load_16(0x0400_0124, MemoryAccess::NonSeq), 0x3333);
+        assert_eq!(gba.sysbus.load_16(0x0400_0124, MemoryAccess::NonSeq), 0xbeef);
         assert_eq!(gba.sysbus.load_16(0x0400_0126, MemoryAccess::NonSeq), 0x4444);
+        // Link electrical state is host-owned and resets to disconnected,
+        // but the completed player ID and communication error remain saved.
+        assert_eq!(
+            gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x007c,
+            0x0064
+        );
     }
 
     #[test]
@@ -3047,6 +3051,55 @@ mod dma_execution_tests {
         assert_eq!(migrated.dma_bus_values, decoded.dma_bus_values);
         assert_eq!(migrated.dma_shared_bus_value, 0);
         assert_eq!(migrated.dma_start_pc, None);
+    }
+
+    #[test]
+    fn previous_multiplayer_save_state_v9_migrates_player_status_defaults() {
+        let gba = test_gba_with_sram(None);
+        let current = gba.save_state().expect("save state should encode");
+        let decoded = decode_save_state(&current).expect("current save state should decode");
+        let legacy_serial = SerialControllerV9 {
+            data32: 0x1234_5678,
+            data8: 0x9a,
+            multi_send: 0xbcde,
+            multi_data: [0x1111, 0x2222, 0x3333, 0x4444],
+            control: 0x6080,
+            rcnt: 0,
+            transfer_active: true,
+        };
+        let previous = SaveStateV9 {
+            scheduler: decoded.scheduler.clone(),
+            io_devs: decoded.io_devs.clone(),
+            cartridge: decoded.cartridge.clone(),
+            ewram: decoded.ewram.clone(),
+            iwram: decoded.iwram.clone(),
+            interrupt_flags: decoded.interrupt_flags,
+            cpu_state: decoded.cpu_state.clone(),
+            backup_save_snapshot: decoded.backup_save_snapshot.clone(),
+            cpu_open_bus_latch: decoded.cpu_open_bus_latch,
+            iwram_open_bus: decoded.iwram_open_bus,
+            dma_bus_values: decoded.dma_bus_values,
+            dma_shared_bus_value: decoded.dma_shared_bus_value,
+            dma_start_pc: decoded.dma_start_pc,
+            extended_waitcnt: decoded.extended_waitcnt,
+            green_swap: decoded.green_swap,
+            serial: legacy_serial,
+        };
+        let bytes = bincode::serde::encode_to_vec(&previous, CONFIG)
+            .expect("previous save-state layout should encode");
+        let migrated = decode_save_state(&bytes)
+            .expect("previous save-state layout should migrate");
+
+        let expected = SerialController::from_v9_state(
+            0x1234_5678,
+            0x9a,
+            0xbcde,
+            [0x1111, 0x2222, 0x3333, 0x4444],
+            0x6080,
+            0,
+            true,
+        );
+        assert_eq!(migrated.serial.snapshot(), expected.snapshot());
     }
 
     #[test]
