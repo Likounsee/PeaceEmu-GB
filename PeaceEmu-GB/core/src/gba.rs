@@ -1138,6 +1138,34 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn multiplayer_registers_survive_save_state_round_trip() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x2000, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0xbeef, MemoryAccess::NonSeq);
+        for (addr, value) in [
+            (0x0400_0120, 0x1111),
+            (0x0400_0122, 0x2222),
+            (0x0400_0124, 0x3333),
+            (0x0400_0126, 0x4444),
+        ] {
+            gba.sysbus.store_16(addr, value, MemoryAccess::NonSeq);
+        }
+
+        let state = gba.save_state().expect("save state should encode");
+        gba.sysbus.store_16(0x0400_012a, 0, MemoryAccess::NonSeq);
+        for addr in [0x0400_0120, 0x0400_0122, 0x0400_0124, 0x0400_0126] {
+            gba.sysbus.store_16(addr, 0, MemoryAccess::NonSeq);
+        }
+        gba.restore_state(&state).expect("save state should restore");
+
+        assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0xbeef);
+        assert_eq!(gba.sysbus.load_16(0x0400_0120, MemoryAccess::NonSeq), 0x1111);
+        assert_eq!(gba.sysbus.load_16(0x0400_0122, MemoryAccess::NonSeq), 0x2222);
+        assert_eq!(gba.sysbus.load_16(0x0400_0124, MemoryAccess::NonSeq), 0x3333);
+        assert_eq!(gba.sysbus.load_16(0x0400_0126, MemoryAccess::NonSeq), 0x4444);
+    }
+
+    #[test]
     fn gpio_external_inputs_reset_to_pulled_high_after_save_state_restore() {
         let mut gba = test_gba();
         // GPIO mode, SI falling-edge IRQ enabled, all four pins configured as inputs.
