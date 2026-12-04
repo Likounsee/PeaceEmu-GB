@@ -29,6 +29,14 @@ This is an estimate against the goal of a reliable, integrated, release-ready Pe
 
 **Current stage: Phase 1 — GBA core audit and hardware hardening.** The audit is not complete. Phase 2 (stabilizing the PeaceEmu integration boundary and connecting the backend to the frontend) must wait until the core's critical correctness and compatibility gates are sufficiently covered.
 
+### Latest checkpoint — 2026-12-04
+
+- UART follow-up fixes are validated by CI run [47439836430](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47439836430) on commit `2e8b149`: workspace check, workspace tests, and debugger-feature check passed on Ubuntu, Windows, and macOS.
+- The current `main` head is a documentation-only JOYBUS audit commit. No JOYBUS runtime code has been implemented yet.
+- `JOYBUS_AUDIT.md` records the register/command contract and confirms JOYCNT IRQ-enable bit 5 against both Nintendo's 2001 and 2005 programming manuals. Secondary GBATEK mirrors disagree on bit 6; the implementation will follow the Nintendo manuals and retain regression tests for IRQ gating.
+- Phase 1 remains active. Phase 2 has not started. No open pull requests or issues were present at this checkpoint.
+
+
 Latest work on `main`:
 - Routed reads outside the 1 KiB GBA I/O register aperture through the CPU's existing unused-memory/open-bus path instead of the generic zero fallback.
 - Added support for the 64 KiB-mirrored `0x04000800` extended WRAM register, including EWRAM wait-state timing, save-state migration, and bit-5 mapping: disabling 256 KiB EWRAM now mirrors the 32 KiB IWRAM backing store with IWRAM timing. Bit-0 WRAM disable/remap and bit-3 CGB boot-ROM behavior remain unresolved; mGBA debug-port registers remain preserved.
