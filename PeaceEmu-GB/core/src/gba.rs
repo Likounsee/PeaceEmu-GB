@@ -1246,6 +1246,31 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn documented_unused_io_registers_use_cpu_open_bus() {
+        let mut gba = test_gba();
+        let prefetched = gba.cpu.get_prefetched_opcode();
+        let unused_registers = [
+            0x0400_00a8, 0x0400_00e0, 0x0400_0110, 0x0400_012c,
+            0x0400_0138, 0x0400_0142, 0x0400_015a, 0x0400_0206,
+            0x0400_020a, 0x0400_0302,
+        ];
+
+        for addr in unused_registers {
+            assert_eq!(
+                gba.sysbus.load_16(addr, MemoryAccess::NonSeq),
+                prefetched as u16,
+                "unused I/O halfword {addr:#010x} must expose open bus"
+            );
+        }
+
+        // Reads of the adjacent implemented registers must remain functional.
+        assert_eq!(gba.sysbus.load_16(0x0400_010e, MemoryAccess::NonSeq), 0);
+        assert_eq!(gba.sysbus.load_16(0x0400_0130, MemoryAccess::NonSeq), 0x03ff);
+        assert_eq!(gba.sysbus.load_16(0x0400_0208, MemoryAccess::NonSeq), 0);
+        assert_eq!(gba.sysbus.load_8(0x0400_0300, MemoryAccess::NonSeq), 0);
+    }
+
+    #[test]
     fn wave_ram_sysbus_access_targets_the_bank_not_currently_played() {
         let mut gba = test_gba();
         const SOUNDCNT_X: u32 = 0x0400_0084;
