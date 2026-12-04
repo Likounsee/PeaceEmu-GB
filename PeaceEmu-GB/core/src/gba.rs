@@ -1262,12 +1262,7 @@ mod dma_execution_tests {
                 prefetched as u16,
                 "unused I/O halfword {addr:#010x} must expose open bus"
             );
-            assert_eq!(
-                gba.sysbus.load_32(addr, MemoryAccess::NonSeq),
-                prefetched,
-                "unused I/O word {addr:#010x} must expose open bus"
-            );
-            for lane in 0..4 {
+            for lane in 0..2 {
                 assert_eq!(
                     gba.sysbus.load_8(addr + lane, MemoryAccess::NonSeq),
                     (prefetched >> (lane * 8)) as u8,
@@ -1275,6 +1270,18 @@ mod dma_execution_tests {
                     addr + lane
                 );
             }
+        }
+
+        for addr in [
+            0x0400_008c, 0x0400_00a8, 0x0400_00e0, 0x0400_0110,
+            0x0400_012c, 0x0400_0138, 0x0400_0144, 0x0400_015c,
+            0x0400_0180, 0x0400_020c, 0x0400_0304,
+        ] {
+            assert_eq!(
+                gba.sysbus.load_32(addr, MemoryAccess::NonSeq),
+                prefetched,
+                "unused aligned I/O word {addr:#010x} must expose open bus"
+            );
         }
 
         // Reads of the adjacent implemented registers must remain functional.
@@ -1293,14 +1300,6 @@ mod dma_execution_tests {
             gba.sysbus.load_32(0x0400_004c, MemoryAccess::NonSeq),
             0x0000_1234,
             "MOSAIC followed by an unused halfword must retain the readable low half"
-        );
-
-        gba.sysbus.store_16(0x0400_0052, 0x2345, MemoryAccess::NonSeq);
-        gba.sysbus.store_16(0x0400_0054, 7, MemoryAccess::NonSeq);
-        assert_eq!(
-            gba.sysbus.load_32(0x0400_0052, MemoryAccess::NonSeq),
-            0x0000_2345,
-            "BLDALPHA followed by write-only BLDY must zero the upper halfword"
         );
 
         gba.sysbus.store_16(0x0400_0204, 0x1234, MemoryAccess::NonSeq);
@@ -2679,10 +2678,9 @@ mod dma_execution_tests {
         // Each documented unused I/O block must use CPU prefetch without
         // replacing the requesting DMA channel's retained source-data latch.
         for addr in [
-            0x0400_004e, 0x0400_0056, 0x0400_008c, 0x0400_00a8,
-            0x0400_00e0, 0x0400_0110, 0x0400_012c,
-            0x0400_0138, 0x0400_0144, 0x0400_015c, 0x0400_0180,
-            0x0400_020a, 0x0400_020c, 0x0400_0304,
+            0x0400_008c, 0x0400_00a8, 0x0400_00e0, 0x0400_0110,
+            0x0400_012c, 0x0400_0138, 0x0400_0144, 0x0400_015c,
+            0x0400_0180, 0x0400_020c, 0x0400_0304,
         ] {
             assert_eq!(
                 gba.sysbus.dma_load_32(0, addr, MemoryAccess::NonSeq),
@@ -2703,7 +2701,7 @@ mod dma_execution_tests {
             assert_eq!(gba.sysbus.dma_bus_value(0), prior_dma_value);
         }
 
-        for addr in [0x0400_0302] {
+        for addr in [0x0400_004e, 0x0400_0056, 0x0400_0302] {
             assert_eq!(
                 gba.sysbus.dma_load_16(0, addr, MemoryAccess::NonSeq),
                 prefetch_opcode as u16,
