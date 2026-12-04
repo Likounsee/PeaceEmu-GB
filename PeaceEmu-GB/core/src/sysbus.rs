@@ -163,14 +163,14 @@ fn dma_control_read_mask(channel_id: usize) -> u16 {
 #[inline]
 fn io_register_is_write_only(addr: Addr) -> bool {
     matches!(
-        addr & 0x00ff_ffff,
-        0x0400_0010..=0x0400_003f
+        addr & 0xffff,
+        0x0010..=0x003f
     ) || matches!(
-        addr & 0x00ff_ffff,
-        0x0400_0040..=0x0400_0046
-            | 0x0400_004c
-            | 0x0400_0054
-            | 0x0400_00a0..=0x0400_00a7
+        addr & 0xffff,
+        0x0040..=0x0046
+            | 0x004c
+            | 0x0054
+            | 0x00a0..=0x00a7
     )
 }
 
@@ -180,14 +180,14 @@ fn io_register_is_write_only(addr: Addr) -> bool {
 #[inline]
 fn io_word_is_write_only(addr: Addr) -> bool {
     matches!(
-        addr & 0x00ff_ffff & !3,
-        0x0400_0010..=0x0400_003c
-            | 0x0400_0040
-            | 0x0400_0044
-            | 0x0400_004c
-            | 0x0400_0054
-            | 0x0400_00a0
-            | 0x0400_00a4
+        addr & 0xffff & !3,
+        0x0010..=0x003c
+            | 0x0040
+            | 0x0044
+            | 0x004c
+            | 0x0054
+            | 0x00a0
+            | 0x00a4
     )
 }
 
