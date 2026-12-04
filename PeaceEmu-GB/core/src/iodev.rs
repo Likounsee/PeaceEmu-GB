@@ -243,10 +243,18 @@ impl SerialController {
         self.control = value & Self::SIOCNT_WRITABLE_MASK;
         if self.control & 0x3000 != 0x3000 { self.control |= 0x0004; }
 
+        if previous_mode == 0x3000 && self.control & 0x3000 != 0x3000 {
+            self.uart_tx_in_flight = false;
+            self.uart_tx_full = false;
+            self.uart_rx_ready = false;
+        }
+
         if self.control & 0x3000 == 0x3000 && self.rcnt & 0x8000 == 0 {
             // Enter UART mode with FIFO disabled before enabling its sequencer.
             if previous_mode != 0x3000 && value & 0x0100 != 0 { self.control &= !0x0100; }
             if self.control & 0x0100 == 0 { self.uart_tx_fifo = [0; 4]; self.uart_tx_len = 0; self.uart_rx_fifo = [0; 4]; self.uart_rx_len = 0; }
+            if self.control & 0x0400 == 0 { self.uart_tx_in_flight = false; self.uart_tx_full = false; }
+            if self.control & 0x0800 == 0 { self.uart_rx_ready = false; self.uart_rx_len = 0; }
             self.control &= !0x0080;
             return;
         }
