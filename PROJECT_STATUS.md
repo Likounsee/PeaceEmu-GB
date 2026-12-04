@@ -245,3 +245,12 @@ Workflow: https://github.com/Likounsee/PeaceEmu-GB/actions
 7. Complete dependency-license review and release packaging.
 
 Update this document whenever repository structure, implementation status or integration progress materially changes.
+
+
+## Follow-up audit — 2026-12-04
+
+The PPU write-only register audit found one omitted halfword: `BLDALPHA` at I/O offset `0x0052` is documented write-only, but was absent from `io_register_is_write_only`. Commit `9c66763` adds it to the CPU open-bus decode and adds a focused regression test that also verifies the adjacent `BLDCNT` register at `0x0050` remains readable and `BLDY` at `0x0054` remains write-only. This is a narrow correction to the Phase 1 I/O audit, not a Phase 1 completion claim.
+
+At the time of this update, the latest previously completed CI run is [47288028275](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47288028275), which passed on the PPU readback regression commit `3e856ba`. The new `BLDALPHA` commit requires its own CI run. No local test execution was available in this environment.
+
+Current branch remains `main`; no pull requests or issues are open. Phase 1 remains active; Phase 2 has not started. Overall project estimate remains 15% because this focused register correction does not change the larger compatibility and integration gates.
