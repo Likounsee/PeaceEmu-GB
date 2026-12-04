@@ -395,3 +395,8 @@ Multiplayer, UART and JOYBUS remain unimplemented; GPIO still needs full externa
 Added an end-to-end regression test proving that GPIO RCNT mode and IRQ configuration survive save/load while host-provided external pin levels reset to disconnected pull-up defaults. The test exercises the public GameBoyAdvance and SysBus interfaces rather than private controller fields. Code commit: b0166d4.
 
 The preceding GPIO implementation commit d55e9b0 passed the complete CI matrix on Ubuntu, macOS and Windows (workspace check, tests and debugger-feature check). The new regression test still requires CI validation. No local Cargo run was available. Phase 1 remains in progress; multiplayer, UART, JOYBUS and peer/link exchange remain outstanding. Phase 2 has not started. The conservative overall project estimate remains 15%.
+
+
+## Latest Phase 1 SIO correction — 2026-12-04
+
+Fixed incomplete I/O dispatch for the multiplayer serial data window: SIOMULTI2 and SIOMULTI3 (0x124/0x126) now reach SerialController along with SIOMULTI0/1. Added a regression test for all four receive slots in multiplayer mode without connected peers. Commits: dd3c6e7 and a81badd. This is register-window coverage, not a complete multiplayer transfer implementation. CI validation is pending and no local Cargo run was available. Phase 1 remains active; Phase 2 remains unstarted. Overall project estimate stays at 15%.
