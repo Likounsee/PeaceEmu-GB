@@ -737,6 +737,18 @@ impl IoDevices {
         }
     }
 
+    pub(crate) fn joybus_read_receive_word(&mut self) -> Option<u32> {
+        self.serial.joybus_read_receive_word()
+    }
+
+    pub(crate) fn joybus_write_transmit_word(&mut self, value: u32) -> bool {
+        self.serial.joybus_write_transmit_word(value)
+    }
+
+    pub(crate) fn joybus_execute_host_command(&mut self, command: u8, payload: [u8; 4]) -> Option<([u8; 5], usize, bool)> {
+        self.serial.joybus_execute_host_command(command, payload)
+    }
+
     /// Feed external SIO pin levels from a link peripheral or host adapter.
     pub fn set_serial_gpio_inputs(&mut self, input_levels: u8) {
         if self.serial.set_gpio_inputs(input_levels) {
@@ -824,7 +836,7 @@ impl BusIO for IoDevices {
             REG_POSTFLG => io.post_boot_flag as u16,
             REG_HALTCNT => 0,
             REG_SIODATA32_L..=REG_SIOMULTI3 | REG_SIOCNT | REG_SIODATA8 => io.serial.read_register(io_addr),
-            REG_RCNT => io.serial.read_register(io_addr),
+            REG_RCNT | REG_JOYCNT | REG_JOY_RECV | (REG_JOY_RECV + 2) | REG_JOY_TRANS | (REG_JOY_TRANS + 2) | REG_JOYSTAT => io.serial.read_register(io_addr),
             REG_KEYINPUT => io.keyinput & 0x03ff,
             REG_KEYCNT => io.keycnt,
 
@@ -1024,7 +1036,7 @@ impl BusIO for IoDevices {
                 (*io.sysbus_ptr).on_extended_waitcnt_written(io.extended_waitcnt);
             }
 
-            REG_SIODATA32_L..=REG_SIOMULTI3 | REG_SIOCNT | REG_SIODATA8 | REG_RCNT => {
+            REG_SIODATA32_L..=REG_SIOMULTI3 | REG_SIOCNT | REG_SIODATA8 | REG_RCNT | REG_JOYCNT | REG_JOY_RECV | (REG_JOY_RECV + 2) | REG_JOY_TRANS | (REG_JOY_TRANS + 2) | REG_JOYSTAT => {
                 io.serial.write_register(io_addr, value, &mut io.scheduler)
             }
 
