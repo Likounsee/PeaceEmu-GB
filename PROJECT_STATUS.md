@@ -325,3 +325,13 @@ Phase 1 remains active; Phase 2 has not started. The overall estimate remains 15
 The final register-map refinement added the video/sound holes `0x4E–0x4F`, `0x56–0x5F`, and `0x8C–0x8F`, while keeping mGBA's explicit zero-return slots `0x136`, `0x142`, `0x15A` and `0x206` mapped. The reserved I/O tail byte `0x3FF` is no longer treated as mapped by the DMA classifier. CPU and DMA tests cover the updated cases.
 
 CI run [47292782958](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47292782958) failed due to a duplicate test function declaration (E0428), not a runtime assertion. The duplicate was removed in commit [d295560](https://github.com/Likounsee/PeaceEmu-GB/commit/d295560a5f4df417f3308ab4d4d952682dda5482). Follow-up CI [47292957786](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47292957786) is pending. No local tests were run; Phase 1 remains active and Phase 2 has not started.
+
+
+
+## Phase 1 checkpoint — I/O decoder and next hardware gaps — 2026-12-04
+
+The I/O decoder now aligns reads according to access width: byte/halfword accesses use their containing halfword, while word reads use the lower halfword of the aligned word. This fixes unaligned cases such as a halfword read at `0xA7` and word reads at `0x0206`, and preserves correct prefetch lane selection for open-bus CPU/DMA accesses. The zero-return exceptions `0x136`, `0x142`, `0x15A` and `0x206` remain distinct from true open-bus gaps.
+
+CI runs [47292957786](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47292957786) and [47293227915](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47293227915) exposed stale test expectations for unaligned bus accesses; those were corrected in the latest commits. In [47293340320](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47293340320), Ubuntu has passed workspace check, tests and debugger-feature check; macOS workspace check passed and tests are running; Windows is still pending. No local tests were run.
+
+The register audit also confirms two remaining Phase 1 gaps: `REG_GREENSWAP` is only declared and is not connected to GPU state/pixel output; the SIO/serial register block has no serial device or transfer implementation. Phase 1 remains active; Phase 2 has not started; overall estimate remains 15%.
