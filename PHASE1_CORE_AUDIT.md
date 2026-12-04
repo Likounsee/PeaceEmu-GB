@@ -367,3 +367,12 @@ The test is committed in b0166d4. CI validation is pending for the new test comm
 The multiplayer receive-register aperture is now fully routed through SerialController. The existing dispatch previously included only the normal 32-bit lower/upper addresses (0x120/0x122), so the additional multiplayer slots at 0x124/0x126 fell through to the generic unimplemented-I/O path even though the controller already had a multiplayer-mode read branch for the full 0x120–0x126 range. Read and write dispatch now cover the contiguous SIOMULTI0–3 window, and a regression test checks all four slots in multiplayer mode with no connected peers.
 
 Commits: dd3c6e7 (dispatch correction), a81badd (regression test). This fixes register routing only; it does not claim multiplayer transfer, player-ID, or link-peer behavior is implemented. CI is pending; no local Cargo run was available.
+
+
+## Phase 1 multiplayer SIOCNT terminal status — 2026-12-04
+
+The multiplayer-mode SIOCNT read path now treats SI-Terminal (bit 2) and SD-Terminal (bit 3) as read-only electrical status rather than exposing bit 3 as a writable control latch. With no attached cable/link endpoint, both disconnected input pins are modeled pulled high; the unit therefore reads SI=1 (slave-side indication) and SD=1 (idle/ready line). Writes attempting to clear either status bit do not change the readback. The read-only multiplayer ID/error fields remain zero until a transfer/link implementation supplies meaningful values.
+
+Regression test: `multiplayer_si_and_sd_terminal_bits_are_read_only_pulled_up_status`. Implementation commit: [d89ad14](https://github.com/Likounsee/PeaceEmu-GB/commit/d89ad140c8feb730ace731657b24a409ffcaa82f).
+
+Evidence: [GBATEK multiplayer SIOCNT definition](https://mgba-emu.github.io/gbatek/#sio-multi-player-mode) and Nintendo AGB Programming Manual, Communication Functions, pp. 139–140. This is only the disconnected pin-status baseline; multiplayer word shifting, player-ID assignment, peer synchronization, and completion behavior remain unimplemented. CI for this code commit has not yet been confirmed.
