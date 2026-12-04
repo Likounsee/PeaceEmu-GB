@@ -2815,6 +2815,53 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn previous_multiplayer_save_state_layout_migrates_receive_slots() {
+        let gba = test_gba_with_sram(None);
+        let current = gba.save_state().expect("save state should encode");
+        let decoded = decode_save_state(&current).expect("current save state should decode");
+        let legacy_serial = SerialControllerV8 {
+            data32: 0x1234_5678,
+            data8: 0x9a,
+            multi_send: 0xbcde,
+            control: 0x6081,
+            rcnt: 0,
+            transfer_active: false,
+        };
+        let previous = SaveStateV8 {
+            scheduler: decoded.scheduler.clone(),
+            io_devs: decoded.io_devs.clone(),
+            cartridge: decoded.cartridge.clone(),
+            ewram: decoded.ewram.clone(),
+            iwram: decoded.iwram.clone(),
+            interrupt_flags: decoded.interrupt_flags,
+            cpu_state: decoded.cpu_state.clone(),
+            backup_save_snapshot: decoded.backup_save_snapshot.clone(),
+            cpu_open_bus_latch: decoded.cpu_open_bus_latch,
+            iwram_open_bus: decoded.iwram_open_bus,
+            dma_bus_values: decoded.dma_bus_values,
+            dma_shared_bus_value: decoded.dma_shared_bus_value,
+            dma_start_pc: decoded.dma_start_pc,
+            extended_waitcnt: decoded.extended_waitcnt,
+            green_swap: decoded.green_swap,
+            serial: legacy_serial,
+        };
+        let bytes = bincode::serde::encode_to_vec(&previous, CONFIG)
+            .expect("previous multiplayer save-state layout should encode");
+        let migrated = decode_save_state(&bytes)
+            .expect("previous multiplayer save-state layout should migrate");
+
+        let expected = SerialController::from_legacy_state(
+            0x1234_5678,
+            0x9a,
+            0xbcde,
+            0x6081,
+            0,
+            false,
+        );
+        assert_eq!(migrated.serial.snapshot(), expected.snapshot());
+    }
+
+    #[test]
     fn save_state_decoder_rejects_trailing_bytes() {
         let gba = test_gba_with_sram(None);
         let mut bytes = gba.save_state().expect("save state should encode");
