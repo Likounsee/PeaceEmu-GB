@@ -1015,7 +1015,16 @@ impl BusIO for SysBus {
             IOMEM_ADDR => {
                 let io_offset = addr & 0x00ff_ffff;
                 if io_read_access_is_mapped(io_offset, MemoryAccessWidth::MemoryAccess8) {
-                    self.io.read_8(io_offset)
+                    match dma_io_register_read(addr) {
+                        Some(DmaIoRegisterRead::OpenBus) => self.read_invalid(addr) as u8,
+                        Some(DmaIoRegisterRead::Zero) => 0,
+                        Some(DmaIoRegisterRead::Control { channel_id }) => {
+                            let control = self.io.read_16(io_offset & !1)
+                                & dma_control_read_mask(channel_id);
+                            (control >> ((addr & 1) * 8)) as u8
+                        }
+                        None => self.io.read_8(io_offset),
+                    }
                 } else {
                     self.read_invalid(addr) as u8
                 }
