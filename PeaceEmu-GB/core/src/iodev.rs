@@ -6,7 +6,7 @@ use super::dma::DmaController;
 use super::gpu::regs::GpuMemoryMappedIO;
 use super::gpu::regs::WindowFlags;
 use super::gpu::*;
-use super::interrupt::{signal_irq, Interrupt, InterruptConnect, InterruptController, SharedInterruptFlags};
+use super::interrupt::{InterruptConnect, InterruptController, SharedInterruptFlags};
 use super::keypad;
 use super::mgba_debug::DebugPort;
 use super::sched::{ApuEvent, EventType, Scheduler, SchedulerConnect, SharedScheduler};
@@ -287,10 +287,6 @@ impl BusIO for IoDevices {
             REG_EXTWAITCNT_LO => io.extended_waitcnt as u16,
             REG_EXTWAITCNT_HI => (io.extended_waitcnt >> 16) as u16,
 
-            REG_SIODATA32_L | REG_SIODATA32_H | REG_SIOCNT | REG_SIODATA8 | REG_RCNT => {
-                io.serial.write_register(io_addr, value, &mut io.scheduler)
-            }
-
             REG_POSTFLG => io.post_boot_flag as u16,
             REG_HALTCNT => 0,
             REG_SIODATA32_L | REG_SIODATA32_H | REG_SIOCNT | REG_SIODATA8 => io.serial.read_register(io_addr),
@@ -486,6 +482,10 @@ impl BusIO for IoDevices {
                 io.extended_waitcnt = (io.extended_waitcnt & 0x0000_ffff)
                     | ((mask_extended_waitcnt_high(value) as u32) << 16);
                 (*io.sysbus_ptr).on_extended_waitcnt_written(io.extended_waitcnt);
+            }
+
+            REG_SIODATA32_L | REG_SIODATA32_H | REG_SIOCNT | REG_SIODATA8 | REG_RCNT => {
+                io.serial.write_register(io_addr, value, &mut io.scheduler)
             }
 
             REG_POSTFLG => io.post_boot_flag = value & 1 != 0,
