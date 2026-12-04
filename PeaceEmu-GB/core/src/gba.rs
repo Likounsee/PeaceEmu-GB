@@ -2721,6 +2721,15 @@ mod dma_execution_tests {
             );
             assert_eq!(gba.sysbus.dma_bus_value(0), prior_dma_value);
         }
+
+        for addr in [0x0400_0136, 0x0400_0142, 0x0400_015a, 0x0400_0206] {
+            assert_eq!(
+                gba.sysbus.dma_load_16(0, addr, MemoryAccess::NonSeq),
+                0,
+                "DMA halfword read from zero-return I/O {addr:#010x}"
+            );
+            assert_eq!(gba.sysbus.dma_bus_value(0), 0);
+        }
     }
 
     #[test]
