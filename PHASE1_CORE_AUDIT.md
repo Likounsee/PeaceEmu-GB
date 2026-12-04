@@ -144,3 +144,12 @@ References: [GBATEK — Internal Memory Control](https://mgba-emu.github.io/gbat
 Commit `02965a7` adds `disabled_ewram_routes_cpu_and_dma_accesses_to_iwram_backing` to the real `GameBoyAdvance` test fixture. It verifies that, with extended WRAM control bit 5 clear, CPU byte/halfword/word stores and loads through the EWRAM window reach the IWRAM backing bytes; the mapping wraps at the 32 KiB IWRAM boundary throughout the EWRAM page; DMA stores and loads use the same mapping; and physical EWRAM contents remain unchanged. Re-enabling bit 5 restores access to the independent EWRAM backing store. This closes the previous gap where only helper predicates and timing tables were tested. It does not validate the unresolved bit-0 remap/disable behavior or establish real-hardware fidelity for undocumented WRAM control bits.
 
 Validation status for this test: GitHub Actions run [47286553511](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47286553511) was started for Ubuntu, macOS and Windows. All three jobs were still in progress at the time this note was written; do not treat the test as passing until the run completes.
+
+
+## Write-only DMA I/O reads — 2026-12-04
+
+GBATEK's “Reading from Unused or Write-Only I/O Ports” rule says that a fully write-only 32-bit fragment behaves like unused memory, while a 32-bit read whose lower halfword is readable returns zero. The DMA source/destination address registers are write-only, DMA count registers read as zero, and DMA control halfwords remain readable. The system-bus CPU read path now applies these rules to the DMA register block: 16-bit reads from SAD/DAD use the CPU's existing open-bus reconstruction, 32-bit reads beginning at SAD/DAD use the same open-bus path, and reads beginning at CNT_L return zero. CNT_H reads retain the existing per-channel reserved-bit mask. This prevents CPU reads from leaking the DMA controller's internal SAD/DAD register storage.
+
+Regression test `cpu_reads_from_write_only_dma_address_registers_use_open_bus` exercises both SAD and DAD, both halfword lanes, word reads, and zero-valued CNT_L reads using the real CPU prefetch state. This does **not** solve DMA transfer residue becoming visible to CPU reads; the Hades timer/FIFO timing discrepancy remains unresolved, so the shared DMA residue is still deliberately not connected to CPU open-bus reads.
+
+Reference: [GBATEK — Reading from Unused or Write-Only I/O Ports](https://mgba-emu.github.io/gbatek/#gba-unpredictable-things).
