@@ -731,6 +731,21 @@ impl GameBoyAdvance {
         self.io_devs.set_serial_gpio_inputs(input_levels);
     }
 
+    /// Drive the active-low UART CTS input. `ready` is true while CTS is asserted.
+    pub fn set_uart_cts_ready(&mut self, ready: bool) {
+        self.io_devs.serial.set_uart_cts_ready(ready);
+    }
+
+    /// Current UART baud rate when UART mode is selected.
+    pub fn uart_baud_rate(&self) -> Option<u32> { self.io_devs.serial.uart_baud_rate() }
+
+    /// UART frame width (7 or 8 data bits) when UART mode is selected.
+    pub fn uart_data_bits(&self) -> Option<u8> { self.io_devs.serial.uart_data_bits() }
+
+    /// UART parity configuration: None outside UART mode, Some(None) for no
+    /// parity, Some(Some(false)) for even, and Some(Some(true)) for odd.
+    pub fn uart_parity(&self) -> Option<Option<bool>> { self.io_devs.serial.uart_parity() }
+
     /// Take one pending UART byte for the host-side serial line adapter.
     /// The adapter is responsible for clocking the frame at the configured baud rate.
     pub fn take_uart_transmit_byte(&mut self) -> Option<u8> {
@@ -1311,6 +1326,40 @@ mod dma_execution_tests {
             gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16),
             0
         );
+    }
+
+    #[test]
+    fn uart_cts_blocks_transmit_until_peer_asserts_ready() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x7404, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x5a, MemoryAccess::NonSeq);
+        assert_eq!(gba.take_uart_transmit_byte(), None);
+        gba.set_uart_cts_ready(true);
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0x5a));
+    }
+
+    #[test]
+    fn uart_reports_baud_width_and_parity_configuration() {
+        let mut gba = test_gba();
+        assert_eq!(gba.uart_baud_rate(), None);
+        gba.sysbus.store_16(0x0400_0128, 0x4c00, MemoryAccess::NonSeq);
+        assert_eq!(gba.uart_baud_rate(), Some(9_600));
+        assert_eq!(gba.uart_data_bits(), Some(7));
+        assert_eq!(gba.uart_parity(), Some(None));
+        gba.sysbus.store_16(0x0400_0128, 0x4f8b, MemoryAccess::NonSeq);
+        assert_eq!(gba.uart_baud_rate(), Some(115_200));
+        assert_eq!(gba.uart_data_bits(), Some(8));
+        assert_eq!(gba.uart_parity(), Some(Some(true)));
+    }
+
+    #[test]
+    fn uart_seven_bit_mode_masks_transmit_and_receive_data() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x4c00, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x00ff, MemoryAccess::NonSeq);
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0x7f));
+        assert!(!gba.receive_uart_byte(0xff, false));
+        assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0x7f);
     }
 
     #[test]
