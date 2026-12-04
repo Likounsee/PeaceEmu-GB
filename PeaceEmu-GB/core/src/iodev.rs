@@ -178,6 +178,31 @@ pub struct SerialController {
     gpio_external_inputs: u8,
 }
 
+/// Serialized UART/multiplayer fields from the save-state layout immediately
+/// before JOYBUS state was appended to SerialController.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct SerialControllerV10 {
+    data32: u32,
+    data8: u8,
+    multi_send: u16,
+    multi_data: [u16; 4],
+    control: u16,
+    rcnt: u16,
+    transfer_active: bool,
+    multiplayer_player_id: Option<u8>,
+    multiplayer_error: bool,
+    uart_tx_data: u8,
+    uart_rx_data: u8,
+    uart_tx_full: bool,
+    uart_tx_in_flight: bool,
+    uart_rx_ready: bool,
+    uart_error: bool,
+    uart_tx_fifo: [u8; 4],
+    uart_tx_len: u8,
+    uart_rx_fifo: [u8; 4],
+    uart_rx_len: u8,
+}
+
 impl Default for SerialController {
     fn default() -> Self {
         Self {
@@ -209,6 +234,35 @@ impl Default for SerialController {
 }
 
 impl SerialController {
+    pub(crate) fn from_v10_state(previous: SerialControllerV10) -> Self {
+        Self {
+            data32: previous.data32,
+            data8: previous.data8,
+            multi_send: previous.multi_send,
+            multi_data: previous.multi_data,
+            control: previous.control,
+            rcnt: previous.rcnt,
+            transfer_active: previous.transfer_active,
+            multiplayer_si_terminal: default_multiplayer_si_terminal(),
+            multiplayer_sd_terminal: false,
+            multiplayer_player_id: previous.multiplayer_player_id,
+            multiplayer_error: previous.multiplayer_error,
+            uart_tx_data: previous.uart_tx_data,
+            uart_rx_data: previous.uart_rx_data,
+            uart_tx_full: previous.uart_tx_full,
+            uart_tx_in_flight: previous.uart_tx_in_flight,
+            uart_rx_ready: previous.uart_rx_ready,
+            uart_error: previous.uart_error,
+            uart_tx_fifo: previous.uart_tx_fifo,
+            uart_tx_len: previous.uart_tx_len,
+            uart_rx_fifo: previous.uart_rx_fifo,
+            uart_rx_len: previous.uart_rx_len,
+            uart_cts_ready: default_uart_cts_ready(),
+            gpio_external_inputs: default_gpio_external_inputs(),
+            joybus: JoyBusController::default(),
+        }
+    }
+
     const SIOCNT_WRITABLE_MASK: u16 = 0x7f8f;
     const RCNT_WRITABLE_MASK: u16 = 0xc1ff;
 
