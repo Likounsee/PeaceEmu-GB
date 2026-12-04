@@ -136,25 +136,18 @@ fn io_read_access_is_mapped(offset: Addr, width: MemoryAccessWidth) -> bool {
         MemoryAccessWidth::MemoryAccess16 => 2,
         MemoryAccessWidth::MemoryAccess32 => 4,
     };
-    let first_register = offset & !1;
-    let last_register = (offset + byte_count - 1) & !1;
-
-    // For a 32-bit I/O read, GBATEK defines the result from the lower
-    // halfword: if that fragment is readable, the upper unused fragment
-    // contributes zero through IoDevices::read_32. Do not reject a valid
-    // lower halfword merely because the upper halfword is an I/O hole.
-    let last_register = if width == MemoryAccessWidth::MemoryAccess32 {
-        first_register
-    } else {
-        last_register
+    // CPU halfword accesses are aligned down; byte accesses select the
+    // containing halfword. Word accesses are aligned to four bytes and use
+    // their lower halfword to decide whether the word is mapped.
+    let register = match width {
+        MemoryAccessWidth::MemoryAccess8 | MemoryAccessWidth::MemoryAccess16 => offset & !1,
+        MemoryAccessWidth::MemoryAccess32 => offset & !3,
     };
 
-    (first_register..=last_register).step_by(2).all(|register| {
-        !io_register_is_unused(register)
-            && (register <= 0x03fe
-                || matches!(register & 0xffff, 0x0800 | 0x0802)
-                || DebugPort::is_debug_access(IOMEM_ADDR + register))
-    })
+    !io_register_is_unused(register)
+        && (register <= 0x03fe
+            || matches!(register & 0xffff, 0x0800 | 0x0802)
+            || DebugPort::is_debug_access(IOMEM_ADDR + register))
 }
 
 #[inline]
@@ -1446,7 +1439,7 @@ mod tests {
         assert!(!io_read_access_is_mapped(0x0404, MemoryAccessWidth::MemoryAccess16));
         assert!(!io_read_access_is_mapped(0x0904, MemoryAccessWidth::MemoryAccess16));
 
-        // Register-map holes are open bus, not generic IoDevices zero reads.
+        // Register-map holes are open bus for byte/halfword reads.
         for offset in [
             0x004e,                         // WINOUT/MOSAIC to blending
             0x0056, 0x005c,                 // BLDY to sound
@@ -1463,7 +1456,15 @@ mod tests {
         ] {
             assert!(!io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess8), "byte {offset:#x}");
             assert!(!io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess16), "halfword {offset:#x}");
+        }
+        // Aligned words whose lower halfword is itself unused use open bus.
+        for offset in [0x008c, 0x00a8, 0x00e0, 0x0110, 0x012c, 0x0138, 0x0144, 0x015c, 0x0180, 0x020c, 0x0304, 0x03fc] {
             assert!(!io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess32), "word {offset:#x}");
+        }
+        // Unaligned word reads align down to the containing word and are
+        // therefore still mapped when that word's lower halfword is valid.
+        for offset in [0x004e, 0x0056, 0x020a, 0x0302] {
+            assert!(io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess32), "aligned word for {offset:#x}");
         }
         for offset in [0x00a7, 0x00de, 0x010e, 0x012a, 0x0134, 0x0140, 0x0142, 0x0158, 0x015a, 0x0204, 0x0206, 0x0208, 0x0300] {
             assert!(io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess16), "valid register {offset:#x}");
