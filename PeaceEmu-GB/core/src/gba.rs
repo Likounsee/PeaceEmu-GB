@@ -1274,8 +1274,8 @@ mod dma_execution_tests {
     fn uart_receive_fifo_reports_full_and_drains_in_order() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_0128, 0x4d00, MemoryAccess::NonSeq);
-        for byte in [0xa1u8, 0xb2, 0xc3, 0xd4] {
-            assert!(gba.receive_uart_byte(byte, false));
+        for (index, byte) in [0xa1u8, 0xb2, 0xc3, 0xd4].into_iter().enumerate() {
+            assert_eq!(gba.receive_uart_byte(byte, false), index == 3);
         }
         let status = gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq);
         assert_eq!(status & 0x0020, 0, "RX FIFO must no longer report empty");
@@ -1291,7 +1291,7 @@ mod dma_execution_tests {
         let mut gba = test_gba();
         // UART mode, receiver enabled, serial IRQ enabled, FIFO disabled.
         gba.sysbus.store_16(0x0400_0128, 0x4c00, MemoryAccess::NonSeq);
-        assert!(!gba.receive_uart_byte(0x42, false));
+        assert!(gba.receive_uart_byte(0x42, false));
         assert!(gba.receive_uart_byte(0x43, false));
         let first_status = gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq);
         assert_ne!(first_status & 0x0040, 0, "overrun must set the error flag");
