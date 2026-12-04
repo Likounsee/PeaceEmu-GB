@@ -1409,6 +1409,16 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn uart_fifo_requires_uart_mode_to_be_selected_first() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x4d00, MemoryAccess::NonSeq);
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0100, 0);
+        gba.sysbus.store_16(0x0400_0128, 0x4c00, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x4d00, MemoryAccess::NonSeq);
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0100, 0x0100);
+    }
+
+    #[test]
     fn normal_serial_transfer_completes_after_512_cycles_and_raises_irq() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_012a, 0x005a, MemoryAccess::NonSeq);
