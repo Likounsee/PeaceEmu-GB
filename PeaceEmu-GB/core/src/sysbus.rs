@@ -137,6 +137,16 @@ fn io_read_access_is_mapped(offset: Addr, width: MemoryAccessWidth) -> bool {
     let first_register = offset & !1;
     let last_register = (offset + byte_count - 1) & !1;
 
+    // For a 32-bit I/O read, GBATEK defines the result from the lower
+    // halfword: if that fragment is readable, the upper unused fragment
+    // contributes zero through IoDevices::read_32. Do not reject a valid
+    // lower halfword merely because the upper halfword is an I/O hole.
+    let last_register = if width == MemoryAccessWidth::MemoryAccess32 {
+        first_register
+    } else {
+        last_register
+    };
+
     (first_register..=last_register).step_by(2).all(|register| {
         !io_register_is_unused(register)
             && (register <= 0x03fe
@@ -1438,6 +1448,13 @@ mod tests {
         for offset in [0x00a7, 0x00de, 0x010e, 0x012a, 0x0134, 0x0140, 0x0158, 0x0204, 0x0208, 0x0300] {
             assert!(io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess16), "valid register {offset:#x}");
         }
+        // A 32-bit read is decoded from its lower halfword. The upper
+        // unused halfword contributes zero rather than forcing open bus.
+        for offset in [0x012a, 0x0134, 0x0140, 0x0158, 0x0204, 0x0208, 0x0300] {
+            assert!(io_read_access_is_mapped(offset, MemoryAccessWidth::MemoryAccess32), "readable lower halfword {offset:#x}");
+        }
+        assert!(!io_read_access_is_mapped(0x0206, MemoryAccessWidth::MemoryAccess32));
+        assert!(!io_read_access_is_mapped(0x0302, MemoryAccessWidth::MemoryAccess32));
     }
 
     #[test]
