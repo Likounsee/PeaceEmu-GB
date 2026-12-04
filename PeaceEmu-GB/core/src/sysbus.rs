@@ -157,6 +157,41 @@ fn dma_control_read_mask(channel_id: usize) -> u16 {
     }
 }
 
+/// I/O halfwords documented as write-only in the GBA register map.
+/// Reads from these registers must expose the CPU open bus, not the
+/// emulator's internal device state.
+#[inline]
+fn io_register_is_write_only(addr: Addr) -> bool {
+    matches!(
+        addr & 0x00ff_ffff,
+        0x0400_0010..=0x0400_003e
+            if (addr & 0x00ff_ffff) & 1 == 0
+    ) || matches!(
+        addr & 0x00ff_ffff,
+        0x0400_0040..=0x0400_0046
+            | 0x0400_004c
+            | 0x0400_0054
+            | 0x0400_00a0..=0x0400_00a7
+    )
+}
+
+/// Fully write-only 32-bit I/O fragments. The ranges are aligned word
+/// pairs whose two halfwords are write-only, plus MOSAIC/BLDY words whose
+/// upper halfword is unused.
+#[inline]
+fn io_word_is_write_only(addr: Addr) -> bool {
+    matches!(
+        addr & 0x00ff_ffff & !3,
+        0x0400_0010..=0x0400_003c
+            | 0x0400_0040
+            | 0x0400_0044
+            | 0x0400_004c
+            | 0x0400_0054
+            | 0x0400_00a0
+            | 0x0400_00a4
+    )
+}
+
 fn dma_io_register_read(addr: Addr) -> Option<DmaIoRegisterRead> {
     const DMA_REG_BASE: Addr = 0x0400_00b0;
     const DMA_REG_END: Addr = 0x0400_00df;
@@ -928,6 +963,9 @@ impl BusIO for SysBus {
             IOMEM_ADDR => {
                 let io_offset = addr & 0x00ff_ffff;
                 if io_read_access_is_mapped(io_offset, MemoryAccessWidth::MemoryAccess32) {
+                    if io_word_is_write_only(addr) {
+                        self.read_invalid(addr)
+                    } else {
                     match dma_io_register_read(addr) {
                         // GBATEK specifies that a 32-bit I/O read uses open bus
                         // when its lower halfword is write-only. If the lower
@@ -936,6 +974,7 @@ impl BusIO for SysBus {
                         Some(DmaIoRegisterRead::OpenBus) => self.read_invalid(addr),
                         Some(DmaIoRegisterRead::Zero | DmaIoRegisterRead::Control { .. }) => 0,
                         None => self.io.read_32(io_offset),
+                    }
                     }
                 } else {
                     self.read_invalid(addr)
@@ -972,6 +1011,9 @@ impl BusIO for SysBus {
             IOMEM_ADDR => {
                 let io_offset = addr & 0x00ff_ffff;
                 if io_read_access_is_mapped(io_offset, MemoryAccessWidth::MemoryAccess16) {
+                    if io_register_is_write_only(addr) {
+                        self.read_invalid(addr) as u16
+                    } else {
                     match dma_io_register_read(addr) {
                         Some(DmaIoRegisterRead::OpenBus) => self.read_invalid(addr) as u16,
                         Some(DmaIoRegisterRead::Zero) => 0,
@@ -979,6 +1021,7 @@ impl BusIO for SysBus {
                             self.io.read_16(io_offset) & dma_control_read_mask(channel_id)
                         }
                         None => self.io.read_16(io_offset),
+                    }
                     }
                 } else {
                     self.read_invalid(addr) as u16
@@ -1015,6 +1058,9 @@ impl BusIO for SysBus {
             IOMEM_ADDR => {
                 let io_offset = addr & 0x00ff_ffff;
                 if io_read_access_is_mapped(io_offset, MemoryAccessWidth::MemoryAccess8) {
+                    if io_register_is_write_only(addr) {
+                        self.read_invalid(addr) as u8
+                    } else {
                     match dma_io_register_read(addr) {
                         Some(DmaIoRegisterRead::OpenBus) => self.read_invalid(addr) as u8,
                         Some(DmaIoRegisterRead::Zero) => 0,
@@ -1024,6 +1070,7 @@ impl BusIO for SysBus {
                             (control >> ((addr & 1) * 8)) as u8
                         }
                         None => self.io.read_8(io_offset),
+                    }
                     }
                 } else {
                     self.read_invalid(addr) as u8
