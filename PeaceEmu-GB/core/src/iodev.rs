@@ -911,7 +911,7 @@ impl BusIO for IoDevices {
     fn write_8(&mut self, addr: Addr, value: u8) {
         match addr + IO_BASE {
             REG_SIODATA8 => self.serial.write_register(REG_SIODATA8, value as u16, &mut self.scheduler),
-            REG_SIODATA8 + 1 => {},
+            x if x == REG_SIODATA8 + 1 => {},
             /* HALTCNT is the high byte at 04000301, not a 16-bit register. */
             REG_HALTCNT => {
                 self.haltcnt = if value & 0x80 != 0 {
