@@ -1076,6 +1076,24 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn gpio_external_inputs_reset_to_pulled_high_after_save_state_restore() {
+        let mut gba = test_gba();
+        // GPIO mode, SI falling-edge IRQ enabled, all four pins configured as inputs.
+        gba.sysbus.store_16(0x0400_0134, 0x8100, MemoryAccess::NonSeq);
+        gba.set_serial_gpio_inputs(0x0b);
+        assert_eq!(gba.sysbus.load_16(0x0400_0134, MemoryAccess::NonSeq) & 0x000f, 0x0b);
+
+        let state = gba.save_state().expect("save state should encode");
+        gba.set_serial_gpio_inputs(0x0f);
+        gba.restore_state(&state).expect("save state should restore");
+
+        // External electrical levels belong to the host/link adapter, not the
+        // console save state. A restored disconnected port must use pull-ups.
+        assert_eq!(gba.sysbus.load_16(0x0400_0134, MemoryAccess::NonSeq), 0x810f);
+        assert_eq!(gba.io_devs.serial.snapshot().rcnt & 0xc100, 0x8100);
+    }
+
+    #[test]
     fn normal_serial_external_clock_and_save_state_keep_transfer_pending() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_0128, 0x4080, MemoryAccess::NonSeq);
