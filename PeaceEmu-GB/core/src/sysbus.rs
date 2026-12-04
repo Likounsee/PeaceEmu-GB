@@ -164,8 +164,7 @@ fn dma_control_read_mask(channel_id: usize) -> u16 {
 fn io_register_is_write_only(addr: Addr) -> bool {
     matches!(
         addr & 0x00ff_ffff,
-        0x0400_0010..=0x0400_003e
-            if (addr & 0x00ff_ffff) & 1 == 0
+        0x0400_0010..=0x0400_003f
     ) || matches!(
         addr & 0x00ff_ffff,
         0x0400_0040..=0x0400_0046
