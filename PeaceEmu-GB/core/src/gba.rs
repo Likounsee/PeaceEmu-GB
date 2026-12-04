@@ -1198,7 +1198,8 @@ mod dma_execution_tests {
         assert_eq!(gba.sysbus.load_16(SOUNDBIAS, MemoryAccess::NonSeq), 0x0200);
         gba.sysbus.store_16(SOUNDBIAS, 0xc2ab, MemoryAccess::NonSeq);
         assert_eq!(gba.sysbus.load_16(SOUNDBIAS, MemoryAccess::NonSeq), 0xc2aa);
-        assert_eq!(gba.sysbus.load_16(SOUNDBIAS + 1, MemoryAccess::NonSeq), 0xc2aa);
+        assert_eq!(gba.sysbus.load_8(SOUNDBIAS, MemoryAccess::NonSeq), 0xaa);
+        assert_eq!(gba.sysbus.load_8(SOUNDBIAS + 1, MemoryAccess::NonSeq), 0xc2);
     }
 
     #[test]
