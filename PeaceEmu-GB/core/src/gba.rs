@@ -1249,6 +1249,33 @@ mod dma_execution_tests {
             gba.sysbus.load_32(0x0400_0054, MemoryAccess::NonSeq),
             prefetched
         );
+        assert_eq!(
+            gba.sysbus.load_16(0x0400_004c, MemoryAccess::NonSeq),
+            prefetched as u16
+        );
+        assert_eq!(
+            gba.sysbus.load_8(0x0400_004d, MemoryAccess::NonSeq),
+            (prefetched >> 8) as u8
+        );
+        assert_eq!(
+            gba.sysbus.load_16(0x0400_0054, MemoryAccess::NonSeq),
+            prefetched as u16
+        );
+
+        // Direct Sound FIFO ports are write-only at all supported read
+        // widths, even though their internal queues contain real samples.
+        assert_eq!(
+            gba.sysbus.load_16(0x0400_00a0, MemoryAccess::NonSeq),
+            prefetched as u16
+        );
+        assert_eq!(
+            gba.sysbus.load_16(0x0400_00a2, MemoryAccess::NonSeq),
+            (prefetched >> 16) as u16
+        );
+        assert_eq!(
+            gba.sysbus.load_8(0x0400_00a7, MemoryAccess::NonSeq),
+            (prefetched >> 24) as u8
+        );
     }
 
     fn test_gba_with_sram(save_path: Option<&std::path::Path>) -> GameBoyAdvance {
