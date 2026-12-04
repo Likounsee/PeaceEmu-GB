@@ -865,10 +865,10 @@ mod haltcnt_tests {
         io.write_16(0x0134, 0x80a0);
         assert_eq!(io.read_16(0x0134), 0x80a5);
 
-        io.write_16(0x0134, 0x81fa);
-        assert_eq!(io.read_16(0x0134), 0x81ff);
+        io.write_16(0x0134, 0x81aa);
+        assert_eq!(io.read_16(0x0134), 0x81af);
 
-        // GPIO mode forces the reserved mode bit 14 low.
+        // RCNT top bits distinguish GPIO mode (10) from JOYBUS mode (11).
         io.write_16(0x0134, 0xc1fa);
         assert_eq!(io.read_16(0x0134) & 0xc000, 0xc000);
         io.write_16(0x0134, 0x81fa);
