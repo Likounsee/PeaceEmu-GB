@@ -1261,6 +1261,19 @@ mod dma_execution_tests {
                 prefetched as u16,
                 "unused I/O halfword {addr:#010x} must expose open bus"
             );
+            assert_eq!(
+                gba.sysbus.load_32(addr, MemoryAccess::NonSeq),
+                prefetched,
+                "unused I/O word {addr:#010x} must expose open bus"
+            );
+            for lane in 0..4 {
+                assert_eq!(
+                    gba.sysbus.load_8(addr + lane, MemoryAccess::NonSeq),
+                    (prefetched >> (lane * 8)) as u8,
+                    "unused I/O byte {:#010x} must expose the correct bus lane",
+                    addr + lane
+                );
+            }
         }
 
         // Reads of the adjacent implemented registers must remain functional.
