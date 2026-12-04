@@ -56,6 +56,8 @@ pub enum HaltState {
 pub struct SerialController {
     data32: u32,
     data8: u8,
+    // SIOMLT_SEND shares the SIODATA8 address in multiplayer mode.
+    multi_send: u16,
     control: u16,
     rcnt: u16,
     transfer_active: bool,
@@ -69,6 +71,7 @@ impl Default for SerialController {
         Self {
             data32: 0,
             data8: 0,
+            multi_send: 0,
             control: 0,
             rcnt: 0,
             transfer_active: false,
@@ -91,6 +94,7 @@ impl SerialController {
             REG_SIODATA32_L if self.normal_mode() == 0x1000 => self.data32 as u16,
             REG_SIODATA32_H if self.normal_mode() == 0x1000 => (self.data32 >> 16) as u16,
             REG_SIODATA8 if self.normal_mode() == 0 => self.data8 as u16,
+            REG_SIODATA8 if self.normal_mode() == 0x2000 => self.multi_send,
             REG_SIOCNT if self.normal_mode() == 0x2000 => {
                 // In multiplayer mode SI/SD are input status pins, not writable
                 // control bits. With no attached cable endpoint both pins are
@@ -122,6 +126,7 @@ impl SerialController {
                 self.data32 = (self.data32 & 0x0000_ffff) | ((value as u32) << 16);
             }
             REG_SIODATA8 if self.normal_mode() == 0 => self.data8 = value as u8,
+            REG_SIODATA8 if self.normal_mode() == 0x2000 => self.multi_send = value,
             REG_SIOCNT => self.write_control(value, scheduler),
             REG_RCNT => {
                 self.rcnt = if value & 0xc000 == 0x8000 {
@@ -911,6 +916,22 @@ mod haltcnt_tests {
         for addr in [0x0120, 0x0122, 0x0124, 0x0126] {
             assert_eq!(io.read_16(addr), 0xffff, "unmapped multiplayer slot {addr:#06x}");
         }
+    }
+
+    #[test]
+    fn multiplayer_send_register_is_distinct_from_normal_8_bit_data() {
+        let mut io = test_io_devices();
+
+        io.write_16(0x012a, 0x00a5);
+        assert_eq!(io.read_16(0x012a), 0x00a5);
+
+        io.write_16(0x0128, 0x2000);
+        io.write_16(0x012a, 0xbeef);
+        assert_eq!(io.read_16(0x012a), 0xbeef);
+
+        // Switching back to normal 8-bit mode restores the byte-wide view.
+        io.write_16(0x0128, 0);
+        assert_eq!(io.read_16(0x012a), 0x00a5);
     }
 
     #[test]
