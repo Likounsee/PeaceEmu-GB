@@ -1302,9 +1302,9 @@ pub mod consts {
     pub const REG_IR: Addr = 0x0400_0136;           //  -    -      Ancient - Infrared Register (Prototypes only)
     pub const REG_JOYCNT: Addr = 0x0400_0140;       //  2    R/W    SIO JOY Bus Control
     pub const REG_JOY_RECV: Addr = 0x0400_0150;     //  4    R/W    SIO JOY Bus Receive Data
-    pub const REG_JOY_RECV_H: Addr = REG_JOY_RECV_H;
+    pub const REG_JOY_RECV_H: Addr = 0x0400_0152;
     pub const REG_JOY_TRANS: Addr = 0x0400_0154;    //  4    R/W    SIO JOY Bus Transmit Data
-    pub const REG_JOY_TRANS_H: Addr = REG_JOY_TRANS_H;
+    pub const REG_JOY_TRANS_H: Addr = 0x0400_0156;
     pub const REG_JOYSTAT: Addr = 0x0400_0158;      //  2    R/?    SIO JOY Bus Receive Status
     pub const REG_IE: Addr = 0x0400_0200;           //  2    R/W    Interrupt Enable Register
     pub const REG_IF: Addr = 0x0400_0202;           //  2    R/W    Interrupt Request Flags / IRQ Acknowledge
