@@ -360,3 +360,10 @@ Remaining SIO work is still substantial: multiplayer transfer and player IDs, UA
 Added an end-to-end GameBoyAdvance regression test for the ownership boundary between emulated GPIO state and host-provided electrical pin levels. The test configures GPIO mode with SI falling-edge IRQ enabled, drives an external SI-low level, saves and restores the console, and verifies that the restored disconnected port reads all four input pins high through the RCNT bus register while retaining GPIO mode and IRQ configuration. This locks down the documented policy that RCNT hardware state is serialized but host/link-adapter input levels are not.
 
 The test is committed in b0166d4. CI validation is pending for the new test commit; no local Cargo run was available. This is a focused Phase 1 regression improvement, not completion of the serial subsystem. Multiplayer, UART, JOYBUS and external peer/link timing remain open. Phase 2 remains blocked.
+
+
+## Phase 1 multiplayer SIO register-window correction — 2026-12-04
+
+The multiplayer receive-register aperture is now fully routed through SerialController. The existing dispatch previously included only the normal 32-bit lower/upper addresses (0x120/0x122), so the additional multiplayer slots at 0x124/0x126 fell through to the generic unimplemented-I/O path even though the controller already had a multiplayer-mode read branch for the full 0x120–0x126 range. Read and write dispatch now cover the contiguous SIOMULTI0–3 window, and a regression test checks all four slots in multiplayer mode with no connected peers.
+
+Commits: dd3c6e7 (dispatch correction), a81badd (regression test). This fixes register routing only; it does not claim multiplayer transfer, player-ID, or link-peer behavior is implemented. CI is pending; no local Cargo run was available.
