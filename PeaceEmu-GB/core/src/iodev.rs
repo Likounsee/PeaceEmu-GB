@@ -76,6 +76,7 @@ pub struct SerialController {
     uart_tx_data: u8,
     uart_rx_data: u8,
     uart_tx_full: bool,
+    uart_tx_in_flight: bool,
     uart_rx_ready: bool,
     uart_error: bool,
     uart_tx_fifo: [u8; 4],
@@ -106,6 +107,7 @@ impl Default for SerialController {
             uart_tx_data: 0,
             uart_rx_data: 0,
             uart_tx_full: false,
+            uart_tx_in_flight: false,
             uart_rx_ready: false,
             uart_error: false,
             uart_tx_fifo: [0; 4],
@@ -317,23 +319,25 @@ impl SerialController {
     pub(crate) fn uart_take_transmit_byte(&mut self) -> Option<u8> {
         if self.normal_mode() != 0x3000 || self.control & 0x0400 == 0 { return None; }
         if self.control & 0x0004 != 0 && !self.uart_cts_ready { return None; }
-        if self.control & 0x0100 != 0 {
+        let byte = if self.control & 0x0100 != 0 {
             if self.uart_tx_len == 0 { return None; }
-            let byte = self.uart_tx_fifo[0];
+            let value = self.uart_tx_fifo[0];
             self.uart_tx_fifo.copy_within(1..4, 0);
             self.uart_tx_len -= 1;
-            Some(byte)
+            Some(value)
         } else if self.uart_tx_full {
             self.uart_tx_full = false;
             Some(self.uart_tx_data)
-        } else { None }
+        } else { None };
+        if byte.is_some() { self.uart_tx_in_flight = true; }
+        byte
     }
 
     /// Notify the core that a UART frame has finished leaving the TX pin.
-    pub(crate) fn uart_transmit_completed(&self) -> bool {
-        self.normal_mode() == 0x3000
-            && self.control & 0x4000 != 0
-            && self.control & 0x0100 == 0
+    pub(crate) fn uart_transmit_completed(&mut self) -> bool {
+        if self.normal_mode() != 0x3000 || !self.uart_tx_in_flight { return false; }
+        self.uart_tx_in_flight = false;
+        self.control & 0x4000 != 0 && self.control & 0x0100 == 0
     }
 
     pub(crate) fn uart_tx_fifo_empty_interrupt(&self) -> bool {
@@ -496,6 +500,7 @@ impl SerialController {
             uart_tx_data: 0,
             uart_rx_data: 0,
             uart_tx_full: false,
+            uart_tx_in_flight: false,
             uart_rx_ready: false,
             uart_error: false,
             uart_tx_fifo: [0; 4],
@@ -532,6 +537,7 @@ impl SerialController {
             uart_tx_data: 0,
             uart_rx_data: 0,
             uart_tx_full: false,
+            uart_tx_in_flight: false,
             uart_rx_ready: false,
             uart_error: false,
             uart_tx_fifo: [0; 4],
