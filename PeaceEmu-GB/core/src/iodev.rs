@@ -232,6 +232,28 @@ impl SerialController {
         gpio_mode && !si_is_output && self.rcnt & 0x0100 != 0 && old_si && !new_si
     }
 
+    /// Rebuild the serial controller from the save-state layout used before
+    /// the four multiplayer receive registers were modeled explicitly.
+    pub(crate) fn from_legacy_state(
+        data32: u32,
+        data8: u8,
+        multi_send: u16,
+        control: u16,
+        rcnt: u16,
+        transfer_active: bool,
+    ) -> Self {
+        Self {
+            data32,
+            data8,
+            multi_send,
+            multi_data: [u16::MAX; 4],
+            control,
+            rcnt,
+            transfer_active,
+            gpio_external_inputs: default_gpio_external_inputs(),
+        }
+    }
+
     pub fn snapshot(&self) -> Self { *self }
 }
 
