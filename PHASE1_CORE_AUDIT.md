@@ -206,3 +206,14 @@ The I/O register map labels `POSTFLG` at `0x04000300` as one-byte R/W and `HALTC
 The CI failure on commit `8fbfa5f` was a Rust parse error in the `SysBus::read_32` I/O branch: an extra closing delimiter remained after the write-only-word guard. Commit `866d5e8` corrected the control flow. CI run [47289301170](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47289301170) then passed workspace check, workspace tests and debugger-feature check on Ubuntu, macOS and Windows.
 
 The next audit step clarifies the distinction between fully write-only 32-bit words and mixed words. Commit `34589ed` reformats the 8/16/32-bit I/O read branches and adds a regression test for the exact set currently classified by `io_word_is_write_only`. It explicitly leaves the POSTFLG/HALTCNT mixed byte word unclassified pending hardware evidence. CI for `34589ed` is queued at the time of this note; no local test run was available.
+
+
+## Unused I/O gap — timer-to-serial boundary — 2026-12-04
+
+The I/O decoder previously treated every address inside the 1 KiB I/O aperture as mapped. That caused the unused halfword range `0x04000110–0x0400011F`, between the timer registers (ending at `TM3CNT_H = 0x0400010E`) and the serial interface (starting at `0x04000120`), to fall through to `IoDevices::read_16`'s generic zero result. GBATEK documents that reads from wholly unused I/O words behave like unused memory and expose the CPU prefetch/open-bus value.
+
+Commit `d077803` excludes this gap from mapped I/O reads. Commit `315ac7b` adds a real `GameBoyAdvance`/CPU/SysBus regression covering 8-, 16- and 32-bit accesses and the low/high byte lanes for the four aligned words in the gap. Commit `34210f0` keeps the adjacent `TM3CNT_H` register covered with its `0x00C7` read mask; commit `31fecae` extends the end-to-end test to all four byte lanes. The register decoder also checks that the preceding timer control and following serial register addresses remain mapped.
+
+Hardware basis: [GBATEK — Reading from Unused or Write-Only I/O Ports](https://mgba-emu.github.io/gbatek/#gba-unpredictable-things), which describes open-bus behavior for wholly unused 32-bit I/O fragments.
+
+This is one confirmed gap only. Other reserved holes inside the I/O aperture still need a systematic register-map audit; do not infer that the entire 1 KiB aperture is populated. The new commits have not yet received a confirmed CI run, and no local test execution was available.
