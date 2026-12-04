@@ -928,7 +928,15 @@ impl BusIO for SysBus {
             IOMEM_ADDR => {
                 let io_offset = addr & 0x00ff_ffff;
                 if io_read_access_is_mapped(io_offset, MemoryAccessWidth::MemoryAccess32) {
-                    self.io.read_32(io_offset)
+                    let low = dma_io_register_read(addr);
+                    let high = dma_io_register_read(addr.wrapping_add(2));
+                    match (low, high) {
+                        (Some(DmaIoRegisterRead::OpenBus), Some(DmaIoRegisterRead::OpenBus)) => {
+                            self.read_invalid(addr)
+                        }
+                        (Some(DmaIoRegisterRead::Zero | DmaIoRegisterRead::Control { .. }), _) => 0,
+                        _ => self.io.read_32(io_offset),
+                    }
                 } else {
                     self.read_invalid(addr)
                 }
@@ -964,7 +972,14 @@ impl BusIO for SysBus {
             IOMEM_ADDR => {
                 let io_offset = addr & 0x00ff_ffff;
                 if io_read_access_is_mapped(io_offset, MemoryAccessWidth::MemoryAccess16) {
-                    self.io.read_16(io_offset)
+                    match dma_io_register_read(addr) {
+                        Some(DmaIoRegisterRead::OpenBus) => self.read_invalid(addr) as u16,
+                        Some(DmaIoRegisterRead::Zero) => 0,
+                        Some(DmaIoRegisterRead::Control { channel_id }) => {
+                            self.io.read_16(io_offset) & dma_control_read_mask(channel_id)
+                        }
+                        None => self.io.read_16(io_offset),
+                    }
                 } else {
                     self.read_invalid(addr) as u16
                 }
