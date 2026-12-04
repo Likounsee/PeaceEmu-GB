@@ -75,9 +75,9 @@ impl JoyBusController {
         match addr {
             REG_JOYCNT => self.control,
             REG_JOY_RECV => self.receive as u16,
-            0x0400_0152 => (self.receive >> 16) as u16,
+            REG_JOY_RECV_H => (self.receive >> 16) as u16,
             REG_JOY_TRANS => self.transmit as u16,
-            0x0400_0156 => (self.transmit >> 16) as u16,
+            REG_JOY_TRANS_H => (self.transmit >> 16) as u16,
             REG_JOYSTAT => self.status,
             _ => 0,
         }
@@ -90,9 +90,9 @@ impl JoyBusController {
                 self.control &= !(value & Self::COMPLETION_FLAGS);
             }
             REG_JOY_RECV => self.receive = (self.receive & 0xffff_0000) | value as u32,
-            0x0400_0152 => self.receive = (self.receive & 0x0000_ffff) | ((value as u32) << 16),
+            REG_JOY_RECV_H => self.receive = (self.receive & 0x0000_ffff) | ((value as u32) << 16),
             REG_JOY_TRANS => self.transmit = (self.transmit & 0xffff_0000) | value as u32,
-            0x0400_0156 => self.transmit = (self.transmit & 0x0000_ffff) | ((value as u32) << 16),
+            REG_JOY_TRANS_H => self.transmit = (self.transmit & 0x0000_ffff) | ((value as u32) << 16),
             REG_JOYSTAT => self.status = (self.status & !Self::STATUS_WRITABLE) | (value & Self::STATUS_WRITABLE),
             _ => {}
         }
@@ -918,7 +918,7 @@ impl BusIO for IoDevices {
             REG_POSTFLG => io.post_boot_flag as u16,
             REG_HALTCNT => 0,
             REG_SIODATA32_L..=REG_SIOMULTI3 | REG_SIOCNT | REG_SIODATA8 => io.serial.read_register(io_addr),
-            REG_RCNT | REG_JOYCNT | REG_JOY_RECV | (0x0400_0152) | REG_JOY_TRANS | (0x0400_0156) | REG_JOYSTAT => io.serial.read_register(io_addr),
+            REG_RCNT | REG_JOYCNT | REG_JOY_RECV | (REG_JOY_RECV_H) | REG_JOY_TRANS | (REG_JOY_TRANS_H) | REG_JOYSTAT => io.serial.read_register(io_addr),
             REG_KEYINPUT => io.keyinput & 0x03ff,
             REG_KEYCNT => io.keycnt,
 
@@ -1118,7 +1118,7 @@ impl BusIO for IoDevices {
                 (*io.sysbus_ptr).on_extended_waitcnt_written(io.extended_waitcnt);
             }
 
-            REG_SIODATA32_L..=REG_SIOMULTI3 | REG_SIOCNT | REG_SIODATA8 | REG_RCNT | REG_JOYCNT | REG_JOY_RECV | (0x0400_0152) | REG_JOY_TRANS | (0x0400_0156) | REG_JOYSTAT => {
+            REG_SIODATA32_L..=REG_SIOMULTI3 | REG_SIOCNT | REG_SIODATA8 | REG_RCNT | REG_JOYCNT | REG_JOY_RECV | (REG_JOY_RECV_H) | REG_JOY_TRANS | (REG_JOY_TRANS_H) | REG_JOYSTAT => {
                 io.serial.write_register(io_addr, value, &mut io.scheduler)
             }
 
@@ -1302,7 +1302,9 @@ pub mod consts {
     pub const REG_IR: Addr = 0x0400_0136;           //  -    -      Ancient - Infrared Register (Prototypes only)
     pub const REG_JOYCNT: Addr = 0x0400_0140;       //  2    R/W    SIO JOY Bus Control
     pub const REG_JOY_RECV: Addr = 0x0400_0150;     //  4    R/W    SIO JOY Bus Receive Data
+    pub const REG_JOY_RECV_H: Addr = REG_JOY_RECV_H;
     pub const REG_JOY_TRANS: Addr = 0x0400_0154;    //  4    R/W    SIO JOY Bus Transmit Data
+    pub const REG_JOY_TRANS_H: Addr = REG_JOY_TRANS_H;
     pub const REG_JOYSTAT: Addr = 0x0400_0158;      //  2    R/?    SIO JOY Bus Receive Status
     pub const REG_IE: Addr = 0x0400_0200;           //  2    R/W    Interrupt Enable Register
     pub const REG_IF: Addr = 0x0400_0202;           //  2    R/W    Interrupt Request Flags / IRQ Acknowledge
