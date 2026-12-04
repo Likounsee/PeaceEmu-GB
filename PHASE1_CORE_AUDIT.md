@@ -385,3 +385,14 @@ The shared data register at `0x0400012A` now has a distinct multiplayer-mode vie
 Regression test: `multiplayer_send_register_is_distinct_from_normal_8_bit_data`. Implementation commit: [301c382](https://github.com/Likounsee/PeaceEmu-GB/commit/301c38246665fb4909a949c732a671f19927f883).
 
 This completes the local register view only. Multiplayer shift/transfer scheduling, connected peer exchange, receive-word population and player-ID assignment remain unimplemented. CI for this code commit is pending.
+
+
+## Correction and extension — multiplayer idle state and receive registers — 2026-12-04
+
+The earlier checkpoint above incorrectly described both SI and SD as pulled high when no link endpoint is connected. The hardware reference distinguishes them: SI-Terminal=1 means this unit is a child/non-parent, while SD-Terminal=1 means all connected GBAs are ready. With no connected peer, the current disconnected baseline is therefore SI=1 and SD=0. The multiplayer SIOCNT read path now returns only bit 2 set and masks bit 3 as read-only status. Reference: [GBATEK, SIO Multi-Player Mode](https://mgba-emu.github.io/gbatek/#sio-multi-player-mode), which states that SD is high only when all GBAs are in multiplayer mode and that SI identifies the parent/child role.
+
+The four SIOMULTI0..3 registers now have independent 16-bit read/write backing values in multiplayer mode rather than always reading FFFF and discarding writes. They initialize to FFFF, matching the idle/no-data bus value. A disconnected unit is a child (SI high), so writes to the read-only slave Start/Busy bit do not create a phantom active transfer or schedule a completion event. SIOMLT_SEND remains separate from the normal 8-bit SIODATA8 latch.
+
+Save-state compatibility: adding the four receive slots changes the serialized SerialController payload. A dedicated SaveStateV8 decoder now migrates the immediately previous save-state layout, initializing the newly modeled slots to FFFF. The current save-state round trip also has an integration test covering SIOMLT_SEND and all four receive slots.
+
+Implementation commits: [e48ae58](https://github.com/Likounsee/PeaceEmu-GB/commit/e48ae58e34f85a05f825e53a4ca66b1e4c8246b8), [89b0841](https://github.com/Likounsee/PeaceEmu-GB/commit/89b084121faf9016f7047c1b1690b4698eeb93f9), [7d35400](https://github.com/Likounsee/PeaceEmu-GB/commit/7d35400a43297be6e8a1965bc52aa48b63cc0e0f). Regression coverage includes independent slot read/write, disconnected child start behavior, corrected SI/SD status, previous save-state migration, and current save-state round trip. Full CI is pending.
