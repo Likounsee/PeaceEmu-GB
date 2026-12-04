@@ -407,3 +407,12 @@ Fixed incomplete I/O dispatch for the multiplayer serial data window: SIOMULTI2 
 The latest SIO follow-up corrects multiplayer-mode SIOCNT status handling: disconnected SI and SD input lines are modeled pulled high and exposed as read-only status bits; attempted writes cannot alter them. A focused regression test was added in commit [d89ad14](https://github.com/Likounsee/PeaceEmu-GB/commit/d89ad140c8feb730ace731657b24a409ffcaa82f), with the audit detail recorded in [PHASE1_CORE_AUDIT.md](PHASE1_CORE_AUDIT.md).
 
 This does not complete multiplayer serial transfers or the SIO subsystem. Multiplayer payload exchange, player IDs, synchronized peer timing, UART and JOYBUS remain Phase 1 work. Phase 2 remains blocked. Overall project estimate remains 15%; this narrow register correction does not justify changing the project-level percentage. CI for the new code commit is not yet confirmed.
+
+
+## Phase 1 checkpoint — multiplayer SIO register semantics — 2026-12-04
+
+Two additional SIO register-level gaps are now covered on `main`:
+- Multiplayer SIOCNT reads expose disconnected SI/SD input pins as pulled-high, read-only status bits; attempts to write those status bits or the read-only ID/error fields do not affect readback ([d89ad14](https://github.com/Likounsee/PeaceEmu-GB/commit/d89ad140c8feb730ace731657b24a409ffcaa82f)).
+- The shared `0x0400012A` register now has a separate 16-bit `SIOMLT_SEND` latch in multiplayer mode, while normal 8-bit mode retains its own `SIODATA8` byte latch ([301c382](https://github.com/Likounsee/PeaceEmu-GB/commit/301c38246665fb4909a949c732a671f19927f883)).
+
+Regression tests cover both behaviors. The serial state remains isolated in the outer versioned save-state payload, leaving legacy nested `IoDevices` serialization unchanged. These changes do not implement multiplayer transfer synchronization or a link endpoint. UART and JOYBUS are also still outstanding. Phase 1 remains active, Phase 2 remains blocked, and the overall project estimate remains 15%. CI for the latest code commit is pending.
