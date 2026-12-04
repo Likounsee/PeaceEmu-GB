@@ -1257,17 +1257,19 @@ mod dma_execution_tests {
         ];
 
         for addr in unused_registers {
+            let halfword_shift = (addr & 2) * 8;
             assert_eq!(
                 gba.sysbus.load_16(addr, MemoryAccess::NonSeq),
-                prefetched as u16,
-                "unused I/O halfword {addr:#010x} must expose open bus"
+                (prefetched >> halfword_shift) as u16,
+                "unused I/O halfword {addr:#010x} must expose the addressed bus lane"
             );
             for lane in 0..2 {
+                let byte_addr = addr + lane;
+                let byte_shift = (byte_addr & 3) * 8;
                 assert_eq!(
-                    gba.sysbus.load_8(addr + lane, MemoryAccess::NonSeq),
-                    (prefetched >> (lane * 8)) as u8,
-                    "unused I/O byte {:#010x} must expose the correct bus lane",
-                    addr + lane
+                    gba.sysbus.load_8(byte_addr, MemoryAccess::NonSeq),
+                    (prefetched >> byte_shift) as u8,
+                    "unused I/O byte {byte_addr:#010x} must expose the correct bus lane"
                 );
             }
         }
@@ -2702,9 +2704,10 @@ mod dma_execution_tests {
         }
 
         for addr in [0x0400_004e, 0x0400_0056, 0x0400_0302] {
+            let expected = (prefetch_opcode >> ((addr & 2) * 8)) as u16;
             assert_eq!(
                 gba.sysbus.dma_load_16(0, addr, MemoryAccess::NonSeq),
-                prefetch_opcode as u16,
+                expected,
                 "DMA halfword read from unused I/O {addr:#010x}"
             );
             assert_eq!(gba.sysbus.dma_bus_value(0), prior_dma_value);
