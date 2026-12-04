@@ -192,6 +192,13 @@ fn io_word_is_write_only(addr: Addr) -> bool {
     )
 }
 
+/// A 32-bit I/O read with a readable low halfword and a write-only high
+/// halfword returns zero rather than exposing the device's internal state.
+#[inline]
+fn io_word_read_returns_zero(addr: Addr) -> bool {
+    !io_register_is_write_only(addr) && io_register_is_write_only(addr + 2)
+}
+
 fn dma_io_register_read(addr: Addr) -> Option<DmaIoRegisterRead> {
     const DMA_REG_BASE: Addr = 0x0400_00b0;
     const DMA_REG_END: Addr = 0x0400_00df;
@@ -965,6 +972,8 @@ impl BusIO for SysBus {
                 if io_read_access_is_mapped(io_offset, MemoryAccessWidth::MemoryAccess32) {
                     if io_word_is_write_only(addr) {
                         self.read_invalid(addr)
+                    } else if io_word_read_returns_zero(addr) {
+                        0
                     } else {
                     match dma_io_register_read(addr) {
                         // GBATEK specifies that a 32-bit I/O read uses open bus
@@ -1353,6 +1362,13 @@ mod tests {
         assert!(io_register_is_write_only(0x0400_0052)); // BLDALPHA
         assert!(!io_register_is_write_only(0x0400_0050)); // BLDCNT remains readable
         assert!(io_register_is_write_only(0x0400_0054)); // BLDY
+    }
+
+    #[test]
+    fn word_read_with_write_only_upper_halfword_returns_zero() {
+        assert!(io_word_read_returns_zero(0x0400_0050)); // BLDCNT + BLDALPHA
+        assert!(!io_word_read_returns_zero(0x0400_0052)); // BLDALPHA + BLDY
+        assert!(!io_word_read_returns_zero(0x0400_004c)); // MOSAIC + unused
     }
 
     #[test]
