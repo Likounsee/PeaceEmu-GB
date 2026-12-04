@@ -261,3 +261,18 @@ The first CI attempt for the broad pass, [47292145422](https://github.com/Likoun
 The follow-up review refined the documented open-bus list further. Additional true unused gaps around video and sound are now included: `0x4E–0x4F`, `0x56–0x5F`, and `0x8C–0x8F`. The zero-return exceptions `0x136`, `0x142`, `0x15A` and `0x206` remain mapped; DMA tests verify that those reads return zero and update the DMA data latch accordingly. The DMA internal-source unit test no longer treats the reserved tail byte `0x3FF` as a mapped register.
 
 The latest CI run [47292782958](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47292782958) failed because the same zero-read test had been inserted twice, causing Rust error E0428. The duplicate was removed in [d295560](https://github.com/Likounsee/PeaceEmu-GB/commit/d295560a5f4df417f3308ab4d4d952682dda5482). New CI run [47292957786](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47292957786) is pending; this code batch is not validated until that run completes successfully. No local tests were run.
+
+
+
+## Current checkpoint — aligned I/O access semantics and remaining core gaps — 2026-12-04
+
+A further hardware-width audit corrected the I/O decoder to classify byte/halfword accesses using their containing aligned halfword and word accesses using the lower halfword of the aligned word. This matters for unaligned CPU reads: e.g. a halfword at `0xA7` belongs to the `0xA6` FIFO-B register, while a word read at `0x0206` aligns to the readable WAITCNT word at `0x0204`. Tests now distinguish aligned words whose lower halfword is unused from unaligned word accesses that align onto a readable or write-only lower halfword. CPU and DMA open-bus tests also select the correct byte/halfword lane from the address.
+
+CI history for this correction:
+- [47292957786](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47292957786) exposed three test assumptions: unaligned DMA word reads at `0x4E`, an invalid BLDALPHA/BLDY unaligned-word expectation, and the `0xA7` halfword alignment check.
+- [47293227915](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47293227915) exposed one stale expectation for a 32-bit read at `0x0206`, which aligns to the readable WAITCNT word at `0x0204`.
+- The affected tests and alignment logic were corrected in commits `60dfc3a`, `96cc9e5`, `fd1979f`, `80a1b41`, and `f87e72d`.
+
+Current CI run [47293340320](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47293340320): Ubuntu workspace check, workspace tests and debugger-feature check have passed; macOS workspace check passed and tests are running; Windows is still waiting for its workspace check. The cross-platform run is not yet complete. No local test execution was available.
+
+The next Phase 1 hardware gaps found during the register sweep are not being silently treated as implemented: `REG_GREENSWAP` is declared but has no I/O read/write dispatch or GPU pixel effect, and the SIO/serial register block has no serial device state or transfer engine in `IoDevices`. These need separate hardware-accurate work, including save-state design and external-link behavior, before Phase 1 can be considered complete.
