@@ -1287,6 +1287,11 @@ mod dma_execution_tests {
         assert_eq!(gba.take_uart_transmit_byte(), Some(0x33));
         assert_eq!(gba.take_uart_transmit_byte(), Some(0x44));
         assert_eq!(gba.take_uart_transmit_byte(), None);
+        assert_ne!(
+            gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16),
+            0,
+            "FIFO-mode TX IRQ must assert when the queue becomes empty"
+        );
     }
 
     #[test]
