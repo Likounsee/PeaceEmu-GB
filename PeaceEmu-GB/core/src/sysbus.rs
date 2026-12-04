@@ -966,7 +966,6 @@ impl BusIO for SysBus {
                 if io_read_access_is_mapped(io_offset, MemoryAccessWidth::MemoryAccess32) {
                     if io_word_is_write_only(addr) {
                         self.read_invalid(addr)
-                    }
                     } else {
                     match dma_io_register_read(addr) {
                         // GBATEK specifies that a 32-bit I/O read uses open bus
