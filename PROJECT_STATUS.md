@@ -478,3 +478,10 @@ A mode-decode defect was caught by CI and corrected: SIOCNT bits 12–13 select 
 UART remains **partially implemented**, not cycle-accurate: core-side SC/SI bit sampling/generation, baud-derived scheduler events, parity generation/validation, complete pin-level peer integration and disconnect timing remain outstanding. Multiplayer cable synchronization and JOYBUS are also still open. See [PHASE1_CORE_AUDIT.md](PHASE1_CORE_AUDIT.md) for the exact implemented boundary and remaining work.
 
 The project remains in **Phase 1**. Phase 2 has not started. Overall estimate remains **15%** because the validated UART register/FIFO layer is only one part of hardware fidelity, and broad ROM compatibility and frontend integration remain unproven.
+
+
+## UART follow-up: TX and mode-transition correctness
+
+A second UART hardening pass corrected the lifetime of the non-FIFO send-full flag, prevented multiple bytes from being dequeued while one frame is in flight, and enforced Nintendo's requirement that both UART send and receive enables be cleared before leaving UART mode. RCNT mode changes are now guarded too, and UART bit 7 is preserved during RCNT writes. New regression tests cover these transitions and in-flight save-state restoration.
+
+This follow-up is committed on `main`, but its CI is not yet confirmed. The last fully green CI [47435255379](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47435255379) predates these changes. UART remains host-assisted and not cycle-accurate; Phase 1 remains active, Phase 2 remains blocked, and the overall estimate stays at 15% pending full hardware and compatibility validation.
