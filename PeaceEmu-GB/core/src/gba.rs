@@ -62,6 +62,27 @@ struct SaveState {
     serial: SerialController,
 }
 
+// Exact save-state layout immediately before JOYBUS registers were added.
+#[derive(Serialize, Deserialize)]
+struct SaveStateV10 {
+    scheduler: Scheduler,
+    io_devs: IoDevices,
+    cartridge: Cartridge,
+    ewram: Box<[u8]>,
+    iwram: Box<[u8]>,
+    interrupt_flags: u16,
+    cpu_state: arm7tdmi::SavedCpuState,
+    backup_save_snapshot: Option<Vec<u8>>,
+    cpu_open_bus_latch: CpuOpenBusLatch,
+    iwram_open_bus: u32,
+    dma_bus_values: [u32; 4],
+    dma_shared_bus_value: u32,
+    dma_start_pc: Option<u32>,
+    extended_waitcnt: u32,
+    green_swap: bool,
+    serial: SerialControllerV10,
+}
+
 // Exact save-state layout before player ID/error status became persistent.
 #[derive(Serialize, Deserialize)]
 struct SerialControllerV9 {
@@ -236,6 +257,29 @@ struct LegacySaveState {
     iwram: Box<[u8]>,
     interrupt_flags: u16,
     cpu_state: arm7tdmi::SavedCpuState,
+}
+
+impl From<SaveStateV10> for SaveState {
+    fn from(p: SaveStateV10) -> Self {
+        Self {
+            scheduler: p.scheduler,
+            io_devs: p.io_devs,
+            cartridge: p.cartridge,
+            ewram: p.ewram,
+            iwram: p.iwram,
+            interrupt_flags: p.interrupt_flags,
+            cpu_state: p.cpu_state,
+            backup_save_snapshot: p.backup_save_snapshot,
+            cpu_open_bus_latch: p.cpu_open_bus_latch,
+            iwram_open_bus: p.iwram_open_bus,
+            dma_bus_values: p.dma_bus_values,
+            dma_shared_bus_value: p.dma_shared_bus_value,
+            dma_start_pc: p.dma_start_pc,
+            extended_waitcnt: p.extended_waitcnt,
+            green_swap: p.green_swap,
+            serial: SerialController::from_v10_state(p.serial),
+        }
+    }
 }
 
 impl From<SaveStateV9> for SaveState {
@@ -511,7 +555,7 @@ fn decode_save_state(
             "trailing bytes in save state",
         )),
         Err(current_error) => {
-            decode_previous!(SaveStateV9);
+            decode_previous!(SaveStateV10);\n            decode_previous!(SaveStateV9);
             decode_previous!(SaveStateV8);
             decode_previous!(SaveStateV7);
             decode_previous!(SaveStateV6);
@@ -829,6 +873,17 @@ impl GameBoyAdvance {
     }
 
 
+
+    /// Execute a complete command from an external GameCube/JOYBUS host.
+    /// The caller is responsible for serial line timing and MSB-first framing.
+    /// Returns only the response bytes defined by the selected JOYBUS command.
+    pub fn joybus_execute_host_command(&mut self, command: u8, payload: [u8; 4]) -> Option<Vec<u8>> {
+        let (response, len, request_irq) = self.io_devs.joybus_execute_host_command(command, payload)?;
+        if request_irq {
+            signal_irq(&self.io_devs.intc.interrupt_flags, Interrupt::SerialCommunication);
+        }
+        Some(response[..len].to_vec())
+    }
 
     pub fn get_game_title(&self) -> String {
         self.sysbus.cartridge.header.game_title.clone()
