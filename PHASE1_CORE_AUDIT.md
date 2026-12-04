@@ -421,7 +421,7 @@ The host-driven SI/SD terminal levels remain external and are reset to disconnec
 
 ## Phase 1 UART mode — hardware audit and implementation contract — 2026-12-04
 
-The UART path is still deliberately unsupported by the runtime. The current serial controller rejects SIOCNT mode 3 rather than incorrectly treating it as normal 8-bit serial. The next implementation must model UART as its own state machine and must not reuse the normal transfer-completion path.
+At the time of this initial audit, the UART path was deliberately unsupported. This historical note is superseded by the implementation checkpoint below: the runtime now has a partial host-assisted UART layer, but it is not yet cycle-accurate and must not reuse the normal serial transfer-completion path.
 
 Hardware behavior established from the Nintendo AGB Programming Manual, Communication Functions §13.3 (pp. 142–145), cross-checked against GBATEK:
 - UART is selected when RCNT bit 15 is clear and SIOCNT bits 12–13 are both set. SIODATA8 is the shared 8-bit transmit/receive register; only its low byte is meaningful.
@@ -441,7 +441,7 @@ Implementation constraints:
 5. Define a frontend-independent byte/line endpoint for a future UART cable adapter. The GBA core owns UART framing/timing; the host adapter supplies incoming line transitions/bytes and observes outgoing frames. Do not add a process-global link manager to the core.
 6. Add tests for every status/control bit, FIFO full/empty transitions, FIFO reset sequence, 7/8-bit frames, parity success/failure, framing/overrun errors, CTS blocking, all four baud rates, IRQ modes, mode-switch restrictions, save-state round trips and legacy migration.
 
-References: [Nintendo AGB Programming Manual — Communication Functions, §13.3 UART (pp. 142–145)](https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf#page=142); [GBATEK — SIO UART mode](https://mgba-emu.github.io/gbatek/). The Nintendo manual is the primary behavioral reference; GBATEK is used as a secondary technical cross-check. This section records the hardware contract only; UART runtime support is not yet implemented.
+References: [Nintendo AGB Programming Manual — Communication Functions, §13.3 UART (pp. 142–145)](https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf#page=142); [GBATEK — SIO UART mode](https://mgba-emu.github.io/gbatek/). The Nintendo manual is the primary behavioral reference; GBATEK is used as a secondary technical cross-check. This section records the hardware contract; runtime status and limitations are documented in the subsequent implementation checkpoint.
 
 
 ### UART implementation checkpoint — 2026-12-04
