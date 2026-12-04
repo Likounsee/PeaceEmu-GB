@@ -253,3 +253,11 @@ The current open-bus ranges are now limited to the documented unused slots: `0x4
 The same pass corrected mixed-width handling. A 32-bit I/O read is classified by its lower halfword; when that lower fragment is readable and the upper halfword is unused or write-only, the upper half contributes zero instead of forcing the entire word to open bus or exposing a write-only register's internal value. MOSAIC at `0x4C` remains readable for this behavior; BLDY at `0x54` remains write-only. Tests now cover MOSAIC, BLDALPHA/BLDY, WAITCNT/unused, POSTFLG/HALTCNT, zero-return slots, and CPU/DMA reads across the reserved ranges.
 
 The first CI attempt for the broad pass, [47292145422](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47292145422), failed three regression tests because the test vectors still treated zero-return slots and the reserved I/O tail as mapped/open-bus opposites incorrectly. Those expectations were corrected in commits `6da8f7a` through `d3d7f38`; the follow-up run [47292651334](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47292651334) was cancelled by subsequent pushes. The latest code commit `d3d7f38` has no confirmed completed CI run yet. No local tests were run.
+
+
+
+## Final corrections to this I/O batch — 2026-12-04
+
+The follow-up review refined the documented open-bus list further. Additional true unused gaps around video and sound are now included: `0x4E–0x4F`, `0x56–0x5F`, and `0x8C–0x8F`. The zero-return exceptions `0x136`, `0x142`, `0x15A` and `0x206` remain mapped; DMA tests verify that those reads return zero and update the DMA data latch accordingly. The DMA internal-source unit test no longer treats the reserved tail byte `0x3FF` as a mapped register.
+
+The latest CI run [47292782958](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47292782958) failed because the same zero-read test had been inserted twice, causing Rust error E0428. The duplicate was removed in [d295560](https://github.com/Likounsee/PeaceEmu-GB/commit/d295560a5f4df417f3308ab4d4d952682dda5482). New CI run [47292957786](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47292957786) is pending; this code batch is not validated until that run completes successfully. No local tests were run.
