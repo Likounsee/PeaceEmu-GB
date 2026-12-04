@@ -465,3 +465,11 @@ UART follow-up hardening:
 - FIFO-mode TX IRQ is asserted when dequeue makes the FIFO empty; non-FIFO TX IRQ is asserted only when the host reports completion of a byte actually taken for transmission.
 - Added coverage for CTS blocking, baud/frame configuration, 7-bit masking, byte-wide SIODATA8 side effects, TX FIFO empty IRQ, spurious/double completion rejection and UART FIFO save-state round trips.
 - Current CI run [47434248370](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47434248370) is pending and has not assigned jobs yet; no test result is inferred.
+
+
+UART mode decode correction and CI checkpoint — 2026-12-04:
+- UART is selected by SIOCNT mode bits 12–13 both set (0x3000), not by the upper mode nibble alone. The regression fixtures now set the correct UART mode bits.
+- SIOCNT bit 7 is preserved in UART mode because it selects 7-bit versus 8-bit data; it is not the normal-mode Start/Busy bit. The UART-specific control branch runs before normal Start/Busy handling and no longer clears bit 7.
+- UART FIFO receive fixtures explicitly select 8-bit mode when sending bytes above 0x7f; the 7-bit test separately verifies masking. The baud/parity test retains the UART mode bits when changing configuration.
+- Full CI run [47435255379](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47435255379) passed on Ubuntu, Windows and macOS: workspace check, all 291 core tests, workspace tests and debugger-feature check. No failures remain in this run.
+- Relevant corrections: [6136209](https://github.com/Likounsee/PeaceEmu-GB/commit/61362097c9523a401f734f0e41a983cb237a863c), [f7edb63](https://github.com/Likounsee/PeaceEmu-GB/commit/f7edb63ddfe11f8ee56d96f1b3642cea07218afb), [c85bd62](https://github.com/Likounsee/PeaceEmu-GB/commit/c85bd622c3ce537230cc2554e8f5ad2adb86b044), [3bfc95e](https://github.com/Likounsee/PeaceEmu-GB/commit/3bfc95e431be57af364c5a1ff711e4ae4b9c4700).
