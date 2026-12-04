@@ -22,6 +22,7 @@ const DEFAULT_EXTENDED_WAITCNT: u32 = 0x0d00_0020;
 
 fn default_gpio_external_inputs() -> u8 { 0x0f }
 fn default_multiplayer_si_terminal() -> bool { true }
+fn default_uart_cts_ready() -> bool { false }
 const INTERRUPT_REGISTER_MASK: u16 = 0x3fff;
 const WAITCNT_WRITABLE_MASK: u16 = 0x5fff;
 
@@ -81,6 +82,8 @@ pub struct SerialController {
     uart_tx_len: u8,
     uart_rx_fifo: [u8; 4],
     uart_rx_len: u8,
+    #[serde(skip, default = "default_uart_cts_ready")]
+    uart_cts_ready: bool,
     // External pin levels are supplied by the host/link endpoint, not hardware state.
     #[serde(skip, default = "default_gpio_external_inputs")]
     gpio_external_inputs: u8,
@@ -109,6 +112,7 @@ impl Default for SerialController {
             uart_tx_len: 0,
             uart_rx_fifo: [0; 4],
             uart_rx_len: 0,
+            uart_cts_ready: default_uart_cts_ready(),
             gpio_external_inputs: default_gpio_external_inputs(),
         }
     }
@@ -200,7 +204,7 @@ impl SerialController {
             REG_SIODATA8 if self.normal_mode() == 0x2000 => self.multi_send = value,
             REG_SIODATA8 if self.normal_mode() == 0x3000 => {
                 if self.control & 0x0400 != 0 {
-                    let byte = value as u8;
+                    let byte = if self.control & 0x0080 != 0 { value as u8 } else { value as u8 & 0x7f };
                     if self.control & 0x0100 != 0 {
                         if self.uart_tx_len < 4 { self.uart_tx_fifo[self.uart_tx_len as usize] = byte; self.uart_tx_len += 1; }
                     } else if !self.uart_tx_full { self.uart_tx_data = byte; self.uart_tx_full = true; }
@@ -309,6 +313,7 @@ impl SerialController {
     /// Move the next UART transmit byte to the host-side line adapter.
     pub(crate) fn uart_take_transmit_byte(&mut self) -> Option<u8> {
         if self.normal_mode() != 0x3000 || self.control & 0x0400 == 0 { return None; }
+        if self.control & 0x0004 != 0 && !self.uart_cts_ready { return None; }
         if self.control & 0x0100 != 0 {
             if self.uart_tx_len == 0 { return None; }
             let byte = self.uart_tx_fifo[0];
@@ -332,6 +337,7 @@ impl SerialController {
     /// The caller reports parity/framing errors detected from the sampled bits.
     pub(crate) fn uart_receive_byte(&mut self, value: u8, frame_error: bool) -> bool {
         if self.normal_mode() != 0x3000 || self.control & 0x0800 == 0 { return false; }
+        let value = if self.control & 0x0080 != 0 { value } else { value & 0x7f };
         if frame_error {
             self.uart_error = true;
             return self.control & 0x4000 != 0;
@@ -352,6 +358,22 @@ impl SerialController {
             self.uart_rx_ready = true;
             self.control & 0x4000 != 0
         }
+    }
+
+    pub(crate) fn set_uart_cts_ready(&mut self, ready: bool) { self.uart_cts_ready = ready; }
+
+    pub(crate) fn uart_baud_rate(&self) -> Option<u32> {
+        if self.normal_mode() != 0x3000 { return None; }
+        Some(match self.control & 3 { 0 => 9_600, 1 => 38_400, 2 => 57_600, _ => 115_200 })
+    }
+
+    pub(crate) fn uart_data_bits(&self) -> Option<u8> {
+        (self.normal_mode() == 0x3000).then_some(if self.control & 0x0080 != 0 { 8 } else { 7 })
+    }
+
+    pub(crate) fn uart_parity(&self) -> Option<Option<bool>> {
+        if self.normal_mode() != 0x3000 { return None; }
+        Some(if self.control & 0x0200 == 0 { None } else { Some(self.control & 0x0008 != 0) })
     }
 
     /// Update the externally driven multiplayer terminal and player status.
@@ -470,6 +492,7 @@ impl SerialController {
             uart_tx_len: 0,
             uart_rx_fifo: [0; 4],
             uart_rx_len: 0,
+            uart_cts_ready: default_uart_cts_ready(),
             gpio_external_inputs: default_gpio_external_inputs(),
         }
     }
@@ -505,6 +528,7 @@ impl SerialController {
             uart_tx_len: 0,
             uart_rx_fifo: [0; 4],
             uart_rx_len: 0,
+            uart_cts_ready: default_uart_cts_ready(),
             gpio_external_inputs: default_gpio_external_inputs(),
         }
     }
