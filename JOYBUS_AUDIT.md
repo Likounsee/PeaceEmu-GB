@@ -16,7 +16,7 @@ The register address constants already exist in `PeaceEmu-GB/core/src/iodev.rs`:
 | JOY_TRANS_L / H | `0x04000154 / 0x04000156` | 16-bit each |
 | JOYSTAT | `0x04000158` | 16-bit |
 
-They are currently not dispatched through `IoDevices::read_16` / `write_16`, and the serial controller has no JOYBUS register state or host command interface. The constants and diagnostic names alone do not constitute an implementation.
+They are dispatched through `IoDevices::read_16` / `write_16` while RCNT selects JOYBUS mode. The dedicated `JoyBusController` stores the register state, and `GameBoyAdvance::joybus_execute_host_command` provides the host command boundary. The constants and diagnostic names alone did not constitute an implementation; the current code adds the first functional host-assisted layer.
 
 JOYBUS mode is selected when RCNT bits 15:14 are both set (`0xC000`). In this mode the GBA is the slave; the external host supplies commands and the serial line timing. SIOCNT is not used.
 
@@ -47,16 +47,16 @@ The older GBATEK material also has uncertainty around the exact JOYSTAT flag des
 
 These side effects should be tested at 32-bit access boundaries, not approximated by arbitrary halfword accesses.
 
-## Implementation shape
+## Current implementation contract and remaining validation
 
-1. Add a dedicated, serializable `JoyBusController` state rather than mixing JOYBUS fields into UART or multiplayer state.
-2. Keep host-provided command bytes, connection state and physical line timing outside save states. Persist the emulated JOYBUS registers and completion flags.
-3. Add a host-facing command boundary on `GameBoyAdvance` that accepts a complete host command/payload and returns the bytes the GBA should send. Do not invent a cable scheduler or claim cycle accuracy until the host-side electrical/timing model exists.
-4. Route the JOYBUS registers only while `RCNT & 0xC000 == 0xC000`; retain existing serial/GPIO routing for other modes.
-5. Model 32-bit JOY_RECV/JOY_TRANS accesses explicitly so word-level status side effects happen exactly once. Halfword accesses must not accidentally trigger word-only side effects.
-6. Raise the existing Serial Communication interrupt only on documented JOYBUS command completion and only when the verified JOYCNT enable bit is set.
-7. Add a new outer save-state version representing the exact current layout before JOYBUS state is added. Preserve V9, V8 and earlier migration paths; initialize JOYBUS fields to hardware defaults when decoding older states.
-8. Test all four commands, register masks, W1C flags, status transitions, halfword-vs-word side effects, IRQ gating, mode switching, save/restore, and migration from the immediately previous save-state layout.
+1. Keep the dedicated, serializable `JoyBusController` separate from UART and multiplayer state.
+2. Keep host connection state and physical line timing outside save states; persist the emulated registers and completion flags.
+3. Keep the host-facing `GameBoyAdvance::joybus_execute_host_command` boundary synchronous and host-driven. Do not invent a cable scheduler or claim cycle accuracy until an electrical/timing model exists.
+4. Route JOYBUS registers only while `RCNT & 0xC000 == 0xC000`; preserve serial/GPIO routing in other modes.
+5. Preserve word-only JOY_RECV/JOY_TRANS side effects; halfword accesses must not trigger them.
+6. Gate documented command-completion interrupts with JOYCNT bit 5.
+7. Preserve the SaveStateV10 migration path and all older V9/V8/legacy decoders.
+8. Continue validating response framing and byte order against hardware-backed traces, reset behavior, command edge cases, and host-side integration with a real peer.
 
 ## Implementation checkpoint — 2026-12-04
 
