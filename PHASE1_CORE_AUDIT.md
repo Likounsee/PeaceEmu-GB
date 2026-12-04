@@ -292,3 +292,33 @@ Relevant commits: [8b1d88f](https://github.com/Likounsee/PeaceEmu-GB/commit/8b1d
 Hardware basis: [GBATEK — Green Swap](https://mgba-emu.github.io/gbatek/#4000002h-undocumented-green-swap-rw). This behavior is a final-output operation after BG/OBJ mixing. The SIO/serial block remains unimplemented and is the next major Phase 1 subsystem to audit and implement. No Phase 2 integration work has started.
 
 CI for this code batch is still running/queued and must pass on Ubuntu, macOS and Windows before this work is considered validated. No local Cargo tests were available in the remote editing environment.
+
+
+## Phase 1 serial-port audit — implementation boundary — 2026-12-04
+
+The next major hardware gap is the serial communication block. The current source confirms:
+- `Interrupt::SerialCommunication` and IF bit 7 already exist, so the IRQ destination is present.
+- The scheduler has no serial-transfer event, and the GBA event loop has no serial event handler.
+- `IoDevices` has no serial controller state. The SIODATA/SIOMULTI/SIOCNT register declarations at `0x120–0x12A` remain commented out; RCNT/JOYCNT/JOY data constants exist, but there is no corresponding read/write device implementation.
+- The register-map decoder intentionally keeps zero-return and unused slots distinct; the serial register aperture must be added as mapped hardware, not by weakening the unused-gap handling.
+
+Hardware mode selection is controlled jointly by RCNT bits 14–15 and SIOCNT bits 12–13:
+- RCNT bit 15 clear + SIOCNT 00: normal 8-bit serial.
+- RCNT bit 15 clear + SIOCNT 01: normal 32-bit serial.
+- RCNT bit 15 clear + SIOCNT 10: 16-bit multiplayer serial (up to four units).
+- RCNT bit 15 clear + SIOCNT 11: UART.
+- RCNT top bits 10: general-purpose four-pin GPIO.
+- RCNT top bits 11: JOYBUS.
+
+Normal-mode SIOCNT bit 7 starts a transfer and is cleared by hardware on completion; bit 14 requests the serial IRQ. The 8-/32-bit data registers are shared with the multiplayer and UART mappings. The Nintendo AGB programming manual specifies full-duplex shifting, MSB-first output, and input sampling on the opposite clock edge. GBATEK documents the normal-mode clock choices (256 kHz and 2 MHz) and the separate external-clock/slave behavior. An internal-clock transfer with no connected peer sees the idle-high SI line; an external-clock transfer must not be completed by an invented local timer because it depends on incoming clock edges.
+
+Design constraints for implementation:
+1. Add a dedicated serial controller/state machine, not scattered register fields in `IoDevices`.
+2. Add a scheduler event for normal-mode completion and route it through the GBA event loop; append new event variants so historical event discriminants remain stable.
+3. Keep the existing serial IRQ bit 7 and signal it only when the hardware mode's transfer-completion condition is met and IRQ enable is set.
+4. Model no-peer idle-line behavior separately from an actual connected peer. A later link endpoint must exchange bits/words and clock edges between emulator instances without making the core depend on a frontend.
+5. Implement multiplayer, UART, GPIO and JOYBUS as distinct mode handlers; do not pretend they are all ordinary 8/32-bit loopback.
+6. Preserve save-state compatibility by storing new serial state in a versioned outer save-state field, as done for GreenSwap and extended WRAM state, rather than silently changing the nested legacy `IoDevices` wire layout.
+7. Test register masks/readback, mode transitions, internal/external clock behavior, transfer completion timing, IRQ gating, peer/no-peer behavior and save-state migration.
+
+References: [GBATEK communication ports](https://mgba-emu.github.io/gbatek/), [Nintendo AGB Programming Manual — Communication Functions](https://mutantstargoat.com/~nuclear/tmp/gba_prog_manual.pdf), [mGBA SIO implementation](https://sources.debian.org/src/mgba/0.8.4%2Bdfsg-2/src/gba/sio.c). mGBA is an implementation reference, not a substitute for hardware documentation. No SIO runtime behavior has been claimed implemented by this audit.
