@@ -177,3 +177,12 @@ Hardware basis: the register map's W/RW access annotations and GBATEK's rule for
 The latest source comparison does not provide enough evidence to implement bit 0 safely. The current GBATEK fork describes it as disabling both 32 KiB and 256 KiB WRAM, with accesses becoming empty/prefetch, but adds an endrift note that it swaps the `0x00000000–0x01FFFFFF` and `0x02000000–0x03FFFFFF` windows while retaining BIOS protection. The older archived GBATEK text omits that swap note and describes only disable/empty-prefetch. The public mGBA implementation evidence located for the extended register covers EWRAM wait-state control, not a confirmed bit-0 address decoder. These descriptions conflict on the resulting address map, and there is no hardware trace or independent implementation/test fixture to settle it.
 
 Decision: keep bit 0 stored/readable but do not change memory routing. A correct implementation requires a test ROM or hardware trace that distinguishes (a) open-bus/empty memory, (b) a swap of low address windows, (c) BIOS protection, and (d) behavior with bit 5 independently enabled/disabled. References: [current GBATEK fork](https://mgba-emu.github.io/gbatek/#gba-system-control), [archived GBATEK](https://archive.ph/Ws1cO), [mGBA memory control implementation](https://github.com/mgba-emu/mgba/blob/master/src/gba/io.c).
+
+
+## PPU write-only readback follow-up — BLDALPHA
+
+A review against the GBA register access table found that `0x04000052` (`BLDALPHA`) is marked write-only, but was missing from the SysBus write-only halfword decoder. The adjacent `BLDCNT` register at `0x04000050` remains readable, while `BLDY` at `0x04000054` is write-only. Commit `9c66763` adds the missing `0x0052` case and a regression test asserting all three classifications. The existing per-width SysBus read paths consult this shared halfword predicate, so the correction applies to byte and halfword reads and to mixed 32-bit reads through their constituent halfwords.
+
+Reference: [gbadoc GBA register map — affine/window/effects registers](https://github.com/gbadev-org/gbadoc/blob/main/content/registers.md), which explicitly labels BLDALPHA as write-only.
+
+CI validation for `9c66763` is pending; do not treat this correction as validated until its push workflow completes.
