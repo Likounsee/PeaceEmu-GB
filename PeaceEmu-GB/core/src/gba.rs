@@ -1190,6 +1190,47 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn sound_bias_is_readable_and_writable_through_sysbus_while_sound_is_disabled() {
+        let mut gba = test_gba();
+        const SOUNDBIAS: u32 = 0x0400_0088;
+
+        // SOUNDBIAS is R/W and remains accessible with the PSG master switch off.
+        assert_eq!(gba.sysbus.load_16(SOUNDBIAS, MemoryAccess::NonSeq), 0x0200);
+        gba.sysbus.store_16(SOUNDBIAS, 0xc2ab, MemoryAccess::NonSeq);
+        assert_eq!(gba.sysbus.load_16(SOUNDBIAS, MemoryAccess::NonSeq), 0xc2aa);
+        assert_eq!(gba.sysbus.load_16(SOUNDBIAS + 1, MemoryAccess::NonSeq), 0xc2aa);
+    }
+
+    #[test]
+    fn wave_ram_sysbus_access_targets_the_bank_not_currently_played() {
+        let mut gba = test_gba();
+        const SOUNDCNT_X: u32 = 0x0400_0084;
+        const SOUND3CNT_L: u32 = 0x0400_0070;
+        const WAVE_RAM: u32 = 0x0400_0090;
+
+        gba.sysbus.store_16(SOUNDCNT_X, 0x0080, MemoryAccess::NonSeq);
+
+        // Bank 0 is selected for playback, so CPU accesses target bank 1.
+        gba.sysbus.store_16(SOUND3CNT_L, 0x0000, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(WAVE_RAM, 0x3344, MemoryAccess::NonSeq);
+
+        // Select bank 1 for playback; accesses now target bank 0.
+        gba.sysbus.store_16(SOUND3CNT_L, 0x0040, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(WAVE_RAM, 0x1122, MemoryAccess::NonSeq);
+        assert_eq!(
+            gba.sysbus.load_16(WAVE_RAM, MemoryAccess::NonSeq),
+            0x1122
+        );
+
+        // Switching playback back to bank 0 exposes the independent bank 1.
+        gba.sysbus.store_16(SOUND3CNT_L, 0x0000, MemoryAccess::NonSeq);
+        assert_eq!(
+            gba.sysbus.load_16(WAVE_RAM, MemoryAccess::NonSeq),
+            0x3344
+        );
+    }
+
+    #[test]
     fn cpu_byte_read_from_haltcnt_uses_open_bus_but_postflg_is_readable() {
         let mut gba = test_gba();
         const EXEC_ADDR: u32 = 0x0300_0100;
