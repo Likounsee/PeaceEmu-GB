@@ -194,3 +194,8 @@ A further width-specific gap was found after adding the BLDALPHA halfword rule: 
 ## Correction: BLDALPHA access mode
 
 The previous follow-up note incorrectly stated that `BLDALPHA` at `0x04000052` is write-only. The repository's own register map at `core/src/iodev.rs` line 493 labels it `R/W`, consistent with the read implementation in `IoDevices::read_16`. The write-only decoder must therefore not mask this register. Commits `9c66763` and `fedb9a0` temporarily introduced an incorrect write-only classification and a mixed-word zero path based on it; commit `82de8f5` removes both behaviors and adds a test asserting that `BLDCNT` and `BLDALPHA` are readable while `BLDY` remains write-only. The earlier BLDALPHA write-only conclusions above are superseded. The latest correction's CI is pending.
+
+
+## HALTCNT write-only byte read
+
+The I/O register map labels `POSTFLG` at `0x04000300` as one-byte R/W and `HALTCNT` at `0x04000301` as one-byte W. The previous write-only predicate covered the PPU/FIFO halfword regions and omitted this isolated byte register. Commit `8fbfa5f` adds offset `0x0301` to `io_register_is_write_only`; the existing SysBus byte-read path then returns the CPU open-bus value instead of calling `IoDevices::read_8`. A focused test ensures POSTFLG remains readable and HALTCNT is classified write-only. Reads spanning both bytes at wider widths are not specially altered pending confirmation of the hardware's mixed-width rule.
