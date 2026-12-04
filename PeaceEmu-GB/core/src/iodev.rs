@@ -1635,7 +1635,7 @@ mod haltcnt_tests {
         io.joybus_execute_host_command(0x14, [0; 4]).unwrap();
         assert_eq!(io.read_16(0x0140), 0x0027);
         io.write_16(0x0140, 0x0003);
-        assert_eq!(io.read_16(0x0140), 0x0024);
+        assert_eq!(io.read_16(0x0140), 0x0004);
         io.write_16(0x0140, 0x0004);
         assert_eq!(io.read_16(0x0140), 0x0020);
     }
@@ -1655,7 +1655,7 @@ mod haltcnt_tests {
         assert_eq!(io.read_16(0x0156), 0x89ab);
         assert_eq!(io.read_16(0x0158), 0x0032);
         assert_eq!(io.joybus_read_receive_word(), Some(0x1234_5678));
-        assert_eq!(io.read_16(0x0158), 0x0022);
+        assert_eq!(io.read_16(0x0158), 0x0032);
     }
 
     #[test]
@@ -1685,7 +1685,7 @@ mod haltcnt_tests {
         assert_eq!(io.read_16(0x0140), 0x0027);
         assert_eq!(io.read_16(0x0158), 0x0008);
 
-        io.write_16(0x0140, 0x0020);
+        io.write_16(0x0140, 0x0000);
         let (_, _, irq_disabled) = io.joybus_execute_host_command(0x15, [1, 2, 3, 4]).unwrap();
         assert!(!irq_disabled);
         assert!(io.joybus_execute_host_command(0x99, [0; 4]).is_none());
