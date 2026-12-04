@@ -667,6 +667,57 @@ impl GameBoyAdvance {
         self.io_devs.set_serial_gpio_inputs(input_levels);
     }
 
+    /// Drive multiplayer link status from a host-side cable/link adapter.
+    /// SI low marks this console as the parent; SD high means every connected
+    /// console is ready. Pass no player ID until the first transfer completes.
+    pub fn set_multiplayer_link_status(
+        &mut self,
+        si_terminal: bool,
+        sd_terminal: bool,
+        player_id: Option<u8>,
+    ) {
+        self.io_devs
+            .serial
+            .set_multiplayer_link_status(si_terminal, sd_terminal, player_id);
+    }
+
+    /// Read the local multiplayer send word for a host-side link adapter.
+    pub fn multiplayer_send_data(&self) -> Option<u16> {
+        self.io_devs.serial.multiplayer_send_data()
+    }
+
+    /// Whether this console is waiting for its multiplayer transfer to finish.
+    pub fn multiplayer_transfer_active(&self) -> bool {
+        self.io_devs.serial.multiplayer_transfer_active()
+    }
+
+    /// Deliver the synchronized receive words from the host-side link adapter.
+    /// Returns false if no multiplayer transfer is currently awaiting completion.
+    pub fn complete_multiplayer_transfer(
+        &mut self,
+        received_data: [u16; 4],
+        player_id: u8,
+        error: bool,
+    ) -> bool {
+        let Some(request_irq) = self.io_devs.serial.complete_multiplayer_transfer(
+            received_data,
+            player_id,
+            error,
+        ) else {
+            return false;
+        };
+
+        if request_irq {
+            signal_irq(
+                &self.io_devs.intc.interrupt_flags,
+                Interrupt::SerialCommunication,
+            );
+        }
+        true
+    }
+
+
+
     pub fn get_game_title(&self) -> String {
         self.sysbus.cartridge.header.game_title.clone()
     }
@@ -1163,6 +1214,37 @@ mod dma_execution_tests {
         assert_eq!(gba.sysbus.load_16(0x0400_0122, MemoryAccess::NonSeq), 0x2222);
         assert_eq!(gba.sysbus.load_16(0x0400_0124, MemoryAccess::NonSeq), 0x3333);
         assert_eq!(gba.sysbus.load_16(0x0400_0126, MemoryAccess::NonSeq), 0x4444);
+    }
+
+    #[test]
+    fn multiplayer_link_endpoint_completes_transfer_and_raises_irq() {
+        let mut gba = test_gba();
+        gba.set_multiplayer_link_status(false, true, None);
+        gba.sysbus.store_16(0x0400_012a, 0xbeef, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x6080, MemoryAccess::NonSeq);
+
+        assert!(gba.multiplayer_transfer_active());
+        assert_eq!(gba.multiplayer_send_data(), Some(0xbeef));
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x00fc, 0x0088);
+        for addr in [0x0400_0120, 0x0400_0122, 0x0400_0124, 0x0400_0126] {
+            assert_eq!(gba.sysbus.load_16(addr, MemoryAccess::NonSeq), 0xffff);
+        }
+
+        assert!(gba.complete_multiplayer_transfer(
+            [0x1111, 0x2222, 0x3333, 0x4444],
+            0,
+            false,
+        ));
+        assert!(!gba.multiplayer_transfer_active());
+        assert_eq!(gba.sysbus.load_16(0x0400_0120, MemoryAccess::NonSeq), 0xbeef);
+        assert_eq!(gba.sysbus.load_16(0x0400_0122, MemoryAccess::NonSeq), 0x2222);
+        assert_eq!(gba.sysbus.load_16(0x0400_0124, MemoryAccess::NonSeq), 0x3333);
+        assert_eq!(gba.sysbus.load_16(0x0400_0126, MemoryAccess::NonSeq), 0x4444);
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x00fc, 0x0018);
+        assert_ne!(
+            gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16),
+            0
+        );
     }
 
     #[test]
