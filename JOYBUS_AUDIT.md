@@ -58,6 +58,20 @@ These side effects should be tested at 32-bit access boundaries, not approximate
 7. Add a new outer save-state version representing the exact current layout before JOYBUS state is added. Preserve V9, V8 and earlier migration paths; initialize JOYBUS fields to hardware defaults when decoding older states.
 8. Test all four commands, register masks, W1C flags, status transitions, halfword-vs-word side effects, IRQ gating, mode switching, save/restore, and migration from the immediately previous save-state layout.
 
+## Implementation checkpoint — 2026-12-04
+
+The first JOYBUS controller layer is now present on `main`:
+
+- Dedicated `JoyBusController` state stores JOYCNT, JOY_RECV, JOY_TRANS and JOYSTAT; it is nested in the serial snapshot so it is serialized without changing the legacy `IoDevices` wire layout.
+- JOYCNT, both halfwords of JOY_RECV/JOY_TRANS, and JOYSTAT are routed only while RCNT selects JOYBUS mode.
+- JOYCNT completion flags are write-one-to-clear; bit 5 controls the documented JOYBUS IRQs. JOYSTAT user bits 4–5 are writable while communication status bits remain device-controlled.
+- Host-facing `GameBoyAdvance::joybus_execute_host_command` accepts commands 0xFF, 0x00, 0x15 and 0x14 and returns the command response bytes. The host remains responsible for electrical timing and MSB-first framing; this API does not claim cycle-accurate serial signaling.
+- Word reads of JOY_RECV clear JOYSTAT bit 3; word writes of JOY_TRANS set JOYSTAT bit 1. Halfword accesses do not trigger those word-only side effects.
+- The current save-state format now includes JOYBUS state. SaveStateV10/SerialControllerV10 preserve the exact immediately previous wire layout and migrate old saves with default JOYBUS registers. Earlier V9/V8 and older migrations remain in the decoder.
+- Regression tests cover mode gating, W1C completion flags, data registers, all four host commands, IRQ gating, word-only status effects, current save-state round trips and V10 migration.
+
+This is a **first functional host-assisted JOYBUS foundation**, not a complete GameCube link implementation. Remaining work includes validating exact response framing/byte order against hardware-backed traces, protocol edge cases and reset semantics, full register masks, and host-side integration/testing with a real peer. The controller does not model cable line transitions, bit-level timing, or command timeouts.
+
 ## Phase status
 
-JOYBUS is **audited but not implemented** at this snapshot. No JOYBUS runtime code or save-state schema has been changed by this audit. The IRQ-enable decision is now cross-checked against both the 2001 and 2005 Nintendo manuals; the next implementation lot must still add the controller, mode-aware register routing, explicit word-access side effects, host command boundary, save-state migration, and regression coverage. UART remains a partial host-assisted implementation; this document does not upgrade its completion status. Phase 1 remains open, and Phase 2 must not start until the core correctness/compatibility gates are met.
+JOYBUS has moved from audited-only to **partially implemented**. It is not complete and does not close Phase 1. UART remains a partial host-assisted implementation. Phase 1 remains open, and Phase 2 must not start until the core correctness/compatibility gates are met.
