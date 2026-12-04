@@ -1284,6 +1284,25 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn mixed_32bit_io_reads_keep_readable_low_halfword() {
+        let mut gba = test_gba();
+
+        gba.sysbus.store_16(0x0400_0204, 0x1234, MemoryAccess::NonSeq);
+        assert_eq!(
+            gba.sysbus.load_32(0x0400_0204, MemoryAccess::NonSeq),
+            0x0000_1234,
+            "WAITCNT followed by an unused halfword must retain the readable low half"
+        );
+
+        gba.sysbus.store_8(0x0400_0300, 1, MemoryAccess::NonSeq);
+        assert_eq!(
+            gba.sysbus.load_32(0x0400_0300, MemoryAccess::NonSeq),
+            1,
+            "POSTFLG/HALTCNT followed by unused I/O must not become open bus"
+        );
+    }
+
+    #[test]
     fn wave_ram_sysbus_access_targets_the_bank_not_currently_played() {
         let mut gba = test_gba();
         const SOUNDCNT_X: u32 = 0x0400_0084;
