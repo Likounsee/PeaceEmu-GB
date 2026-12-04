@@ -1227,6 +1227,14 @@ mod dma_execution_tests {
                 "unused I/O halfword at {:#010x} must select the high bus lane",
                 addr + 2
             );
+            for byte_lane in 0..4 {
+                assert_eq!(
+                    gba.sysbus.load_8(addr + byte_lane, MemoryAccess::NonSeq),
+                    (prefetched >> (byte_lane * 8)) as u8,
+                    "unused I/O byte at {:#010x} must select the correct open-bus lane",
+                    addr + byte_lane
+                );
+            }
         }
 
         gba.sysbus.store_16(0x0400_010e, 0xffff, MemoryAccess::NonSeq);
