@@ -1229,10 +1229,11 @@ mod dma_execution_tests {
             );
         }
 
+        gba.sysbus.store_16(0x0400_010e, 0xffff, MemoryAccess::NonSeq);
         assert_eq!(
             gba.sysbus.load_16(0x0400_010e, MemoryAccess::NonSeq),
-            gba.io_devs.timers.timers[3].counter,
-            "the adjacent TM3CNT_H register must remain readable"
+            0x00c7,
+            "the adjacent TM3CNT_H register must remain readable with its hardware mask"
         );
     }
 
