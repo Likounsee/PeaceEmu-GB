@@ -416,3 +416,16 @@ Two additional SIO register-level gaps are now covered on `main`:
 - The shared `0x0400012A` register now has a separate 16-bit `SIOMLT_SEND` latch in multiplayer mode, while normal 8-bit mode retains its own `SIODATA8` byte latch ([301c382](https://github.com/Likounsee/PeaceEmu-GB/commit/301c38246665fb4909a949c732a671f19927f883)).
 
 Regression tests cover both behaviors. The serial state remains isolated in the outer versioned save-state payload, leaving legacy nested `IoDevices` serialization unchanged. These changes do not implement multiplayer transfer synchronization or a link endpoint. UART and JOYBUS are also still outstanding. Phase 1 remains active, Phase 2 remains blocked, and the overall project estimate remains 15%. CI for the latest code commit is pending.
+
+
+## Phase 1 checkpoint — multiplayer idle semantics and save-state safety — 2026-12-04
+
+The SIO multiplayer register audit has been extended beyond basic address decoding:
+- Corrected disconnected SIOCNT status to SI=1 (child/non-parent) and SD=0 (no complete ready chain); the earlier note claiming both high was inaccurate and is superseded by the detailed correction in [PHASE1_CORE_AUDIT.md](PHASE1_CORE_AUDIT.md).
+- SIOMULTI0..3 now have independent 16-bit read/write storage; SIOMLT_SEND remains independent of normal 8-bit SIODATA8.
+- A disconnected child cannot start a transfer through the read-only slave Start/Busy bit, avoiding a permanently busy controller with no scheduled completion.
+- Added SaveStateV8 migration for the prior serialized SerialController layout and an integration round-trip test for the multiplayer send and four receive registers.
+
+Relevant code commits: [e48ae58](https://github.com/Likounsee/PeaceEmu-GB/commit/e48ae58e34f85a05f825e53a4ca66b1e4c8246b8), [0fd9e7b](https://github.com/Likounsee/PeaceEmu-GB/commit/0fd9e7b3903dc91d3b11f42f1e72e289c32e0621), [89b0841](https://github.com/Likounsee/PeaceEmu-GB/commit/89b084121faf9016f7047c1b1690b4698eeb93f9), [d2de70e](https://github.com/Likounsee/PeaceEmu-GB/commit/d2de70e2f4fb080033511734652eb36cb150482c), [7d35400](https://github.com/Likounsee/PeaceEmu-GB/commit/7d35400a43297be6e8a1965bc52aa48b63cc0e0f).
+
+The full multiplayer cable protocol and synchronized multi-instance link endpoint remain unimplemented; UART and JOYBUS remain outstanding. Phase 1 stays active, Phase 2 stays blocked, and the global estimate remains 15%. CI for the latest code changes is pending; no completion claim is made before all platforms finish.
