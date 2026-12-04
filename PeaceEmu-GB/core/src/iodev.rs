@@ -350,7 +350,7 @@ impl BusIO for IoDevices {
 
             REG_POSTFLG => io.post_boot_flag as u16,
             REG_HALTCNT => 0,
-            REG_SIODATA32_L | REG_SIODATA32_H | REG_SIOCNT | REG_SIODATA8 => io.serial.read_register(io_addr),
+            REG_SIODATA32_L..=REG_SIOMULTI3 | REG_SIOCNT | REG_SIODATA8 => io.serial.read_register(io_addr),
             REG_RCNT => io.serial.read_register(io_addr),
             REG_KEYINPUT => io.keyinput & 0x03ff,
             REG_KEYCNT => io.keycnt,
@@ -545,7 +545,7 @@ impl BusIO for IoDevices {
                 (*io.sysbus_ptr).on_extended_waitcnt_written(io.extended_waitcnt);
             }
 
-            REG_SIODATA32_L | REG_SIODATA32_H | REG_SIOCNT | REG_SIODATA8 | REG_RCNT => {
+            REG_SIODATA32_L..=REG_SIOMULTI3 | REG_SIOCNT | REG_SIODATA8 | REG_RCNT => {
                 io.serial.write_register(io_addr, value, &mut io.scheduler)
             }
 
