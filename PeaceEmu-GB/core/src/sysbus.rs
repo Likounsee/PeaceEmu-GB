@@ -928,14 +928,14 @@ impl BusIO for SysBus {
             IOMEM_ADDR => {
                 let io_offset = addr & 0x00ff_ffff;
                 if io_read_access_is_mapped(io_offset, MemoryAccessWidth::MemoryAccess32) {
-                    let low = dma_io_register_read(addr);
-                    let high = dma_io_register_read(addr.wrapping_add(2));
-                    match (low, high) {
-                        (Some(DmaIoRegisterRead::OpenBus), Some(DmaIoRegisterRead::OpenBus)) => {
-                            self.read_invalid(addr)
-                        }
-                        (Some(DmaIoRegisterRead::Zero | DmaIoRegisterRead::Control { .. }), _) => 0,
-                        _ => self.io.read_32(io_offset),
+                    match dma_io_register_read(addr) {
+                        // GBATEK specifies that a 32-bit I/O read uses open bus
+                        // when its lower halfword is write-only. If the lower
+                        // halfword is readable (including CNT_L, which reads
+                        // as zero), the 32-bit read returns zero.
+                        Some(DmaIoRegisterRead::OpenBus) => self.read_invalid(addr),
+                        Some(DmaIoRegisterRead::Zero | DmaIoRegisterRead::Control { .. }) => 0,
+                        None => self.io.read_32(io_offset),
                     }
                 } else {
                     self.read_invalid(addr)
