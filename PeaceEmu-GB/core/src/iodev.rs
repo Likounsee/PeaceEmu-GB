@@ -91,6 +91,12 @@ impl SerialController {
             REG_SIODATA32_L if self.normal_mode() == 0x1000 => self.data32 as u16,
             REG_SIODATA32_H if self.normal_mode() == 0x1000 => (self.data32 >> 16) as u16,
             REG_SIODATA8 if self.normal_mode() == 0 => self.data8 as u16,
+            REG_SIOCNT if self.normal_mode() == 0x2000 => {
+                // In multiplayer mode SI/SD are input status pins, not writable
+                // control bits. With no attached cable endpoint both pins are
+                // pulled high; the unit therefore observes itself as a slave.
+                (self.control & Self::SIOCNT_WRITABLE_MASK) | 0x000c
+            }
             REG_SIOCNT => (self.control & Self::SIOCNT_WRITABLE_MASK) | 0x0004,
             REG_RCNT if self.rcnt & 0xc000 == 0x8000 => {
                 let directions = (self.rcnt >> 4) & 0x0f;
@@ -905,6 +911,23 @@ mod haltcnt_tests {
         for addr in [0x0120, 0x0122, 0x0124, 0x0126] {
             assert_eq!(io.read_16(addr), 0xffff, "unmapped multiplayer slot {addr:#06x}");
         }
+    }
+
+    #[test]
+    fn multiplayer_si_and_sd_terminal_bits_are_read_only_pulled_up_status() {
+        let mut io = test_io_devices();
+
+        // The disconnected serial pins are pulled high. In multiplayer mode
+        // this means SI identifies this unit as a slave and SD reports idle.
+        io.write_16(0x0128, 0x2073);
+        assert_eq!(io.read_16(0x0128) & 0x007c, 0x000c);
+
+        // Attempts to clear the status pins or set the read-only ID/error
+        // fields must not change their externally visible values.
+        io.write_16(0x0128, 0x2003);
+        let status = io.read_16(0x0128);
+        assert_eq!(status & 0x007c, 0x000c);
+        assert_eq!(status & 0x0030, 0);
     }
 
     #[test]
