@@ -169,6 +169,7 @@ fn io_register_is_write_only(addr: Addr) -> bool {
         addr & 0xffff,
         0x0040..=0x0046
             | 0x004c
+            | 0x0052
             | 0x0054
             | 0x00a0..=0x00a7
     )
@@ -1346,6 +1347,13 @@ mod tests {
 
 
     use super::*;
+
+    #[test]
+    fn write_only_blend_alpha_reads_use_open_bus_without_masking_blend_control() {
+        assert!(io_register_is_write_only(0x0400_0052)); // BLDALPHA
+        assert!(!io_register_is_write_only(0x0400_0050)); // BLDCNT remains readable
+        assert!(io_register_is_write_only(0x0400_0054)); // BLDY
+    }
 
     #[test]
     fn io_read_decode_distinguishes_the_register_aperture_from_unused_memory() {
