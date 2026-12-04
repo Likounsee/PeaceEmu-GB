@@ -2574,6 +2574,42 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn dma_reads_from_unused_timer_serial_io_gap_preserve_channel_latch() {
+        let mut gba = test_gba();
+        let prior_dma_value = 0xdead_beef;
+        let prefetch_opcode = 0xe353_0000;
+
+        gba.sysbus.store_32(0x0200_0000, prior_dma_value, MemoryAccess::NonSeq);
+        assert_eq!(
+            gba.sysbus.dma_load_32(0, 0x0200_0000, MemoryAccess::NonSeq),
+            prior_dma_value
+        );
+
+        gba.sysbus.store_32(0x0300_0000, 0xe1a0_0000, MemoryAccess::NonSeq);
+        gba.sysbus.store_32(0x0300_0004, prefetch_opcode, MemoryAccess::NonSeq);
+        gba.cpu.pc = 0x0300_0000;
+        gba.cpu.reload_pipeline32();
+        assert_eq!(gba.cpu.get_prefetched_opcode(), prefetch_opcode);
+
+        // 0x110..=0x11F is the unused gap between TM3CNT_H and SIO.
+        // These reads must use the CPU's prefetch value without replacing
+        // the requesting DMA channel's retained source-data latch.
+        assert_eq!(
+            gba.sysbus.dma_load_32(0, 0x0400_0110, MemoryAccess::NonSeq),
+            prefetch_opcode
+        );
+        assert_eq!(
+            gba.sysbus.dma_load_16(0, 0x0400_0110, MemoryAccess::NonSeq),
+            prefetch_opcode as u16
+        );
+        assert_eq!(
+            gba.sysbus.dma_load_16(0, 0x0400_0112, MemoryAccess::NonSeq),
+            (prefetch_opcode >> 16) as u16
+        );
+        assert_eq!(gba.sysbus.dma_bus_value(0), prior_dma_value);
+    }
+
+    #[test]
     fn dma_transfer_from_unmapped_io_uses_cpu_prefetch_opcode() {
         let mut gba = test_gba();
         let source = 0x0400_0ff0;
