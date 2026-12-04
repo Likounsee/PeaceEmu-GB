@@ -1010,11 +1010,12 @@ mod haltcnt_tests {
 
         // The disconnected serial pins are pulled high. In multiplayer mode
         // this means SI identifies this unit as a slave and SD reports idle.
-        io.write_16(0x0128, 0x2073);
-        assert_eq!(io.read_16(0x0128) & 0x007c, 0x0004);
+        // Attempt to set SD, ID, error and Start/Busy bits. A disconnected
+        // unit remains a child with SD low and cannot initiate a transfer.
+        io.write_16(0x0128, 0x20fb);
+        assert_eq!(io.read_16(0x0128) & 0x00fc, 0x0004);
 
-        // Attempts to clear the status pins or set the read-only ID/error
-        // fields must not change their externally visible values.
+        // Clearing the read-only status fields must not change their values.
         io.write_16(0x0128, 0x2003);
         let status = io.read_16(0x0128);
         assert_eq!(status & 0x007c, 0x0004);
