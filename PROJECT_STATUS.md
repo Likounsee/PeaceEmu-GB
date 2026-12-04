@@ -446,3 +446,13 @@ A further SIOCNT correctness issue was fixed: a child/slave's Start/Busy bit is 
 ## Phase 1 follow-up — multiplayer save-state status
 
 Multiplayer player ID and communication-error status now survive save/load because they are hardware-visible results of a completed transfer. External SI/SD line levels remain host-owned and reset to disconnected defaults on restore. A new SaveStateV9 migration preserves compatibility with the immediately previous receive-slot layout; SaveStateV8 migration remains in place. The round-trip test verifies send/receive data, player ID, error status, and external-line reset. See [PHASE1_CORE_AUDIT.md](PHASE1_CORE_AUDIT.md) and commits [1d6e827](https://github.com/Likounsee/PeaceEmu-GB/commit/1d6e827d4c8e93dc5b355db1e61b68cb9be4ab03), [cb0bafc](https://github.com/Likounsee/PeaceEmu-GB/commit/cb0bafcf0fc0a1aa0d2456473d30bf9e34707225), [70d6ab3](https://github.com/Likounsee/PeaceEmu-GB/commit/70d6ab3a8cc6912db99ae72b3f253629c5d8fdc7).
+
+
+## Latest checkpoint — 2026-12-04 — multiplayer test correction and UART audit
+
+- Current development remains **Phase 1: GBA core audit and hardware hardening**. Phase 2 has not started; the multiplayer link timing/protocol, UART, JOYBUS, broad compatibility matrix and remaining hardware validation still block the Phase 1 exit criteria.
+- Fixed three multiplayer regression fixtures that wrote the shared SIOMLT_SEND/SIODATA8 address before selecting multiplayer mode in SIOCNT. The hardware register is mode-dependent, so the fixtures now select multiplayer mode first, write the local send word, then start the parent transfer. Commit: [5e549d5](https://github.com/Likounsee/PeaceEmu-GB/commit/5e549d52fa3d3a1aa8677c2ba7ab95b01d52c796).
+- CI run [47431879949](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47431879949) has passed workspace check, full workspace tests and debugger-feature check on Ubuntu and macOS. Windows was still running at the time this checkpoint was written; the run is not yet considered fully green.
+- Added the UART hardware audit and implementation contract to [PHASE1_CORE_AUDIT.md](PHASE1_CORE_AUDIT.md), based on the Nintendo AGB Programming Manual §13.3 and GBATEK. UART remains unimplemented; no runtime behavior is claimed.
+- The overall project estimate remains **15%**. The test-fixture correction and documentation audit improve confidence and reduce uncertainty, but do not yet justify increasing the hardware-accuracy or integration completion estimates.
+- Development continues directly on `main`; no new branches or pull requests were created. The repository currently has no open pull requests or issues.
