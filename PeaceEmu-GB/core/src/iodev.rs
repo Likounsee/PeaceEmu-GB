@@ -16,6 +16,9 @@ use super::timer::Timers;
 
 use serde::{Deserialize, Serialize};
 
+/// Game Boy Advance CPU clock frequency in hertz.
+pub const GBA_CPU_CLOCK_HZ: u32 = 16_777_216;
+
 use self::consts::*;
 
 const DEFAULT_EXTENDED_WAITCNT: u32 = 0x0d00_0020;
