@@ -275,6 +275,13 @@ impl DmaController {
         self.pending_set != 0
     }
 
+    /// Whether a specific DMA channel currently has a queued transfer request.
+    /// This exposes request state to other core peripherals without exposing
+    /// the controller's internal pending bitset.
+    pub(crate) fn is_channel_pending(&self, channel_id: usize) -> bool {
+        channel_id < self.channels.len() && self.pending_set & (1 << channel_id) != 0
+    }
+
     /// Return the highest-priority pending DMA channel (DMA0 before DMA3).
     #[inline]
     fn highest_priority_pending_channel(&self) -> Option<usize> {
