@@ -2156,7 +2156,7 @@ mod haltcnt_tests {
 
 #[cfg(test)]
 mod uart_frame_tests {
-    use super::{UartFrame, UartFrameError};
+    use super::{UartBitClock, UartFrame, UartFrameError};
 
     #[test]
     fn uart_frames_round_trip_all_width_and_parity_modes() {
