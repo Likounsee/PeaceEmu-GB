@@ -1651,6 +1651,40 @@ mod haltcnt_tests {
         assert!(io.serial.uart_tx_in_flight);
     }
 
+
+    #[test]
+    fn uart_cts_changes_only_gate_the_next_frame_not_the_in_flight_frame() {
+        let mut io = io();
+        io.serial.control = 0x3000 | 0x0100 | 0x0400 | 0x0004;
+        io.serial.uart_tx_fifo[..2].copy_from_slice(&[0x12, 0x34]);
+        io.serial.uart_tx_len = 2;
+        io.serial.set_uart_cts_ready(true);
+
+        assert_eq!(io.serial.uart_take_transmit_byte(), Some(0x12));
+        io.serial.set_uart_cts_ready(false);
+
+        // CTS cannot truncate a frame whose start bit has already been sent.
+        assert!(!io.serial.uart_transmit_completed());
+        assert_eq!(io.serial.uart_tx_len, 1);
+        assert_eq!(io.serial.uart_take_transmit_byte(), None);
+        assert_eq!(io.serial.uart_tx_len, 1);
+
+        io.serial.set_uart_cts_ready(true);
+        assert_eq!(io.serial.uart_take_transmit_byte(), Some(0x34));
+    }
+
+    #[test]
+    fn uart_cts_disabled_allows_transmission_without_peer_ready_signal() {
+        let mut io = io();
+        io.serial.control = 0x3000 | 0x0400;
+        io.serial.uart_tx_data = 0xa5;
+        io.serial.uart_tx_full = true;
+        io.serial.set_uart_cts_ready(false);
+
+        assert_eq!(io.serial.uart_take_transmit_byte(), Some(0xa5));
+        assert!(io.serial.uart_tx_in_flight);
+    }
+
     #[test]
     fn uart_receive_fifo_reports_overflow_and_preserves_queued_bytes() {
         let mut io = test_io_devices();
