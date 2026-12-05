@@ -216,3 +216,12 @@ Regression tests: `all_psg_channels_apply_trigger_length_extra_clock_consistentl
 Added a differential regression that configures all four PSG channels, including square 1 sweep, envelopes, timed length counters, wave playback and noise LFSR. One controller advances by a single 1,000,003-cycle batch; the other advances through a deterministic sequence of irregular chunks. The test compares cycle/oscillator phases, sweep state, LFSR/output, envelope volumes, lengths and active flags. This detects state drift caused by audio callback or MMIO synchronization partitioning without claiming external hardware-ROM conformance.
 
 Regression test: `psg_channel_state_is_independent_of_audio_sync_batch_partitioning` in `sound/mod.rs`.
+
+
+## Phase 2 follow-up — active-sweep batch-partition regression and remaining overflow edge — 2026-12-06
+
+The batch-partition differential regression now runs a 500,003-cycle scenario with four valid, non-overflowing square-1 sweep clocks while all four PSG channels have timed length/envelope activity. It compares one large synchronization against deterministic irregular chunks, including oscillator phases, LFSR state/output, sweep frequency, envelope volumes, lengths and active flags.
+
+The first, longer version of this regression exposed a divergence when square-1 sweep overflow disabled the channel inside a large batch: the batched path and fragmented path left different square-1 length values. The test was narrowed to the non-overflowing sweep path rather than masking that unresolved case. Sweep-overflow ordering relative to length clocks across large synchronization batches remains an explicit issue for the sequencer/event-ordering work; do not treat the current regression as covering that edge.
+
+Regression test: `psg_channel_state_is_independent_of_audio_sync_batch_partitioning` in `sound/mod.rs`.
