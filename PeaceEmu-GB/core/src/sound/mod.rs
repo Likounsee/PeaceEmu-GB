@@ -1011,9 +1011,9 @@ impl SoundController {
         &mut self,
         dmac: &mut DmaController,
         timer_id: usize,
-        _num_overflows: usize,
+        num_overflows: usize,
     ) {
-        if !self.mse {
+        if !self.mse || num_overflows == 0 {
             return;
         }
 
@@ -1022,7 +1022,18 @@ impl SoundController {
             let dma = &mut self.dma_sound[fifo];
 
             if timer_id == dma.timer_select {
-                dma.value = dma.fifo.read();
+                // A delayed timer callback may represent several elapsed
+                // overflows. Consume only bytes that exist in the FIFO; once
+                // it underflows, the DAC receives silence for the final tick.
+                let available_samples = dma.fifo.count();
+                let samples_to_consume = num_overflows.min(available_samples);
+                for _ in 0..samples_to_consume {
+                    dma.value = dma.fifo.read();
+                }
+                if num_overflows > available_samples {
+                    dma.value = 0;
+                }
+
                 if dma.fifo.count() <= 16 {
                     dmac.notify_sound_fifo(*reg);
                 }
@@ -1924,6 +1935,58 @@ mod dma_fifo_trigger_tests {
 
         assert_eq!(sound.dma_sound[0].fifo.count(), 17);
         assert!(!dmac.is_active());
+    }
+
+    #[test]
+    fn zero_timer_overflows_do_not_consume_fifo_or_request_dma() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        let mut dmac = make_dmac();
+        sound.mse = true;
+
+        for value in 0..17 {
+            sound.dma_sound[0].fifo.write(value);
+        }
+
+        sound.handle_timer_overflow(&mut dmac, 0, 0);
+
+        assert_eq!(sound.dma_sound[0].fifo.count(), 17);
+        assert_eq!(sound.dma_sound[0].value, 0);
+        assert!(!dmac.is_active());
+    }
+
+    #[test]
+    fn delayed_timer_overflows_consume_all_available_fifo_samples() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        let mut dmac = make_dmac();
+        sound.mse = true;
+
+        for value in 0..17 {
+            sound.dma_sound[0].fifo.write(value);
+        }
+
+        sound.handle_timer_overflow(&mut dmac, 0, 3);
+
+        assert_eq!(sound.dma_sound[0].fifo.count(), 14);
+        assert_eq!(sound.dma_sound[0].value, 2);
+        assert!(dmac.is_active());
+    }
+
+    #[test]
+    fn delayed_timer_overflow_fifo_underflow_outputs_silence() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        let mut dmac = make_dmac();
+        sound.mse = true;
+        sound.dma_sound[0].fifo.write(0x35);
+        sound.dma_sound[0].fifo.write(0x46);
+
+        sound.handle_timer_overflow(&mut dmac, 0, 3);
+
+        assert_eq!(sound.dma_sound[0].fifo.count(), 0);
+        assert_eq!(sound.dma_sound[0].value, 0);
+        assert!(dmac.is_active());
     }
 
     #[test]
