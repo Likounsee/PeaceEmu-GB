@@ -16,6 +16,21 @@ use dsp::{CosineResampler, Resampler};
 const DMG_RATIOS: [f32; 4] = [0.25, 0.5, 1.0, 0.0];
 const DMA_TIMERS: [usize; 2] = [0, 1];
 const DUTY_RATIOS: [f32; 4] = [0.125, 0.25, 0.5, 0.75];
+const PSG_LENGTH_CLOCK_PERIOD: usize = 65_536; // 16,777,216 Hz / 256 Hz
+
+#[inline]
+fn advance_length_counter(length: &mut f32, clock_edges: usize) {
+    if clock_edges == 0 {
+        return;
+    }
+    if !length.is_finite() || *length <= 0.0 {
+        *length = 0.0;
+        return;
+    }
+
+    // Length registers count 256 Hz sequencer edges, not elapsed audio samples.
+    *length = (*length - clock_edges as f32 / 256.0).max(0.0);
+}
 
 /// Count sequencer edges crossed while advancing from an absolute cycle value.
 /// Splitting whole and partial periods keeps the result correct when the global
@@ -863,12 +878,14 @@ impl SoundController {
 
         let previous_cycles = self.cycles;
         self.cycles = self.cycles.wrapping_add(self.cycles_per_sample);
+        let length_clock_edges =
+            elapsed_clock_edges(previous_cycles, self.cycles_per_sample, PSG_LENGTH_CLOCK_PERIOD);
         self.sqr1_phase_cycles = self.sqr1_phase_cycles.wrapping_add(self.cycles_per_sample);
         self.sqr2_phase_cycles = self.sqr2_phase_cycles.wrapping_add(self.cycles_per_sample);
         if self.wave_active {
             self.wave_phase_cycles = self.wave_phase_cycles.wrapping_add(self.cycles_per_sample);
             if self.wave_timed {
-                self.wave_length -= self.cycles_per_sample as f32 / 16_777_216.0;
+                advance_length_counter(&mut self.wave_length, length_clock_edges);
                 if self.wave_length <= 0.0 {
                     self.wave_length = 0.0;
                     self.wave_active = false;
@@ -895,7 +912,7 @@ impl SoundController {
             }
 
             if self.noise_timed {
-                self.noise_length -= self.cycles_per_sample as f32 / 16_777_216.0;
+                advance_length_counter(&mut self.noise_length, length_clock_edges);
                 if self.noise_length <= 0.0 {
                     self.noise_length = 0.0;
                     self.noise_active = false;
@@ -941,7 +958,7 @@ impl SoundController {
         }
 
         if self.sqr1_timed && self.sqr1_cur_vol <= 15 {
-            self.sqr1_length -= self.cycles_per_sample as f32 / 16_777_216.0;
+            advance_length_counter(&mut self.sqr1_length, length_clock_edges);
             if self.sqr1_length <= 0.0 {
                 self.sqr1_length = 0.0;
                 self.sqr1_cur_vol = 16;
@@ -967,7 +984,7 @@ impl SoundController {
         }
 
         if self.sqr2_timed && self.sqr2_cur_vol <= 15 {
-            self.sqr2_length -= self.cycles_per_sample as f32 / 16_777_216.0;
+            advance_length_counter(&mut self.sqr2_length, length_clock_edges);
             if self.sqr2_length <= 0.0 {
                 self.sqr2_length = 0.0;
                 self.sqr2_cur_vol = 16;
@@ -1352,6 +1369,62 @@ mod dma_fifo_trigger_tests {
 
         sound.sqr2_phase_cycles = 64;
         assert_eq!(sound.square2_sample(), -240);
+    }
+
+    #[test]
+    fn psg_length_counters_advance_on_shared_256_hz_sequencer_edges() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.cycles = PSG_LENGTH_CLOCK_PERIOD - 1;
+        sound.cycles_per_sample = 1;
+
+        sound.sqr1_timed = true;
+        sound.sqr1_length = 2.0 / 256.0;
+        sound.sqr1_cur_vol = 15;
+        sound.sqr2_timed = true;
+        sound.sqr2_length = 2.0 / 256.0;
+        sound.sqr2_cur_vol = 15;
+        sound.wave_active = true;
+        sound.wave_timed = true;
+        sound.wave_length = 2.0 / 256.0;
+        sound.noise_active = true;
+        sound.noise_timed = true;
+        sound.noise_length = 2.0 / 256.0;
+
+        // The first shared 256 Hz edge occurs at cycle 65,536.
+        sound.advance_channels();
+        for length in [
+            sound.sqr1_length,
+            sound.sqr2_length,
+            sound.wave_length,
+            sound.noise_length,
+        ] {
+            assert_eq!(length, 1.0 / 256.0);
+        }
+
+        // No second length clock occurs during the intervening sample interval.
+        sound.cycles_per_sample = PSG_LENGTH_CLOCK_PERIOD - 1;
+        sound.advance_channels();
+        assert_eq!(sound.sqr1_length, 0.0);
+        assert_eq!(sound.sqr2_length, 0.0);
+        assert_eq!(sound.wave_length, 0.0);
+        assert_eq!(sound.noise_length, 0.0);
+        assert_eq!(sound.sqr1_cur_vol, 16);
+        assert_eq!(sound.sqr2_cur_vol, 16);
+        assert!(!sound.wave_active);
+        assert!(!sound.noise_active);
+    }
+
+    #[test]
+    fn psg_length_counters_recover_non_finite_restored_values() {
+        let mut length = f32::NAN;
+        advance_length_counter(&mut length, 1);
+        assert_eq!(length, 0.0);
+
+        let mut length = f32::INFINITY;
+        advance_length_counter(&mut length, 1);
+        assert_eq!(length, 0.0);
     }
 
     #[test]
