@@ -821,7 +821,7 @@ impl GameBoyAdvance {
     /// Call `complete_uart_transmit_byte` after the final stop bit is clocked.
     pub fn take_uart_transmit_frame(&mut self) -> Option<UartFrame> {
         let data_bits = self.uart_data_bits()?;
-        let parity = self.uart_parity()?.flatten();
+        let parity = self.uart_parity()?;
         let byte = self.take_uart_transmit_byte()?;
         UartFrame::encode(byte, data_bits, parity)
     }
