@@ -48,6 +48,16 @@ impl ObjAttrs {
             (0x20, PixelFormat::BPP4)
         }
     }
+
+    fn tile_base(&self, mapping: ObjMapping) -> u32 {
+        let mut tile_number = self.2.tile() as u32;
+        // In 2D mapping, bit 0 of an 8bpp OBJ tile number is ignored.
+        // In 1D mapping it remains part of the 32-byte-based address.
+        if self.0.is_8bpp() && matches!(mapping, ObjMapping::TwoDimension) {
+            tile_number &= !1;
+        }
+        OVRAM - VRAM_ADDR + 0x20 * tile_number
+    }
     fn affine_index(&self) -> u32 {
         let attr1 = (self.1).0;
         ((attr1 >> 9) & 0x1f) as u32
@@ -100,7 +110,7 @@ impl Gpu {
             return;
         }
 
-        let tile_base = OVRAM - VRAM_ADDR + 0x20 * (attrs.2.tile() as u32);
+        let tile_base = attrs.tile_base(self.dispcnt.obj_mapping());
         if tile_base < self.vram_obj_tiles_start {
             return;
         }
@@ -389,6 +399,39 @@ bitfield! {
 mod tests {
     use super::*;
     use std::{cell::Cell, rc::Rc};
+
+    #[test]
+    fn eight_bpp_obj_tile_number_alignment_depends_on_mapping_mode() {
+        let mut scheduler = Scheduler::new();
+        let mut gpu = Gpu::new(&mut scheduler, Rc::new(Cell::new(Default::default())));
+        gpu.dispcnt.enable_obj = true;
+
+        // Sprite 0: 8x8, normal 8bpp, tile number 1.
+        gpu.oam[0..6].copy_from_slice(&[0x00, 0x20, 0x00, 0x00, 0x01, 0x00]);
+        for sprite in 1..128 {
+            let offset = sprite * ATTRS_SIZE as usize;
+            gpu.oam[offset..offset + 2].copy_from_slice(&0x0200u16.to_le_bytes());
+        }
+
+        // Distinct colors at tile 0 and tile 1 addresses.
+        gpu.vram[0x1_0000] = 1;
+        gpu.vram[0x1_0020] = 2;
+        for (index, color) in [(1usize, 0x001f_u16), (2usize, 0x03e0_u16)] {
+            let offset = 0x200 + index * 2;
+            gpu.palette_ram[offset..offset + 2].copy_from_slice(&color.to_le_bytes());
+        }
+
+        // 2D mapping ignores bit 0 for 8bpp tile numbers.
+        gpu.dispcnt.obj_character_vram_mapping = false;
+        gpu.render_objs();
+        assert_eq!(gpu.obj_buffer_get(0, 0).color, Rgb15(0x001f));
+
+        // 1D mapping uses the supplied 32-byte tile number as the base.
+        gpu.obj_buffer_reset();
+        gpu.dispcnt.obj_character_vram_mapping = true;
+        gpu.render_objs();
+        assert_eq!(gpu.obj_buffer_get(0, 0).color, Rgb15(0x03e0));
+    }
 
     #[test]
     fn normal_obj_mosaic_repeats_horizontal_and_vertical_source_pixels() {
