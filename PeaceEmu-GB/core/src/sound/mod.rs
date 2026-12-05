@@ -698,7 +698,9 @@ impl SoundController {
                 if self.sqr1_timed && (length_enable_edge || length_reloaded)
                     && length_enable_needs_extra_clock(self.cycles)
                 {
-                    if clock_length_once(&mut self.sqr1_length) {\n                        self.sqr1_cur_vol = 16;\n                    }
+                    if clock_length_once(&mut self.sqr1_length) {
+                        self.sqr1_cur_vol = 16;
+                    }
                 }
             }
 
@@ -727,7 +729,9 @@ impl SoundController {
                 if self.sqr2_timed && length_enable_needs_extra_clock(self.cycles)
                     && (length_enable_edge || length_reloaded)
                 {
-                    if clock_length_once(&mut self.sqr2_length) {\n                        self.sqr2_cur_vol = 16;\n                    }
+                    if clock_length_once(&mut self.sqr2_length) {
+                        self.sqr2_cur_vol = 16;
+                    }
                 }
             }
 
@@ -764,7 +768,9 @@ impl SoundController {
                 if self.wave_timed && length_enable_needs_extra_clock(self.cycles)
                     && (length_enable_edge || length_reloaded)
                 {
-                    if clock_length_once(&mut self.wave_length) {\n                        self.wave_active = false;\n                    }
+                    if clock_length_once(&mut self.wave_length) {
+                        self.wave_active = false;
+                    }
                 }
             }
 
@@ -797,7 +803,9 @@ impl SoundController {
                 if self.noise_timed && length_enable_needs_extra_clock(self.cycles)
                     && (length_enable_edge || length_reloaded)
                 {
-                    if clock_length_once(&mut self.noise_length) {\n                        self.noise_active = false;\n                    }
+                    if clock_length_once(&mut self.noise_length) {
+                        self.noise_active = false;
+                    }
                 }
             }
 
