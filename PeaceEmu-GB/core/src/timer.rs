@@ -871,6 +871,49 @@ mod tests {
     }
 
     #[test]
+    fn prescaled_timer_access_sync_preserves_partial_phase_across_overflow() {
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
+        let mut timers = Timers::new(flags.clone());
+        let mut dmac = DmaController::new(flags.clone());
+        let mut sched = Scheduler::new();
+        let mut apu = SoundController::new(&mut sched, 44_100.0);
+
+        timers.handle_write(REG_TM0CNT_L, 0xfffe, &mut sched);
+        // Prescaler selector 1 divides the 16.78 MHz clock by 64.
+        timers.write_timer_ctl(0, (1 << 7) | (1 << 6) | 1, &mut sched);
+
+        // The first 63 cycles are only a partial prescaler interval.
+        timers.sync_timer_for_access(0, 63, &mut apu, &mut dmac, &mut sched);
+        assert_eq!(timers[0].data, 0xfffe);
+        assert_eq!(timers[0].start_time, 0);
+
+        // One complete prescaler interval advances exactly one timer tick.
+        timers.sync_timer_for_access(0, 64, &mut apu, &mut dmac, &mut sched);
+        assert_eq!(timers[0].data, 0xffff);
+        assert_eq!(timers[0].start_time, 64);
+
+        // The next partial interval must survive another access unchanged.
+        timers.sync_timer_for_access(0, 127, &mut apu, &mut dmac, &mut sched);
+        assert_eq!(timers[0].data, 0xffff);
+        assert_eq!(timers[0].start_time, 64);
+
+        // The second tick lands exactly on the overflow deadline.
+        timers.sync_timer_for_access(0, 128, &mut apu, &mut dmac, &mut sched);
+        assert_eq!(timers[0].data, 0xfffe);
+        assert_eq!(timers[0].start_time, 128);
+        assert_ne!(
+            flags.get().value() & (1 << Interrupt::Timer0_Overflow as usize),
+            0
+        );
+
+        // Partial phase is preserved after reload as well.
+        timers.sync_timer_for_access(0, 191, &mut apu, &mut dmac, &mut sched);
+        assert_eq!(timers[0].data, 0xfffe);
+        timers.sync_timer_for_access(0, 192, &mut apu, &mut dmac, &mut sched);
+        assert_eq!(timers[0].data, 0xffff);
+    }
+
+    #[test]
     fn timestamp_before_reference_does_not_underflow() {
         let mut timer = timer(0, 20, 7);
 
