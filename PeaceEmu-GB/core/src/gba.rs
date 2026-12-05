@@ -832,7 +832,23 @@ impl GameBoyAdvance {
     pub fn receive_uart_frame(&mut self, bits: &[bool]) -> Result<bool, UartFrameError> {
         let data_bits = self.uart_data_bits().ok_or(UartFrameError::InvalidDataWidth)?;
         let parity = self.uart_parity().flatten();
-        let byte = UartFrame::decode(bits, data_bits, parity)?;
+        let byte = match UartFrame::decode(bits, data_bits, parity) {
+            Ok(byte) => byte,
+            Err(error) => {
+                if matches!(
+                    error,
+                    UartFrameError::StartBitHigh
+                        | UartFrameError::ParityMismatch
+                        | UartFrameError::StopBitLow
+                ) {
+                    // A physically malformed frame sets the UART error flag
+                    // and follows the normal serial IRQ path, but never
+                    // places a byte in the receive register/FIFO.
+                    self.receive_uart_byte(0, true);
+                }
+                return Err(error);
+            }
+        };
         Ok(self.receive_uart_byte(byte, false))
     }
 
@@ -1615,6 +1631,12 @@ mod dma_execution_tests {
 
         assert_eq!(gba.receive_uart_frame(&bits), Err(UartFrameError::ParityMismatch));
         assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0);
+        assert_ne!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0040, 0);
+        assert_ne!(
+            gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16),
+            0,
+            "malformed UART frames must request the configured serial IRQ",
+        );
     }
 
     #[test]
