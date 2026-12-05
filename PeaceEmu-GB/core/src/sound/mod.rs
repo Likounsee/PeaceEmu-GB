@@ -1217,8 +1217,8 @@ impl SoundController {
 
         self.output_buffer.drain(..).for_each(|[left, right]| {
             audio_device.push_sample(&[
-                (left.round() as i16) * (i16::MAX / 512),
-                (right.round() as i16) * (i16::MAX / 512),
+                scale_output_sample(left),
+                scale_output_sample(right),
             ]);
         });
         (EventType::Apu(ApuEvent::Sample), self.cycles_per_sample)
@@ -1240,6 +1240,18 @@ impl SoundController {
             }
         }
     }
+}
+
+#[inline]
+fn scale_output_sample(sample: f32) -> i16 {
+    if !sample.is_finite() {
+        return 0;
+    }
+
+    let scale = i32::from(i16::MAX / 512);
+    (sample.round() as i32)
+        .saturating_mul(scale)
+        .clamp(i16::MIN as i32, i16::MAX as i32) as i16
 }
 
 #[inline(always)]
@@ -1278,6 +1290,16 @@ mod dma_fifo_trigger_tests {
         // DMA1: enabled, repeat, special timing (sound FIFO).
         dmac.write_16(1, 10, (1 << 15) | (1 << 9) | (3 << 12), &mut scheduler);
         dmac
+    }
+
+    #[test]
+    fn mixer_output_scaling_saturates_without_signed_overflow() {
+        assert_eq!(scale_output_sample(512.0), 32_256);
+        assert_eq!(scale_output_sample(-512.0), -32_256);
+        assert_eq!(scale_output_sample(1_023.0), i16::MAX);
+        assert_eq!(scale_output_sample(-1_023.0), i16::MIN);
+        assert_eq!(scale_output_sample(f32::NAN), 0);
+        assert_eq!(scale_output_sample(f32::INFINITY), 0);
     }
 
     #[test]

@@ -53,6 +53,17 @@ impl UartBitClock {
         Some(Self { cpu_hz: cpu_hz as u64, baud: baud as u64, remainder: 0 })
     }
 
+    /// Restore a bit clock from a previously saved fractional remainder.
+    /// The remainder must be smaller than the baud divisor.
+    pub fn new_with_remainder(cpu_hz: u32, baud: u32, remainder: u32) -> Option<Self> {
+        let mut clock = Self::new(cpu_hz, baud)?;
+        if remainder >= baud {
+            return None;
+        }
+        clock.remainder = remainder as u64;
+        Some(clock)
+    }
+
     /// Advance one bit and return the integer CPU cycles until its next edge.
     /// Across N calls, the returned periods sum to floor(N * cpu_hz / baud).
     #[inline]
@@ -2192,6 +2203,25 @@ mod uart_frame_tests {
             elapsed += clock.next_bit_cycles() as u64;
             assert_eq!(elapsed, bit_count * 16_777_216 / 115_200);
         }
+    }
+
+    #[test]
+    fn uart_bit_clock_restores_fractional_phase_exactly() {
+        let mut original = UartBitClock::new(16_777_216, 115_200).unwrap();
+        for _ in 0..137 {
+            original.next_bit_cycles();
+        }
+
+        let mut restored = UartBitClock::new_with_remainder(
+            16_777_216,
+            115_200,
+            original.remainder(),
+        )
+        .expect("saved fractional phase should restore");
+        for _ in 0..10_000 {
+            assert_eq!(original.next_bit_cycles(), restored.next_bit_cycles());
+        }
+        assert!(UartBitClock::new_with_remainder(16_777_216, 115_200, 115_200).is_none());
     }
 
     #[test]
