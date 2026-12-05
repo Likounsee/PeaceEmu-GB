@@ -1755,7 +1755,8 @@ mod dma_execution_tests {
         gba.sysbus.store_16(0x0400_0128, 0x7000, MemoryAccess::NonSeq);
         gba.sysbus.store_16(0x0400_0128, 0x7400, MemoryAccess::NonSeq);
         gba.sysbus.store_16(0x0400_012a, 0x00a5, MemoryAccess::NonSeq);
-        assert_eq!(gba.take_uart_transmit_byte(), Some(0xa5));
+        // This test uses 7-bit UART mode, so the high bit is discarded.
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0x25));
 
         let until_old_deadline = old_deadline.saturating_sub(gba.scheduler.timestamp());
         assert!(until_old_deadline > 128);
