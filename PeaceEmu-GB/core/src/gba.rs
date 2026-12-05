@@ -1245,7 +1245,7 @@ impl GameBoyAdvance {
             }
             if let Some((new_event, when)) = new_event {
                 // We schedule events added by event handlers relative to the handled event time
-                self.scheduler.schedule_at(new_event, event_time + when)
+                self.scheduler.schedule_at(new_event, event_time.saturating_add(when))
             }
         }
         false
