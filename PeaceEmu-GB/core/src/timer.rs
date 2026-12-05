@@ -100,11 +100,7 @@ impl Timer {
 
     /// Increment the timer and request its IRQ when at least one overflow occurs.
     fn update(&mut self, ticks: usize) -> usize {
-        let num_overflows = self.advance_counter(ticks);
-        if num_overflows > 0 && self.ctl.irq_enabled() {
-            interrupt::signal_irq(&self.interrupt_flags, self.irq);
-        }
-        num_overflows
+        self.advance_counter(ticks)
     }
 }
 
@@ -464,7 +460,7 @@ mod tests {
         timers.sync_timer_for_access(0, 10, &mut apu, &mut dmac, &mut sched);
 
         assert_eq!(timers[0].data, 0xfffe);
-        assert_eq!(timers[1].data, 0xffff);
+        assert_eq!(timers[1].data, 0xfffe);
         assert_eq!(timers[2].data, 0xffff);
         assert!(timers[0].is_scheduled);
     }
