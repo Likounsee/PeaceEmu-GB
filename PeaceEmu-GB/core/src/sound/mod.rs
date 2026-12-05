@@ -1760,6 +1760,48 @@ mod dma_fifo_trigger_tests {
     }
 
     #[test]
+    fn envelope_edges_before_length_expiration_match_cycle_by_cycle_reference() {
+        let length_period = PSG_LENGTH_CLOCK_PERIOD;
+        let edge_period = PSG_FRAME_SEQUENCER_STEP_CYCLES * 8;
+        let first_edge_offset = PSG_ENVELOPE_FIRST_EDGE;
+
+        for previous_cycles in (0..=PSG_FRAME_SEQUENCER_STEP_CYCLES * 2).step_by(2_048) {
+            for elapsed_cycles in (0..=PSG_FRAME_SEQUENCER_STEP_CYCLES * 9).step_by(2_048) {
+                for remaining_length_clocks in 1..=4 {
+                    let length = remaining_length_clocks as f32 / 256.0;
+                    let actual = elapsed_clock_edges_before_length_expiration(
+                        previous_cycles,
+                        elapsed_cycles,
+                        edge_period,
+                        first_edge_offset,
+                        length,
+                    );
+
+                    let mut length_edges = 0;
+                    let mut expected = 0;
+                    for delta in 1..=elapsed_cycles {
+                        let absolute_cycle = previous_cycles + delta;
+                        if absolute_cycle % length_period == 0 {
+                            length_edges += 1;
+                            if length_edges == remaining_length_clocks {
+                                break;
+                            }
+                        }
+                        if absolute_cycle % edge_period == first_edge_offset {
+                            expected += 1;
+                        }
+                    }
+
+                    assert_eq!(
+                        actual, expected,
+                        "previous={previous_cycles}, elapsed={elapsed_cycles}, length_clocks={remaining_length_clocks}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn frame_sequencer_advances_through_all_eight_steps() {
         for step in 0..PSG_FRAME_SEQUENCER_STEPS {
             let cycles = step * PSG_FRAME_SEQUENCER_STEP_CYCLES;
