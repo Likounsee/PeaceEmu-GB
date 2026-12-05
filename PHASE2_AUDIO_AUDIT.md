@@ -209,3 +209,10 @@ This strengthens coverage of the existing elapsed-cycle/phase-offset model; it d
 Added paired regressions for square 1, square 2, wave and noise channels. The first verifies that triggering with length enabled while the next sequencer step is not a length step applies exactly one extra decrement to every channel. The second verifies that the same writes do not apply that extra decrement when the next sequencer step itself clocks length. This closes a channel-coverage gap in the previous square-1-only trigger edge test; it does not claim full hardware-ROM conformance.
 
 Regression tests: `all_psg_channels_apply_trigger_length_extra_clock_consistently` and `all_psg_channels_skip_extra_length_clock_before_length_step` in `sound/mod.rs`.
+
+
+## Phase 2 follow-up — PSG synchronization batch-partition invariance — 2026-12-06
+
+Added a differential regression that configures all four PSG channels, including square 1 sweep, envelopes, timed length counters, wave playback and noise LFSR. One controller advances by a single 1,000,003-cycle batch; the other advances through a deterministic sequence of irregular chunks. The test compares cycle/oscillator phases, sweep state, LFSR/output, envelope volumes, lengths and active flags. This detects state drift caused by audio callback or MMIO synchronization partitioning without claiming external hardware-ROM conformance.
+
+Regression test: `psg_channel_state_is_independent_of_audio_sync_batch_partitioning` in `sound/mod.rs`.

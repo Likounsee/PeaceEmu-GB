@@ -3067,4 +3067,62 @@ mod dma_fifo_trigger_tests {
         assert_eq!(sound.noise_length, expected, "noise");
     }
 
+    #[test]
+    fn psg_channel_state_is_independent_of_audio_sync_batch_partitioning() {
+        fn configured_sound() -> SoundController {
+            let mut scheduler = Scheduler::new();
+            let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+            sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+
+            sound.handle_write(REG_SOUND1CNT_L, (1 << 4) | 1);
+            sound.handle_write(REG_SOUND1CNT_H, (1 << 11) | (8 << 12));
+            sound.handle_write(REG_SOUND1CNT_X, 440 | (1 << 14) | (1 << 15));
+
+            sound.handle_write(REG_SOUND2CNT_L, (1 << 11) | (9 << 12));
+            sound.handle_write(REG_SOUND2CNT_H, 520 | (1 << 14) | (1 << 15));
+
+            sound.handle_write(REG_SOUND3CNT_L, 1 << 7);
+            sound.handle_write(REG_SOUND3CNT_H, 180);
+            sound.handle_write(REG_SOUND3CNT_X, 300 | (1 << 14) | (1 << 15));
+
+            sound.handle_write(REG_SOUND4CNT_L, (1 << 11) | (7 << 12));
+            sound.handle_write(REG_SOUND4CNT_H, 3 | (1 << 14) | (1 << 15));
+            sound
+        }
+
+        let mut batched = configured_sound();
+        let mut fragmented = configured_sound();
+        const TOTAL_CYCLES: usize = 1_000_003;
+
+        batched.advance_channels_by(TOTAL_CYCLES);
+        let mut remaining = TOTAL_CYCLES;
+        let mut chunk = 1_009;
+        while remaining != 0 {
+            let elapsed = chunk.min(remaining);
+            fragmented.advance_channels_by(elapsed);
+            remaining -= elapsed;
+            chunk = (chunk * 73) % 4_093 + 1;
+        }
+
+        assert_eq!(batched.cycles, fragmented.cycles);
+        assert_eq!(batched.sqr1_phase_cycles, fragmented.sqr1_phase_cycles);
+        assert_eq!(batched.sqr2_phase_cycles, fragmented.sqr2_phase_cycles);
+        assert_eq!(batched.wave_phase_cycles, fragmented.wave_phase_cycles);
+        assert_eq!(batched.noise_phase_cycles, fragmented.noise_phase_cycles);
+        assert_eq!(batched.noise_lfsr, fragmented.noise_lfsr);
+        assert_eq!(batched.noise_output_high, fragmented.noise_output_high);
+        assert_eq!(batched.sqr1_sweep_shadow, fragmented.sqr1_sweep_shadow);
+        assert_eq!(batched.sqr1_rate, fragmented.sqr1_rate);
+        assert_eq!(batched.sqr1_cur_vol, fragmented.sqr1_cur_vol);
+        assert_eq!(batched.sqr2_cur_vol, fragmented.sqr2_cur_vol);
+        assert_eq!(batched.noise_cur_vol, fragmented.noise_cur_vol);
+        assert_eq!(batched.sqr1_length, fragmented.sqr1_length);
+        assert_eq!(batched.sqr2_length, fragmented.sqr2_length);
+        assert_eq!(batched.wave_length, fragmented.wave_length);
+        assert_eq!(batched.noise_length, fragmented.noise_length);
+        assert_eq!(batched.wave_active, fragmented.wave_active);
+        assert_eq!(batched.noise_active, fragmented.noise_active);
+    }
+
+
 }
