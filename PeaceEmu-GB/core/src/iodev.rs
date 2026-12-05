@@ -1280,19 +1280,20 @@ impl BusIO for IoDevices {
             }
 
             SOUND_BASE..=SOUND_END => {
-                // Advance PSG state to the exact MMIO write timestamp before
-                // changing channel registers or the sample period. Otherwise
-                // a mid-sample write would apply retroactively to elapsed time.
-                let sample_period = io.sound.sample_period();
-                if let Some(remaining) = io.scheduler.cycles_until_event(EventType::Apu(ApuEvent::Sample)) {
-                    if remaining != 0 {
-                        io.sound.advance_channels_by(sample_period.saturating_sub(remaining));
-                    }
-                }
                 let previous_sample_period = io.sound.sample_period();
                 io.sound.handle_write(io_addr, value);
                 let next_sample_period = io.sound.sample_period();
                 if previous_sample_period != next_sample_period {
+                    // A SOUNDBIAS change restarts the next sample interval from
+                    // this MMIO timestamp. Preserve the part of the old interval
+                    // that elapsed before the write so PSG clocks do not drift.
+                    if let Some(remaining) = io.scheduler.cycles_until_event(EventType::Apu(ApuEvent::Sample)) {
+                        if remaining != 0 {
+                            io.sound.advance_channels_by(
+                                previous_sample_period.saturating_sub(remaining),
+                            );
+                        }
+                    }
                     io.scheduler.reschedule_future(
                         EventType::Apu(ApuEvent::Sample),
                         next_sample_period,
@@ -2083,21 +2084,24 @@ mod haltcnt_tests {
     }
 
     #[test]
-    fn sound_register_write_synchronizes_psg_to_the_write_timestamp() {
+    fn sound_bias_changes_preserve_elapsed_time_across_repeated_rate_changes() {
         let mut io = test_io_devices();
         io.scheduler.update(200);
 
-        // A normal PSG register write must first account for the 200 cycles
-        // since the previous sample, even though it does not change sample rate.
-        io.write_16(0x0062, 0x0080);
-        assert_eq!(io.sound.emulated_cycles_for_test(), 200);
-
-        // A sample-rate change preserves the elapsed part of the old interval,
-        // then schedules the next sample using the new period.
+        // 32,768 Hz -> 131,072 Hz: the 200 cycles elapsed in the old
+        // 512-cycle interval must be committed before restarting the event.
         io.write_16(0x0088, 0xc200);
         assert_eq!(io.sound.emulated_cycles_for_test(), 200);
         assert_eq!(io.sound.sample_period(), 64);
         assert_eq!(io.scheduler.get_cycles_to_next_event(), 64);
+
+        // A second change 20 cycles later advances only those 20 new cycles,
+        // not the full elapsed time since the previous audio sample.
+        io.scheduler.update(20);
+        io.write_16(0x0088, 0x8200);
+        assert_eq!(io.sound.emulated_cycles_for_test(), 220);
+        assert_eq!(io.sound.sample_period(), 128);
+        assert_eq!(io.scheduler.get_cycles_to_next_event(), 128);
     }
 
     #[test]
