@@ -608,3 +608,14 @@ This remains a framed host-adapter boundary, not a complete core-owned UART line
 
 The host-facing serial GPIO boundary exposes the RCNT direction mask and driven-high output levels, and accepts externally driven input levels while detecting enabled falling edges on SI. The API reports pin direction and levels only; it does not emulate cable propagation, electrical contention, or multiplayer clock synchronization. The work is recorded in commit [5301234](https://github.com/Likounsee/PeaceEmu-GB/commit/530123483a43ced09d417cedbf3d5639a71fc634).
 
+
+
+## Phase 1 follow-up — JOYBUS status and reset IRQ semantics — 2026-12-05
+
+The JOYSTAT receive/send status flags now follow the documented hardware directions: a local JOY_TRANS write sets receive-status bit 1, and a local JOY_RECV read clears send-status bit 3. The host command paths apply the corresponding flag transitions when receiving command 0x15 and completing command 0x14.
+
+JOYCNT's reset-command IRQ enable is bit 6. Only the Device Reset command (0xFF) requests the serial IRQ through this enable; ordinary data commands 0x14/0x15 do not. This deliberately avoids treating undocumented command IRQ behavior as established hardware semantics.
+
+Regression coverage: JOYSTAT flag transitions, JOYCNT bit-6 readback/acknowledgement, reset-only IRQ behavior and ordinary data-command no-IRQ behavior. GitHub Actions run [47576452995](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47576452995) passed workspace and debugger-feature checks/tests on Ubuntu, macOS and Windows.
+
+This remains a decoded host-command interface. JOYBUS electrical line behavior, open-drain signaling, MSB-first bit framing and cycle-accurate command timing are not implemented by this change.
