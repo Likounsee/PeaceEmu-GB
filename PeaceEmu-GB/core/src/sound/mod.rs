@@ -2521,6 +2521,36 @@ mod dma_fifo_trigger_tests {
     }
 
     #[test]
+    fn sweep_edge_before_length_expiration_is_not_lost() {
+        let mut scheduler = Scheduler::new();
+        let mut batched = SoundController::new(&mut scheduler, 32_768.0);
+        batched.mse = true;
+        batched.sqr1_timed = true;
+        batched.sqr1_length = 2.0 / 256.0;
+        batched.sqr1_cur_vol = 5;
+        batched.sqr1_sweep_enabled = true;
+        batched.sqr1_sweep_time = 1;
+        batched.sqr1_sweep_shift = 1;
+        batched.sqr1_sweep_shadow = 500;
+        batched.sqr1_rate = 500;
+
+        let mut stepped = batched.clone();
+
+        // Sweep's first edge at 65,536 cycles precedes length expiration
+        // at 131,072 cycles, despite both being inside this large batch.
+        batched.advance_channels_by(140_000);
+        stepped.advance_channels_by(65_536);
+        stepped.advance_channels_by(74_464);
+
+        assert_eq!(batched.sqr1_sweep_shadow, 750);
+        assert_eq!(batched.sqr1_sweep_shadow, stepped.sqr1_sweep_shadow);
+        assert_eq!(batched.sqr1_length, 0.0);
+        assert_eq!(batched.sqr1_length, stepped.sqr1_length);
+        assert_eq!(batched.sqr1_cur_vol, 16);
+        assert_eq!(batched.sqr1_cur_vol, stepped.sqr1_cur_vol);
+    }
+
+    #[test]
     fn square2_envelope_edge_before_length_expiration_is_not_lost() {
         let mut scheduler = Scheduler::new();
         let mut batched = SoundController::new(&mut scheduler, 32_768.0);
