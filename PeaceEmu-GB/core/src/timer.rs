@@ -75,11 +75,9 @@ impl Timer {
 
     #[inline]
     fn overflow(&mut self) {
-        // reload counter
+        // Reload the counter. IRQ and downstream peripheral effects are
+        // dispatched separately so delayed callbacks can be coalesced.
         self.data = self.initial_data;
-        if self.ctl.irq_enabled() {
-            interrupt::signal_irq(&self.interrupt_flags, self.irq);
-        }
     }
 
     /// Advance the counter without producing interrupt side effects.
@@ -169,6 +167,41 @@ impl Timers {
         self[id].is_scheduled = false;
     }
 
+    /// Dispatch the side effects of one or more elapsed overflows.
+    ///
+    /// Cascade timers consume the predecessor's overflow count in one
+    /// arithmetic step. IRQ flags are level bits, so coalescing repeated
+    /// overflows does not lose interrupt information; Direct Sound receives
+    /// the full count so its FIFO can account for every timer edge.
+    fn dispatch_timer_overflows(
+        &mut self,
+        id: usize,
+        num_overflows: usize,
+        apu: &mut SoundController,
+        dmac: &mut DmaController,
+    ) {
+        if num_overflows == 0 {
+            return;
+        }
+
+        if self[id].ctl.irq_enabled() {
+            interrupt::signal_irq(&self.timers[id].interrupt_flags, self[id].irq);
+        }
+
+        if id < 3 {
+            let next_timer_id = id + 1;
+            let next_timer = &mut self.timers[next_timer_id];
+            if next_timer.ctl.enabled() && next_timer.ctl.cascade() {
+                let cascaded_overflows = next_timer.update(num_overflows);
+                self.dispatch_timer_overflows(next_timer_id, cascaded_overflows, apu, dmac);
+            }
+        }
+
+        if id == 0 || id == 1 {
+            apu.handle_timer_overflow(dmac, id, num_overflows);
+        }
+    }
+
     fn handle_timer_overflow(
         &mut self,
         id: usize,
@@ -176,19 +209,7 @@ impl Timers {
         dmac: &mut DmaController,
     ) {
         self[id].overflow();
-        if id != 3 {
-            let next_timer_id = id + 1;
-            let next_timer = &mut self.timers[next_timer_id];
-            if next_timer.ctl.enabled()
-                && next_timer.ctl.cascade()
-                && next_timer.update(1) > 0
-            {
-                self.handle_timer_overflow(next_timer_id, apu, dmac);
-            }
-        }
-        if id == 0 || id == 1 {
-            apu.handle_timer_overflow(dmac, id, 1);
-        }
+        self.dispatch_timer_overflows(id, 1, apu, dmac);
     }
 
     pub fn handle_overflow_event(
@@ -299,22 +320,12 @@ impl Timers {
             return;
         }
 
-        let mut ticks_remaining = ticks_passed;
-        let mut ticks_to_overflow = self.timers[id].ticks_to_overflow() as usize;
-        let mut elapsed_ticks = 0usize;
+        // Advance the live counter in O(1), even if software reaches this
+        // peripheral after a very large number of timer periods. The returned
+        // count is replayed through IRQ, cascade and Direct Sound side effects.
+        let num_overflows = self.timers[id].advance_counter(ticks_passed);
+        self.dispatch_timer_overflows(id, num_overflows, apu, dmac);
 
-        while ticks_remaining >= ticks_to_overflow {
-            ticks_remaining -= ticks_to_overflow;
-            elapsed_ticks += ticks_to_overflow;
-
-            let overflow_time =
-                start_time.saturating_add(elapsed_ticks.saturating_mul(1usize << prescalar_shift));
-            self.timers[id].start_time = overflow_time;
-            self.handle_timer_overflow(id, apu, dmac);
-            ticks_to_overflow = 0x1_0000usize - self.timers[id].initial_data as usize;
-        }
-
-        self.timers[id].data = self.timers[id].data.wrapping_add(ticks_remaining as u16);
         let accounted_cycles = ticks_passed << prescalar_shift;
         self.timers[id].start_time = start_time.saturating_add(accounted_cycles);
 
@@ -431,6 +442,33 @@ mod tests {
     }
 
  
+    #[test]
+    fn delayed_timer_access_coalesces_overflows_through_cascade_chain() {
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
+        let mut timers = Timers::new(flags.clone());
+        let mut dmac = DmaController::new(flags);
+        let mut sched = Scheduler::new();
+        let mut apu = SoundController::new(&mut sched, 44_100.0);
+
+        // Timer 0 overflows every four cycles. Two delayed overflows advance
+        // timer 1 twice; that in turn overflows timer 2 once.
+        timers.handle_write(REG_TM0CNT_L, 0xfffc, &mut sched);
+        timers.write_timer_ctl(0, 1 << 7, &mut sched);
+
+        timers.handle_write(REG_TM1CNT_L, 0xfffe, &mut sched);
+        timers.write_timer_ctl(1, (1 << 7) | (1 << 2), &mut sched);
+
+        timers.handle_write(REG_TM2CNT_L, 0xffff, &mut sched);
+        timers.write_timer_ctl(2, (1 << 7) | (1 << 2), &mut sched);
+
+        timers.sync_timer_for_access(0, 10, &mut apu, &mut dmac, &mut sched);
+
+        assert_eq!(timers[0].data, 0xfffe);
+        assert_eq!(timers[1].data, 0xffff);
+        assert_eq!(timers[2].data, 0xffff);
+        assert!(timers[0].is_scheduled);
+    }
+
     #[test]
     fn timer_control_reserved_bits_are_masked_on_write_and_read() {
         let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
