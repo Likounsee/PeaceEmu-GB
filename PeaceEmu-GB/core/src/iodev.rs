@@ -257,13 +257,13 @@ impl JoyBusController {
     }
 
     fn read_receive_word(&mut self) -> u32 {
-        self.status &= !(1 << 1);
+        self.status &= !(1 << 3);
         self.receive
     }
 
     fn write_transmit_word(&mut self, value: u32) {
         self.transmit = value;
-        self.status |= 1 << 3;
+        self.status |= 1 << 1;
     }
 
     fn execute_host_command(&mut self, command: u8, payload: [u8; 4]) -> Option<([u8; 5], usize, bool)> {
@@ -281,14 +281,14 @@ impl JoyBusController {
             0x15 => {
                 self.receive = u32::from_le_bytes(payload);
                 self.control |= 1 << 1;
-                self.status |= 1 << 1;
+                self.status |= 1 << 3;
                 response[0] = self.status as u8;
                 (1, self.control & Self::IRQ_ENABLE != 0)
             }
             0x14 => {
                 response[..4].copy_from_slice(&self.transmit.to_le_bytes());
                 response[4] = self.status as u8;
-                self.status &= !(1 << 3);
+                self.status &= !(1 << 1);
                 self.control |= 1 << 2;
                 (5, self.control & Self::IRQ_ENABLE != 0)
             }
@@ -2067,9 +2067,10 @@ mod haltcnt_tests {
         assert!(io.joybus_write_transmit_word(0x89ab_cdef));
         assert_eq!(io.read_16(0x0154), 0xcdef);
         assert_eq!(io.read_16(0x0156), 0x89ab);
-        assert_eq!(io.read_16(0x0158), 0x0038);
+        assert_eq!(io.read_16(0x0158), 0x0032);
+        io.write_16(0x0158, 0x0038);
         assert_eq!(io.joybus_read_receive_word(), Some(0x1234_5678));
-        assert_eq!(io.read_16(0x0158), 0x0038);
+        assert_eq!(io.read_16(0x0158), 0x0030);
     }
 
     #[test]
@@ -2125,11 +2126,11 @@ mod haltcnt_tests {
 
         let (write_response, write_len, write_irq) = io.joybus_execute_host_command(0x15, [0x78, 0x56, 0x34, 0x12]).unwrap();
         assert_eq!(write_len, 1);
-        assert_eq!(write_response[0], 0x02);
+        assert_eq!(write_response[0], 0x08);
         assert!(write_irq);
         assert_eq!(io.serial.joybus.receive, 0x1234_5678);
         assert_eq!(io.read_16(0x0140), 0x0023);
-        assert_eq!(io.read_16(0x0158), 0x0002);
+        assert_eq!(io.read_16(0x0158), 0x0008);
 
         // The manual's transfer table sends JOY_TRANS_L low byte, JOY_TRANS_L
         // high byte, JOY_TRANS_H low byte, then JOY_TRANS_H high byte.
@@ -2141,7 +2142,7 @@ mod haltcnt_tests {
         assert_eq!(&read_response[..4], &[0x78, 0x56, 0x34, 0x12]);
         assert_eq!(read_response[4], 0x000a);
         assert_eq!(io.read_16(0x0140), 0x0027);
-        assert_eq!(io.read_16(0x0158), 0x0002);
+        assert_eq!(io.read_16(0x0158), 0x0008);
         assert_eq!(io.joybus_read_receive_word(), Some(0x1234_5678));
         assert_eq!(io.read_16(0x0158), 0x0000);
 
