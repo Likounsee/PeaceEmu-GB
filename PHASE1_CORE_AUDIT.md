@@ -602,3 +602,9 @@ Regression coverage: `uart_bit_clock_distributes_fractional_cycles_without_long_
 GitHub Actions run [47568496707](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47568496707) passed workspace and debugger-feature checks/tests on Ubuntu, macOS and Windows. The later audio regression run [47569754795](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47569754795) also passed all three platforms.
 
 This remains a framed host-adapter boundary, not a complete core-owned UART line engine: bit transitions and RX sampling are still supplied by the host. Multiplayer clock synchronization, JOYBUS electrical timing and hardware-backed open-bus corner cases remain open.
+
+
+## Phase 1 follow-up — GPIO output pin inspection API — 2026-12-05
+
+The host-facing serial GPIO boundary exposes the RCNT direction mask and driven-high output levels, and accepts externally driven input levels while detecting enabled falling edges on SI. The API reports pin direction and levels only; it does not emulate cable propagation, electrical contention, or multiplayer clock synchronization. The work is recorded in commit [5301234](https://github.com/Likounsee/PeaceEmu-GB/commit/530123483a43ced09d417cedbf3d5639a71fc634).
+
