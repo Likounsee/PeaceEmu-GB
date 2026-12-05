@@ -1132,6 +1132,12 @@ impl SoundController {
 
     #[inline]
     fn on_sample(&mut self, audio_device: &mut DynAudioInterface) -> FutureEvent {
+        // Audio backends may be reconfigured while the emulator is running.
+        // Observe their current output rate at a sample boundary so the
+        // resampler does not keep producing at the device's previous rate.
+        self.resampler
+            .set_output_rate(audio_device.get_sample_rate() as f32);
+
         let mut sample = [0f32, 0f32];
 
         for (channel, out_sample) in sample.iter_mut().enumerate() {

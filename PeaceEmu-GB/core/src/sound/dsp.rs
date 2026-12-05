@@ -75,6 +75,27 @@ impl CosineResampler {
             out_freq: sanitize_sample_rate(out_freq, 44_100.0),
         }
     }
+
+    /// Update the host output rate at an audio-sample boundary.
+    ///
+    /// The interpolation phase is restarted only when the effective rate
+    /// changes. Keeping a phase measured against the old rate would otherwise
+    /// cause a burst or a long gap after a device reconfiguration.
+    pub fn set_output_rate(&mut self, out_freq: f32) -> bool {
+        let next_rate = sanitize_sample_rate(out_freq, self.out_freq);
+        if next_rate == self.out_freq {
+            return false;
+        }
+
+        self.out_freq = next_rate;
+        self.phase = 0.0;
+        true
+    }
+
+    #[inline]
+    pub fn output_rate(&self) -> f32 {
+        self.out_freq
+    }
 }
 
 #[cfg(test)]
@@ -100,6 +121,23 @@ mod tests {
 
         assert!((134..=136).contains(&output.len()));
         assert!(output.iter().all(|sample| sample[0].is_finite() && sample[1].is_finite()));
+    }
+
+    #[test]
+    fn output_rate_changes_are_sanitized_and_reset_only_the_old_phase() {
+        let mut resampler = CosineResampler::new(32_768.0, 44_100.0);
+        resampler.phase = 0.25;
+
+        assert!(resampler.set_output_rate(48_000.0));
+        assert_eq!(resampler.output_rate(), 48_000.0);
+        assert_eq!(resampler.phase, 0.0);
+        assert!(!resampler.set_output_rate(48_000.0));
+        assert!(!resampler.set_output_rate(f32::NAN));
+        assert_eq!(resampler.output_rate(), 48_000.0);
+
+        assert!(resampler.set_output_rate(f32::INFINITY));
+        // Invalid changes retain the last known-good output rate.
+        assert_eq!(resampler.output_rate(), 48_000.0);
     }
 
     #[test]
