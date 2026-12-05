@@ -2639,4 +2639,20 @@ mod uart_frame_clock_tests {
             .next_frame_cycles(10);
         assert_eq!(changed, fresh);
     }
+    #[test]
+    fn uart_cts_input_is_external_and_resets_after_save_state_migration() {
+        let mut serial = SerialController::default();
+        serial.control = 0x3000 | 0x0004 | 0x0400;
+        serial.set_uart_cts_ready(true);
+        assert_eq!(serial.uart_take_transmit_byte(), None);
+
+        // CTS is a host-driven electrical input, not persistent emulated
+        // hardware state. Older save-state wire layouts intentionally omit it.
+        let restored = SerialController::from_v11_state(serial.to_v11_state());
+        assert!(!restored.uart_cts_ready);
+        assert_eq!(restored.uart_tx_len, 0);
+        assert_eq!(restored.uart_baud_rate(), Some(9_600));
+    }
+
+
 }

@@ -654,3 +654,10 @@ A core-level integration regression now verifies the UART transmit FIFO-empty in
 Regression test: `uart_fifo_empty_irq_fires_when_last_queued_byte_moves_to_shift_register` in `gba.rs`. This is an integration-level check of the core API and interrupt controller, complementing the existing FIFO register and frame-deadline tests.
 
 This does not implement core-owned UART electrical bit transitions or receive sampling. Those, multiplayer synchronization and JOYBUS line timing remain open.
+
+
+## Phase 1 follow-up — UART external CTS state and save-state restoration — 2026-12-06
+
+Added a regression confirming that CTS is treated as an externally driven line rather than persistent GBA state. The current UART line level is intentionally not serialized; restoring the preceding serial-controller save-state layout returns CTS to its disconnected/not-ready default, while the emulated UART configuration remains intact. This prevents a host adapter's transient line state from being silently persisted across save-state restoration.
+
+Regression test: `uart_cts_input_is_external_and_resets_after_save_state_migration` in `iodev.rs`.
