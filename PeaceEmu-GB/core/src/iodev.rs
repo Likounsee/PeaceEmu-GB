@@ -602,6 +602,8 @@ impl SerialController {
             scheduler.cancel_pending(EventType::UartTransmitComplete);
             self.uart_tx_in_flight = false;
             self.uart_tx_full = false;
+            self.uart_tx_clock_remainder = 0;
+            self.uart_tx_clock_baud = 0;
         }
         // SIOCNT bit 7 is UART data width, not Start/Busy.
         if self.normal_mode() != 0x3000 { self.control &= !0x0080; }
@@ -634,6 +636,8 @@ impl SerialController {
             scheduler.cancel_pending(EventType::UartTransmitComplete);
             self.uart_tx_in_flight = false;
             self.uart_tx_full = false;
+            self.uart_tx_clock_remainder = 0;
+            self.uart_tx_clock_baud = 0;
         }
         if previous_mode == 0x3000 && self.control & 0x3000 != 0x3000 {
             self.uart_rx_ready = false;
