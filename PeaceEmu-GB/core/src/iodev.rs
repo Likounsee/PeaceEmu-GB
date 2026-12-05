@@ -249,8 +249,14 @@ impl JoyBusController {
             }
             REG_JOY_RECV => self.receive = (self.receive & 0xffff_0000) | value as u32,
             REG_JOY_RECV_H => self.receive = (self.receive & 0x0000_ffff) | ((value as u32) << 16),
-            REG_JOY_TRANS => self.transmit = (self.transmit & 0xffff_0000) | value as u32,
-            REG_JOY_TRANS_H => self.transmit = (self.transmit & 0x0000_ffff) | ((value as u32) << 16),
+            REG_JOY_TRANS => {
+                self.transmit = (self.transmit & 0xffff_0000) | value as u32;
+                self.status |= 1 << 1;
+            }
+            REG_JOY_TRANS_H => {
+                self.transmit = (self.transmit & 0x0000_ffff) | ((value as u32) << 16);
+                self.status |= 1 << 1;
+            }
             REG_JOYSTAT => self.status = (self.status & !Self::STATUS_WRITABLE) | (value & Self::STATUS_WRITABLE),
             _ => {}
         }
@@ -2231,6 +2237,29 @@ mod haltcnt_tests {
         assert!(io.joybus_execute_host_command(0x00, [0; 4]).is_none());
         assert!(!io.joybus_write_transmit_word(0));
         assert_eq!(io.joybus_read_receive_word(), None);
+    }
+
+    #[test]
+    fn joybus_mmio_transmit_writes_set_receive_status_flag() {
+        let mut io = test_io_devices();
+        io.write_16(0x0134, 0xc000);
+
+        io.write_16(0x0154, 0x5678);
+        assert_eq!(io.read_16(0x0158) & (1 << 1), 1 << 1);
+        assert_eq!(io.read_16(0x0154), 0x5678);
+
+        // JOYCNT acknowledges the receive-status flag.
+        io.write_16(0x0140, 1 << 1);
+        assert_eq!(io.read_16(0x0158) & (1 << 1), 0);
+
+        io.write_16(0x0156, 0x1234);
+        assert_eq!(io.read_16(0x0158) & (1 << 1), 1 << 1);
+        assert_eq!(io.read_16(0x0156), 0x1234);
+
+        io.write_16(0x0140, 1 << 1);
+        io.write_32(0x0154, 0x89ab_cdef);
+        assert_eq!(io.read_16(0x0158) & (1 << 1), 1 << 1);
+        assert_eq!(io.read_32(0x0154), 0x89ab_cdef);
     }
 
     #[test]
