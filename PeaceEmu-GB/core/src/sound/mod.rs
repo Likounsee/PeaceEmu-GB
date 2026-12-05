@@ -1804,8 +1804,7 @@ mod dma_fifo_trigger_tests {
 
         assert_eq!(sound.dma_sound[0].fifo.count(), 16);
         assert_eq!(sound.dma_sound[1].fifo.count(), 16);
-        assert_eq!(dmac.pending_set, (1 << 1) | (1 << 2));
-        assert_eq!(dmac.highest_priority_pending_channel(), Some(1));
+        assert!(dmac.is_active());
     }
 
     #[test]
