@@ -1224,6 +1224,18 @@ fn io_register_address(addr: Addr) -> Addr {
 }
 
 impl BusIO for IoDevices {
+    fn read_32(&mut self, addr: Addr) -> u32 {
+        // JOYSTAT's Send Status Flag is cleared by a word read of JOY_RECV,
+        // not by either constituent halfword read. Preserve that distinction
+        // instead of relying on BusIO's default two-read_16 implementation.
+        if io_register_address(addr) == REG_JOY_RECV {
+            if let Some(value) = self.serial.joybus_read_receive_word() {
+                return value;
+            }
+        }
+        self.default_read_32(addr)
+    }
+
     fn read_16(&mut self, addr: Addr) -> u16 {
         let io = self;
         let io_addr = io_register_address(addr);
@@ -2219,6 +2231,23 @@ mod haltcnt_tests {
         assert!(io.joybus_execute_host_command(0x00, [0; 4]).is_none());
         assert!(!io.joybus_write_transmit_word(0));
         assert_eq!(io.joybus_read_receive_word(), None);
+    }
+
+    #[test]
+    fn joybus_receive_status_clears_only_on_a_32_bit_receive_register_read() {
+        let mut io = test_io_devices();
+        io.write_16(0x0134, 0xc000);
+
+        let (_, _, _) = io.joybus_execute_host_command(0x15, [0x78, 0x56, 0x34, 0x12]).unwrap();
+        assert_eq!(io.read_16(0x0158) & (1 << 3), 1 << 3);
+
+        // A halfword read is not the documented word-read acknowledgement.
+        assert_eq!(io.read_16(0x0150), 0x5678);
+        assert_eq!(io.read_16(0x0158) & (1 << 3), 1 << 3);
+
+        // A 32-bit read of JOY_RECV consumes the status flag.
+        assert_eq!(io.read_32(0x0150), 0x1234_5678);
+        assert_eq!(io.read_16(0x0158) & (1 << 3), 0);
     }
 
     #[test]
