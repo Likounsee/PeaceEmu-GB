@@ -809,6 +809,33 @@ impl GameBoyAdvance {
         request_irq
     }
 
+    /// Exact UART bit period as a rational number of GBA CPU cycles.
+    /// Consumers should accumulate the numerator/denominator rather than
+    /// rounding each bit independently (the supported baud rates do not all
+    /// divide the 16,777,216 Hz CPU clock evenly).
+    pub fn uart_bit_period_cpu_cycles(&self) -> Option<(u32, u32)> {
+        Some((16_777_216, self.uart_baud_rate()?))
+    }
+
+    /// Take a UART byte as a fully framed, LSB-first electrical bit sequence.
+    /// Call `complete_uart_transmit_byte` after the final stop bit is clocked.
+    pub fn take_uart_transmit_frame(&mut self) -> Option<UartFrame> {
+        let data_bits = self.uart_data_bits()?;
+        let parity = self.uart_parity()?.flatten();
+        let byte = self.take_uart_transmit_byte()?;
+        UartFrame::encode(byte, data_bits, parity)
+    }
+
+    /// Decode a sampled UART line frame and deliver its byte to the RX FIFO.
+    /// Returns the serial IRQ condition; malformed frames are reported without
+    /// injecting a byte into the receive FIFO.
+    pub fn receive_uart_frame(&mut self, bits: &[bool]) -> Result<bool, UartFrameError> {
+        let data_bits = self.uart_data_bits().ok_or(UartFrameError::InvalidDataWidth)?;
+        let parity = self.uart_parity().flatten();
+        let byte = UartFrame::decode(bits, data_bits, parity)?;
+        Ok(self.receive_uart_byte(byte, false))
+    }
+
     /// Complete a normal 8-bit or 32-bit transfer driven by an external clock.
     /// The link adapter calls this after receiving the full transfer.
     pub fn complete_external_serial_transfer(&mut self, received_data: u32) -> bool {

@@ -23,6 +23,100 @@ const DEFAULT_EXTENDED_WAITCNT: u32 = 0x0d00_0020;
 fn default_gpio_external_inputs() -> u8 { 0x0f }
 fn default_multiplayer_si_terminal() -> bool { true }
 fn default_uart_cts_ready() -> bool { false }
+/// A UART frame represented as electrical line levels, least-significant data bit first.
+/// The host link adapter clocks these levels using the rational CPU-cycle period
+/// returned by `GameBoyAdvance::uart_bit_period_cpu_cycles`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UartFrame {
+    bits: [bool; 11],
+    len: u8,
+}
+
+/// Errors detected while decoding a sampled UART frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UartFrameError {
+    InvalidDataWidth,
+    InvalidLength,
+    StartBitHigh,
+    ParityMismatch,
+    StopBitLow,
+}
+
+impl UartFrame {
+    /// Build a start/data/optional-parity/stop frame. `odd_parity` is true
+    /// for odd parity and false for even parity.
+    pub fn encode(data: u8, data_bits: u8, odd_parity: Option<bool>) -> Option<Self> {
+        if data_bits != 7 && data_bits != 8 {
+            return None;
+        }
+
+        let mask = if data_bits == 7 { 0x7f } else { 0xff };
+        let data = data & mask;
+        let mut frame = Self { bits: [true; 11], len: 0 };
+        frame.push(false); // Start bit.
+        for bit_index in 0..data_bits {
+            frame.push(data & (1 << bit_index) != 0);
+        }
+        if let Some(odd) = odd_parity {
+            let even_parity_bit = data.count_ones() & 1 != 0;
+            frame.push(if odd { !even_parity_bit } else { even_parity_bit });
+        }
+        frame.push(true); // Stop bit / idle level.
+        Some(frame)
+    }
+
+    #[inline]
+    fn push(&mut self, level: bool) {
+        self.bits[self.len as usize] = level;
+        self.len += 1;
+    }
+
+    /// Number of bit periods in this frame.
+    pub fn bit_count(&self) -> usize { self.len as usize }
+
+    /// The complete start-to-stop line-level sequence.
+    pub fn bits(&self) -> &[bool] { &self.bits[..self.len as usize] }
+
+    /// Decode sampled line levels and validate start, parity and stop bits.
+    pub fn decode(
+        bits: &[bool],
+        data_bits: u8,
+        odd_parity: Option<bool>,
+    ) -> Result<u8, UartFrameError> {
+        if data_bits != 7 && data_bits != 8 {
+            return Err(UartFrameError::InvalidDataWidth);
+        }
+        let expected_len = 1 + data_bits as usize + usize::from(odd_parity.is_some()) + 1;
+        if bits.len() != expected_len {
+            return Err(UartFrameError::InvalidLength);
+        }
+        if bits[0] {
+            return Err(UartFrameError::StartBitHigh);
+        }
+
+        let mut data = 0u8;
+        for bit_index in 0..data_bits as usize {
+            if bits[bit_index + 1] {
+                data |= 1 << bit_index;
+            }
+        }
+
+        let mut stop_index = 1 + data_bits as usize;
+        if let Some(odd) = odd_parity {
+            let even_parity_bit = data.count_ones() & 1 != 0;
+            let expected_parity = if odd { !even_parity_bit } else { even_parity_bit };
+            if bits[stop_index] != expected_parity {
+                return Err(UartFrameError::ParityMismatch);
+            }
+            stop_index += 1;
+        }
+        if !bits[stop_index] {
+            return Err(UartFrameError::StopBitLow);
+        }
+        Ok(data)
+    }
+}
+
 const INTERRUPT_REGISTER_MASK: u16 = 0x3fff;
 const WAITCNT_WRITABLE_MASK: u16 = 0x5fff;
 
@@ -2022,3 +2116,42 @@ mod haltcnt_tests {
     }
 }
 
+
+
+#[cfg(test)]
+mod uart_frame_tests {
+    use super::{UartFrame, UartFrameError};
+
+    #[test]
+    fn uart_frames_round_trip_all_width_and_parity_modes() {
+        for data_bits in [7, 8] {
+            for parity in [None, Some(false), Some(true)] {
+                for value in 0u8..=u8::MAX {
+                    let frame = UartFrame::encode(value, data_bits, parity).unwrap();
+                    let expected = if data_bits == 7 { value & 0x7f } else { value };
+                    assert_eq!(frame.bit_count(), 1 + data_bits as usize + usize::from(parity.is_some()) + 1);
+                    assert_eq!(UartFrame::decode(frame.bits(), data_bits, parity), Ok(expected));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn uart_frame_decoder_reports_start_parity_stop_and_length_errors() {
+        let frame = UartFrame::encode(0xa5, 8, Some(false)).unwrap();
+        let mut bits = frame.bits().to_vec();
+
+        bits[0] = true;
+        assert_eq!(UartFrame::decode(&bits, 8, Some(false)), Err(UartFrameError::StartBitHigh));
+        bits[0] = false;
+
+        bits[9] = !bits[9];
+        assert_eq!(UartFrame::decode(&bits, 8, Some(false)), Err(UartFrameError::ParityMismatch));
+        bits[9] = !bits[9];
+
+        bits[10] = false;
+        assert_eq!(UartFrame::decode(&bits, 8, Some(false)), Err(UartFrameError::StopBitLow));
+        assert_eq!(UartFrame::decode(&bits[..10], 8, Some(false)), Err(UartFrameError::InvalidLength));
+        assert_eq!(UartFrame::decode(&bits, 6, None), Err(UartFrameError::InvalidDataWidth));
+    }
+}
