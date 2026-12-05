@@ -1590,6 +1590,7 @@ mod dma_fifo_trigger_tests {
         sound.sqr1_sweep_shift = 1;
         sound.sqr1_sweep_enabled = true;
         sound.sqr1_sweep_cycles = usize::MAX - 100;
+        sound.cycles = usize::MAX - 100;
         sound.cycles_per_sample = 200;
 
         sound.advance_channels();
@@ -1648,6 +1649,7 @@ mod dma_fifo_trigger_tests {
         sound.sqr1_sweep_shift = 1;
         sound.sqr1_sweep_enabled = true;
         sound.sqr1_sweep_cycles = usize::MAX - 49;
+        sound.cycles = usize::MAX - 49;
         sound.cycles_per_sample = 100;
 
         sound.advance_channels();
