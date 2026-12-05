@@ -16,15 +16,22 @@ use dsp::{CosineResampler, Resampler};
 const DMG_RATIOS: [f32; 4] = [0.25, 0.5, 1.0, 0.0];
 const DMA_TIMERS: [usize; 2] = [0, 1];
 const DUTY_RATIOS: [f32; 4] = [0.125, 0.25, 0.5, 0.75];
-const PSG_LENGTH_CLOCK_PERIOD: usize = 65_536; // 16,777,216 Hz / 256 Hz
+const PSG_FRAME_SEQUENCER_STEP_CYCLES: usize = 32_768;
+const PSG_FRAME_SEQUENCER_STEPS: usize = 8;
+const PSG_LENGTH_CLOCK_PERIOD: usize = PSG_FRAME_SEQUENCER_STEP_CYCLES * 2;
+const PSG_SWEEP_FIRST_EDGE: usize = 2 * PSG_FRAME_SEQUENCER_STEP_CYCLES;
+const PSG_ENVELOPE_FIRST_EDGE: usize = 7 * PSG_FRAME_SEQUENCER_STEP_CYCLES;
 
-/// Whether the next 32,768-cycle frame-sequencer step clocks length.
-/// Length is clocked on steps 0, 2, 4 and 6; enabling length or triggering
-/// from zero on an intervening step performs the hardware's extra clock.
+/// Return the next frame-sequencer step at the current CPU-cycle boundary.
+#[inline]
+fn next_frame_sequencer_step(cycles: usize) -> usize {
+    (cycles / PSG_FRAME_SEQUENCER_STEP_CYCLES + 1) % PSG_FRAME_SEQUENCER_STEPS
+}
+
+/// Whether the next frame-sequencer step clocks length (steps 0, 2, 4 and 6).
 #[inline]
 fn length_enable_needs_extra_clock(cycles: usize) -> bool {
-    let next_step = (cycles / 32_768 + 1) & 7;
-    next_step & 1 != 0
+    next_frame_sequencer_step(cycles) & 1 != 0
 }
 
 #[inline]
@@ -994,7 +1001,7 @@ impl SoundController {
                 previous_cycles,
                 self.cycles_per_sample,
                 envelope_period,
-                7 * 32_768,
+                PSG_ENVELOPE_FIRST_EDGE,
             );
             self.noise_cur_vol = advance_envelope_volume(
                 self.noise_cur_vol,
@@ -1012,7 +1019,7 @@ impl SoundController {
                     previous_cycles,
                     self.cycles_per_sample,
                     sweep_period,
-                    2 * 32_768,
+                    PSG_SWEEP_FIRST_EDGE,
                 );
             self.sqr1_sweep_cycles =
                 advance_phase(previous_cycles, self.cycles_per_sample, sweep_period);
@@ -1045,7 +1052,7 @@ impl SoundController {
                 previous_cycles,
                 self.cycles_per_sample,
                 envelope_period,
-                7 * 32_768,
+                PSG_ENVELOPE_FIRST_EDGE,
             );
             self.sqr1_cur_vol = advance_envelope_volume(
                 self.sqr1_cur_vol,
@@ -1071,7 +1078,7 @@ impl SoundController {
                 previous_cycles,
                 self.cycles_per_sample,
                 envelope_period,
-                7 * 32_768,
+                PSG_ENVELOPE_FIRST_EDGE,
             );
             self.sqr2_cur_vol = advance_envelope_volume(
                 self.sqr2_cur_vol,
@@ -1579,6 +1586,14 @@ mod dma_fifo_trigger_tests {
         sound.advance_channels();
         assert_eq!(sound.sqr1_cur_vol, 5);
         assert_eq!(sound.sqr2_cur_vol, 8);
+    }
+
+    #[test]
+    fn frame_sequencer_advances_through_all_eight_steps() {
+        for step in 0..PSG_FRAME_SEQUENCER_STEPS {
+            let cycles = step * PSG_FRAME_SEQUENCER_STEP_CYCLES;
+            assert_eq!(next_frame_sequencer_step(cycles), (step + 1) % 8);
+        }
     }
 
     #[test]
