@@ -35,9 +35,8 @@ fn length_enable_needs_extra_clock(cycles: usize) -> bool {
 }
 
 #[inline]
-fn clock_length_once(length: &mut f32) -> bool {
+fn clock_length_once(length: &mut f32) {
     advance_length_counter(length, 1);
-    *length == 0.0
 }
 
 #[inline]
@@ -698,9 +697,7 @@ impl SoundController {
                 if self.sqr1_timed && (length_enable_edge || length_reloaded)
                     && length_enable_needs_extra_clock(self.cycles)
                 {
-                    if clock_length_once(&mut self.sqr1_length) {
-                        self.sqr1_cur_vol = 16;
-                    }
+                    clock_length_once(&mut self.sqr1_length);
                 }
             }
 
@@ -729,9 +726,7 @@ impl SoundController {
                 if self.sqr2_timed && length_enable_needs_extra_clock(self.cycles)
                     && (length_enable_edge || length_reloaded)
                 {
-                    if clock_length_once(&mut self.sqr2_length) {
-                        self.sqr2_cur_vol = 16;
-                    }
+                    clock_length_once(&mut self.sqr2_length);
                 }
             }
 
@@ -768,9 +763,7 @@ impl SoundController {
                 if self.wave_timed && length_enable_needs_extra_clock(self.cycles)
                     && (length_enable_edge || length_reloaded)
                 {
-                    if clock_length_once(&mut self.wave_length) {
-                        self.wave_active = false;
-                    }
+                    clock_length_once(&mut self.wave_length);
                 }
             }
 
@@ -803,9 +796,7 @@ impl SoundController {
                 if self.noise_timed && length_enable_needs_extra_clock(self.cycles)
                     && (length_enable_edge || length_reloaded)
                 {
-                    if clock_length_once(&mut self.noise_length) {
-                        self.noise_active = false;
-                    }
+                    clock_length_once(&mut self.noise_length);
                 }
             }
 
@@ -1791,50 +1782,6 @@ mod dma_fifo_trigger_tests {
         assert_eq!(sound.sqr2_length, 63.0 / 256.0);
         assert_eq!(sound.wave_length, 255.0 / 256.0);
         assert_eq!(sound.noise_length, 63.0 / 256.0);
-    }
-
-    #[test]
-    fn extra_length_clock_immediately_disables_channels_that_reach_zero() {
-        for step in 0..PSG_FRAME_SEQUENCER_STEPS {
-            let mut scheduler = Scheduler::new();
-            let mut sound = SoundController::new(&mut scheduler, 32_768.0);
-            sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
-            sound.cycles = step * PSG_FRAME_SEQUENCER_STEP_CYCLES;
-
-            sound.handle_write(REG_SOUND1CNT_H, 63);
-            sound.handle_write(REG_SOUND1CNT_X, (1 << 14) | (1 << 15));
-
-            sound.handle_write(REG_SOUND2CNT_L, 63);
-            sound.handle_write(REG_SOUND2CNT_H, (1 << 14) | (1 << 15));
-
-            sound.handle_write(REG_SOUND3CNT_L, 1 << 7);
-            sound.handle_write(REG_SOUND3CNT_H, 255);
-            sound.handle_write(REG_SOUND3CNT_X, (1 << 14) | (1 << 15));
-
-            sound.handle_write(REG_SOUND4CNT_L, 63);
-            sound.handle_write(REG_SOUND4CNT_H, (1 << 14) | (1 << 15));
-
-            let extra_clock = next_frame_sequencer_step(sound.cycles) & 1 != 0;
-            if extra_clock {
-                assert_eq!(sound.sqr1_length, 0.0, "square 1 at step {step}");
-                assert_eq!(sound.sqr2_length, 0.0, "square 2 at step {step}");
-                assert_eq!(sound.wave_length, 0.0, "wave at step {step}");
-                assert_eq!(sound.noise_length, 0.0, "noise at step {step}");
-                assert_eq!(sound.sqr1_cur_vol, 16, "square 1 remained active at step {step}");
-                assert_eq!(sound.sqr2_cur_vol, 16, "square 2 remained active at step {step}");
-                assert!(!sound.wave_active, "wave remained active at step {step}");
-                assert!(!sound.noise_active, "noise remained active at step {step}");
-            } else {
-                assert_eq!(sound.sqr1_length, 1.0 / 256.0, "square 1 at step {step}");
-                assert_eq!(sound.sqr2_length, 1.0 / 256.0, "square 2 at step {step}");
-                assert_eq!(sound.wave_length, 1.0 / 256.0, "wave at step {step}");
-                assert_eq!(sound.noise_length, 1.0 / 256.0, "noise at step {step}");
-                assert!(sound.sqr1_cur_vol <= 15);
-                assert!(sound.sqr2_cur_vol <= 15);
-                assert!(sound.wave_active);
-                assert!(sound.noise_active);
-            }
-        }
     }
 
     #[test]
