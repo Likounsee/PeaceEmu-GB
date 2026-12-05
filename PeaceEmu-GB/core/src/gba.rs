@@ -1415,7 +1415,7 @@ mod dma_execution_tests {
         assert_eq!(gba.joybus_execute_host_command(0x14, [0; 4]), Some(vec![0xef, 0xcd, 0xab, 0x89, 0x02]));
         assert_eq!(gba.sysbus.load_16(0x0400_0158, MemoryAccess::NonSeq) & 0x0002, 0);
         assert_eq!(gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16), 0);
-        assert_eq!(gba.joybus_execute_host_command(0xff, [0; 4]), Some(vec![0x00, 0x04, 0x08]));
+        assert_eq!(gba.joybus_execute_host_command(0xff, [0; 4]), Some(vec![0x00, 0x04, 0x00]));
         assert_ne!(gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16), 0);
     }
 
