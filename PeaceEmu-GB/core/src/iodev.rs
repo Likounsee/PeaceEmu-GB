@@ -1831,7 +1831,7 @@ mod haltcnt_tests {
     use super::*;
     use std::{cell::Cell, rc::Rc};
 
-    fn test_io_devices() -> IoDevices {
+    pub(super) fn test_io_devices() -> IoDevices {
         let interrupt_flags = Rc::new(Cell::new(Default::default()));
         let mut scheduler = Scheduler::new();
         let gpu = Box::new(Gpu::new(&mut scheduler, interrupt_flags.clone()));
@@ -2574,6 +2574,7 @@ mod uart_frame_tests {
 #[cfg(test)]
 mod uart_fifo_state_tests {
     use super::*;
+    use super::haltcnt_tests::test_io_devices;
 
     #[test]
     fn malformed_uart_fifo_lengths_are_clamped_before_access() {
