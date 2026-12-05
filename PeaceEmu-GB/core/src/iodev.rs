@@ -871,6 +871,18 @@ impl SerialController {
         true
     }
 
+    /// Return the GPIO output-enable mask and driven-high output levels.
+    /// Bit order is RCNT bits 0 through 3 (SC, SD, SI, SO); a set direction
+    /// bit means the corresponding pin is driven by the GBA.
+    fn gpio_output_state(&self) -> Option<(u8, u8)> {
+        if self.rcnt & 0xc000 != 0x8000 {
+            return None;
+        }
+        let output_mask = ((self.rcnt >> 4) & 0x0f) as u8;
+        let output_levels = (self.rcnt as u8) & output_mask;
+        Some((output_mask, output_levels))
+    }
+
     /// Update the four externally-driven GPIO input levels (SC, SD, SI, SO).
     /// Returns true only for an enabled high-to-low SI transition in GPIO mode.
     fn set_gpio_inputs(&mut self, input_levels: u8) -> bool {
@@ -1048,6 +1060,12 @@ impl IoDevices {
         if self.serial.set_gpio_inputs(input_levels) {
             signal_irq(&self.intc.interrupt_flags, Interrupt::SerialCommunication);
         }
+    }
+
+    /// Read the GBA-driven GPIO pins as (output-enable mask, output-high mask).
+    /// Returns None unless RCNT currently selects GPIO mode.
+    pub fn serial_gpio_output_state(&self) -> Option<(u8, u8)> {
+        self.serial.gpio_output_state()
     }
 
     pub fn set_sysbus_ptr(&mut self, ptr: SysBusPtr) {
@@ -1932,6 +1950,22 @@ mod haltcnt_tests {
         assert_eq!(io.intc.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16), 0);
         io.set_serial_gpio_inputs(0x0b);
         assert_ne!(io.intc.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16), 0);
+    }
+
+    #[test]
+    fn gpio_output_state_exposes_only_enabled_gba_driven_pins() {
+        let mut io = test_io_devices();
+        assert_eq!(io.serial_gpio_output_state(), None);
+
+        // SC and SI are outputs; only SI is driven high.
+        io.write_16(0x0134, 0x8064);
+        assert_eq!(io.serial_gpio_output_state(), Some((0x05, 0x04)));
+
+        // Direction changes are reflected immediately and GPIO mode is required.
+        io.write_16(0x0134, 0x80a1);
+        assert_eq!(io.serial_gpio_output_state(), Some((0x0a, 0x00)));
+        io.write_16(0x0134, 0xc0a1);
+        assert_eq!(io.serial_gpio_output_state(), None);
     }
 
     #[test]
