@@ -105,19 +105,21 @@ impl Debugger {
     }
 
     fn decode_reg(&self, s: &str) -> DebuggerResult<usize> {
-        // TODO also allow r11..r15
-        let reg_names = vec![
-            "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "fp", "ip", "sp",
-            "lr", "pc",
-        ];
+        let index = match s {
+            "fp" => Some(11),
+            "ip" => Some(12),
+            "sp" => Some(13),
+            "lr" => Some(14),
+            "pc" => Some(15),
+            _ => s
+                .strip_prefix('r')
+                .and_then(|number| number.parse::<usize>().ok())
+                .filter(|index| *index <= 15),
+        };
 
-        match reg_names.into_iter().position(|r| r == s) {
-            Some(index) => Ok(index),
-            None => Err(DebuggerError::InvalidArgument(format!(
-                "{:?} is not a register name",
-                s
-            ))),
-        }
+        index.ok_or_else(|| {
+            DebuggerError::InvalidArgument(format!("{:?} is not a register name", s))
+        })
     }
 
     fn val_reg(&self, arg: &Value) -> DebuggerResult<usize> {
@@ -274,5 +276,33 @@ impl Debugger {
         }
         rl.save_history(".rustboyadvance_history").unwrap();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_reg_accepts_numeric_and_abi_aliases_for_all_registers() {
+        let debugger = Debugger::new();
+        for index in 0..=15 {
+            assert_eq!(debugger.decode_reg(&format!("r{index}")), Ok(index));
+        }
+
+        for (name, index) in [("fp", 11), ("ip", 12), ("sp", 13), ("lr", 14), ("pc", 15)] {
+            assert_eq!(debugger.decode_reg(name), Ok(index));
+        }
+    }
+
+    #[test]
+    fn decode_reg_rejects_out_of_range_and_malformed_names() {
+        let debugger = Debugger::new();
+        for name in ["r16", "r-1", "r", "x0", "SP", "pc0"] {
+            assert!(matches!(
+                debugger.decode_reg(name),
+                Err(DebuggerError::InvalidArgument(_))
+            ));
+        }
     }
 }
