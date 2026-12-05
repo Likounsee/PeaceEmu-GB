@@ -1145,14 +1145,8 @@ impl SoundController {
             }
         }
 
-        if self.sqr1_timed && self.sqr1_cur_vol <= 15 {
-            advance_length_counter(&mut self.sqr1_length, length_clock_edges);
-            if self.sqr1_length <= 0.0 {
-                self.sqr1_length = 0.0;
-                self.sqr1_cur_vol = 16;
-            }
-        }
-
+        // Envelope edges are counted only while each channel is active.
+        // Apply those earlier edges before a later length edge can disable it.
         if self.sqr1_cur_vol <= 15 && sqr1_envelope_edges != 0 {
             self.sqr1_cur_vol = advance_envelope_volume(
                 self.sqr1_cur_vol,
@@ -1160,12 +1154,11 @@ impl SoundController {
                 sqr1_envelope_edges,
             );
         }
-
-        if self.sqr2_timed && self.sqr2_cur_vol <= 15 {
-            advance_length_counter(&mut self.sqr2_length, length_clock_edges);
-            if self.sqr2_length <= 0.0 {
-                self.sqr2_length = 0.0;
-                self.sqr2_cur_vol = 16;
+        if self.sqr1_timed && self.sqr1_cur_vol <= 15 {
+            advance_length_counter(&mut self.sqr1_length, length_clock_edges);
+            if self.sqr1_length <= 0.0 {
+                self.sqr1_length = 0.0;
+                self.sqr1_cur_vol = 16;
             }
         }
 
@@ -1175,6 +1168,13 @@ impl SoundController {
                 self.sqr2_step_increase,
                 sqr2_envelope_edges,
             );
+        }
+        if self.sqr2_timed && self.sqr2_cur_vol <= 15 {
+            advance_length_counter(&mut self.sqr2_length, length_clock_edges);
+            if self.sqr2_length <= 0.0 {
+                self.sqr2_length = 0.0;
+                self.sqr2_cur_vol = 16;
+            }
         }
     }
 
@@ -2518,6 +2518,30 @@ mod dma_fifo_trigger_tests {
         assert_eq!(batched.sqr1_cur_vol, stepped.sqr1_cur_vol);
         assert_eq!(batched.sqr1_length, 1.0 / 256.0);
         assert_eq!(batched.sqr1_length, stepped.sqr1_length);
+    }
+
+    #[test]
+    fn square2_envelope_edge_before_length_expiration_is_not_lost() {
+        let mut scheduler = Scheduler::new();
+        let mut batched = SoundController::new(&mut scheduler, 32_768.0);
+        batched.mse = true;
+        batched.sqr2_timed = true;
+        batched.sqr2_length = 5.0 / 256.0;
+        batched.sqr2_cur_vol = 5;
+        batched.sqr2_step_time = 1;
+        batched.sqr2_step_increase = true;
+
+        let mut stepped = batched.clone();
+
+        // The envelope edge at cycle 229,376 precedes length expiration.
+        batched.advance_channels_by(400_000);
+        stepped.advance_channels_by(229_376);
+        stepped.advance_channels_by(170_624);
+
+        assert_eq!(batched.sqr2_cur_vol, 6);
+        assert_eq!(batched.sqr2_cur_vol, stepped.sqr2_cur_vol);
+        assert_eq!(batched.sqr2_length, 0.0);
+        assert_eq!(batched.sqr2_length, stepped.sqr2_length);
     }
 
     #[test]
