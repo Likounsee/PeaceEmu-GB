@@ -1953,6 +1953,32 @@ mod haltcnt_tests {
     }
 
     #[test]
+    fn gpio_si_output_ignores_external_input_edges_for_irq() {
+        let mut io = test_io_devices();
+
+        // SI (RCNT bit 6) is configured as an output and starts high.
+        io.write_16(0x0134, 0x8144);
+        assert_eq!(io.serial_gpio_output_state(), Some((0x04, 0x04)));
+
+        io.set_serial_gpio_inputs(0x0b);
+        assert_eq!(
+            io.intc.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16),
+            0,
+        );
+        assert_eq!(io.read_16(0x0134) & 0x0004, 0x0004);
+
+        // A low output latch is still driven by the GBA; external input changes
+        // must not synthesize an SI falling-edge interrupt.
+        io.write_16(0x0134, 0x8140);
+        io.set_serial_gpio_inputs(0x0f);
+        assert_eq!(
+            io.intc.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16),
+            0,
+        );
+        assert_eq!(io.serial_gpio_output_state(), Some((0x04, 0x00)));
+    }
+
+    #[test]
     fn gpio_output_state_exposes_only_enabled_gba_driven_pins() {
         let mut io = test_io_devices();
         assert_eq!(io.serial_gpio_output_state(), None);
