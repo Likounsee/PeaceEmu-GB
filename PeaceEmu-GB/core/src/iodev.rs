@@ -1649,6 +1649,32 @@ mod haltcnt_tests {
     }
 
     #[test]
+    fn uart_receive_frame_error_sets_error_without_enqueuing_data_and_requests_irq() {
+        let mut io = test_io_devices();
+        io.serial.control = 0x3000 | 0x0800 | 0x4000;
+
+        assert!(io.serial.uart_receive_byte(0x55, true));
+        assert!(io.serial.uart_error);
+        assert!(!io.serial.uart_rx_ready);
+        assert_eq!(io.serial.read_register(REG_SIODATA8), 0);
+
+        let status = io.serial.read_register(REG_SIOCNT);
+        assert_ne!(status & 0x0040, 0);
+        assert!(!io.serial.uart_error);
+    }
+
+    #[test]
+    fn uart_seven_bit_receive_masks_the_high_data_bit() {
+        let mut io = test_io_devices();
+        io.serial.control = 0x3000 | 0x0800;
+
+        assert!(!io.serial.uart_receive_byte(0xff, false));
+        assert!(io.serial.uart_rx_ready);
+        assert_eq!(io.serial.read_register(REG_SIODATA8), 0x7f);
+        assert!(!io.serial.uart_rx_ready);
+    }
+
+    #[test]
     fn normal_serial_internal_clock_uses_hardware_transfer_cycles() {
         let mut io = test_io_devices();
         io.write_16(0x0128, 0x4081);
