@@ -503,3 +503,10 @@ Hardware breakpoints (including the GDB breakpoint list) are debugger-session co
 - `from_saved_state` creates a fresh CPU and initializes its debugger-session breakpoint list as empty.
 
 Regression test: `hardware_breakpoints_are_debugger_session_state_not_save_state`. Code commit: [5e1e0d0](https://github.com/Likounsee/PeaceEmu-GB/commit/5e1e0d0d10f832c28240ed8c6b5fff6eec231b61). This does not serialize debugger presentation state or alter emulated CPU state.
+
+
+## PPU brightness coefficient clamp — 2026-12-05
+
+The BLDY register stores a 5-bit EVY value, but the hardware effect coefficient is limited to 0..=16. The GPU previously passed values 17..=31 directly into the brighten/darken interpolation, where the calculation uses `16 - EVY`; this could underflow and produce invalid blend weights. Both brightness-increase and brightness-decrease paths now clamp EVY to 16 before interpolation. Regression test `brightness_coefficients_above_sixteen_are_clamped_for_both_effects` checks the saturation behavior for every value 17..=31 against EVY=16.
+
+Code commit: [f7fb566](https://github.com/Likounsee/PeaceEmu-GB/commit/f7fb566b43dee5fcb6c60c868c8f696f9f125645). CI run [47529265541](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47529265541) passed workspace check, workspace tests, debugger-feature check and debugger-feature tests on Ubuntu, macOS and Windows. This closes one narrow PPU arithmetic defect; it does not complete the PPU mapping/access-phase audit or Phase 1.
