@@ -622,6 +622,7 @@ impl SoundController {
                 self.sqr1_rate = value.bit_range(0..11) as usize;
                 let length_enable_edge = !self.sqr1_timed && value.bit(14);
                 self.sqr1_timed = value.bit(14);
+                let mut length_reloaded = false;
                 if value.bit(15) {
                     self.sqr1_phase_cycles = 0;
                     self.sqr1_sweep_shadow = self.sqr1_rate;
@@ -637,14 +638,11 @@ impl SoundController {
                         self.sqr1_cur_vol = 16;
                     }
                     if self.sqr1_timed && self.sqr1_length <= 0.0 {
-                        self.sqr1_length =
-                            (64 - self.sqr1_length_reg) as f32 / 256.0;
+                        self.sqr1_length = (64 - self.sqr1_length_reg) as f32 / 256.0;
+                        length_reloaded = true;
                     }
                 }
-                if self.sqr1_timed
-                    && (length_enable_edge || (value.bit(15) && self.sqr1_length > 0.0
-                        && self.sqr1_length <= (64 - self.sqr1_length_reg) as f32 / 256.0
-                        && length_enable_needs_extra_clock(self.cycles)))
+                if self.sqr1_timed && (length_enable_edge || length_reloaded)
                     && length_enable_needs_extra_clock(self.cycles)
                 {
                     clock_length_once(&mut self.sqr1_length);
@@ -664,17 +662,17 @@ impl SoundController {
                 self.sqr2_rate = value.bit_range(0..11) as usize;
                 let length_enable_edge = !self.sqr2_timed && value.bit(14);
                 self.sqr2_timed = value.bit(14);
+                let mut length_reloaded = false;
                 if value.bit(15) {
                     self.sqr2_phase_cycles = 0;
                     self.sqr2_cur_vol = self.sqr2_initial_vol;
                     if self.sqr2_timed && self.sqr2_length <= 0.0 {
-                        self.sqr2_length =
-                            (64 - self.sqr2_length_reg) as f32 / 256.0;
+                        self.sqr2_length = (64 - self.sqr2_length_reg) as f32 / 256.0;
+                        length_reloaded = true;
                     }
                 }
                 if self.sqr2_timed && length_enable_needs_extra_clock(self.cycles)
-                    && (length_enable_edge || (value.bit(15) && self.sqr2_length > 0.0
-                        && self.sqr2_length <= (64 - self.sqr2_length_reg) as f32 / 256.0))
+                    && (length_enable_edge || length_reloaded)
                 {
                     clock_length_once(&mut self.sqr2_length);
                 }
@@ -701,17 +699,17 @@ impl SoundController {
                 self.wave_rate = value.bit_range(0..11) as usize;
                 let length_enable_edge = !self.wave_timed && value.bit(14);
                 self.wave_timed = value.bit(14);
+                let mut length_reloaded = false;
                 if value.bit(15) {
                     self.wave_phase_cycles = 0;
                     self.wave_active = self.wave_enabled;
                     if self.wave_timed && self.wave_length <= 0.0 {
-                        self.wave_length =
-                            (256 - self.wave_length_reg) as f32 / 256.0;
+                        self.wave_length = (256 - self.wave_length_reg) as f32 / 256.0;
+                        length_reloaded = true;
                     }
                 }
                 if self.wave_timed && length_enable_needs_extra_clock(self.cycles)
-                    && (length_enable_edge || (value.bit(15) && self.wave_length > 0.0
-                        && self.wave_length <= (256 - self.wave_length_reg) as f32 / 256.0))
+                    && (length_enable_edge || length_reloaded)
                 {
                     clock_length_once(&mut self.wave_length);
                 }
@@ -731,6 +729,7 @@ impl SoundController {
                 self.noise_shift = value.bit_range(4..8) as usize;
                 let length_enable_edge = !self.noise_timed && value.bit(14);
                 self.noise_timed = value.bit(14);
+                let mut length_reloaded = false;
                 if value.bit(15) {
                     self.noise_phase_cycles = 0;
                     self.noise_lfsr = if self.noise_short { 0x40 } else { 0x4000 };
@@ -738,13 +737,12 @@ impl SoundController {
                     self.noise_cur_vol = self.noise_initial_vol;
                     self.noise_active = true;
                     if self.noise_timed && self.noise_length <= 0.0 {
-                        self.noise_length =
-                            (64 - self.noise_length_reg) as f32 / 256.0;
+                        self.noise_length = (64 - self.noise_length_reg) as f32 / 256.0;
+                        length_reloaded = true;
                     }
                 }
                 if self.noise_timed && length_enable_needs_extra_clock(self.cycles)
-                    && (length_enable_edge || (value.bit(15) && self.noise_length > 0.0
-                        && self.noise_length <= (64 - self.noise_length_reg) as f32 / 256.0))
+                    && (length_enable_edge || length_reloaded)
                 {
                     clock_length_once(&mut self.noise_length);
                 }
