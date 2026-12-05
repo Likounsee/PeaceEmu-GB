@@ -1808,6 +1808,22 @@ mod dma_fifo_trigger_tests {
     }
 
     #[test]
+    fn disabled_sound_master_does_not_consume_direct_sound_fifo_or_request_dma() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        let mut dmac = make_dmac();
+
+        for _ in 0..17 {
+            sound.dma_sound[0].fifo.write(0x5a);
+        }
+
+        sound.handle_timer_overflow(&mut dmac, 0, 1);
+
+        assert_eq!(sound.dma_sound[0].fifo.count(), 17);
+        assert!(!dmac.is_active());
+    }
+
+    #[test]
     fn fifo_dma_trigger_uses_the_fifo_selected_timer() {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);
