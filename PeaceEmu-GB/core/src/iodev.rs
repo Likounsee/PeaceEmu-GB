@@ -1675,7 +1675,7 @@ mod haltcnt_tests {
 
     #[test]
     fn uart_cts_disabled_allows_transmission_without_peer_ready_signal() {
-        let mut io = io();
+        let mut io = test_io_devices();
         io.serial.control = 0x3000 | 0x0400;
         io.serial.uart_tx_data = 0xa5;
         io.serial.uart_tx_full = true;
