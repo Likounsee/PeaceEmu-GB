@@ -560,3 +560,12 @@ La Phase 2 audio/timing a commencé en parallèle : les FIFO Direct Sound, leur 
 - Open-bus CPU store semantics and the unresolved DMA-to-CPU visibility window remain open pending hardware-backed traces; the earlier restrictions in this audit still apply.
 
 Validation: GitHub Actions run [47549005811](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47549005811) passed on Ubuntu, macOS and Windows, including workspace and debugger-feature checks/tests, at commit `f52de4f`. This validates compilation and automated tests, not hardware equivalence.
+
+
+## Phase 1 follow-up — JOYBUS mode isolation — 2026-12-05
+
+The JOYBUS host adapter now has an explicit mode-isolation regression test. Host commands, transmit-word writes and receive-word reads are rejected while RCNT selects GPIO mode and after the controller leaves JOYBUS mode; the same operations remain available while JOYBUS is selected. This protects the boundary between the decoded host-command API and the hardware-visible SIO mode. It does **not** implement JOYBUS line framing, MSB-first bit timing, open-drain electrical behavior or cycle-accurate command completion.
+
+Test: `joybus_host_adapter_rejects_commands_and_register_access_outside_joybus_mode`. The test is included in commit [dae31e0](https://github.com/Likounsee/PeaceEmu-GB/commit/dae31e083ece3172c4c083df93d451eb20b22617). GitHub Actions run [47553154685](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47553154685) passed workspace check, workspace tests, debugger-feature check and debugger-feature tests on Ubuntu, macOS and Windows.
+
+Phase 1 remains **in progress**. UART bit generation/sampling, synchronized multiplayer clock edges, JOYBUS line timing and hardware-backed open-bus corner cases remain unresolved.
