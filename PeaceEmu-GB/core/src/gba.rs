@@ -776,6 +776,12 @@ impl GameBoyAdvance {
         self.io_devs.set_serial_gpio_inputs(input_levels);
     }
 
+    /// Read GPIO output-enable and output-high masks for SC, SD, SI and SO.
+    /// Returns None unless RCNT currently selects GPIO mode.
+    pub fn serial_gpio_output_state(&self) -> Option<(u8, u8)> {
+        self.io_devs.serial_gpio_output_state()
+    }
+
     /// Drive the active-low UART CTS input. `ready` is true while CTS is asserted.
     pub fn set_uart_cts_ready(&mut self, ready: bool) {
         self.io_devs.serial.set_uart_cts_ready(ready);
@@ -2127,6 +2133,18 @@ mod dma_execution_tests {
             gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16),
             0
         );
+    }
+
+    #[test]
+    fn gba_exposes_gpio_output_state_for_external_link_adapters() {
+        let mut gba = test_gba();
+        assert_eq!(gba.serial_gpio_output_state(), None);
+
+        gba.sysbus.store_16(0x0400_0134, 0x8054, MemoryAccess::NonSeq);
+        assert_eq!(gba.serial_gpio_output_state(), Some((0x05, 0x04)));
+
+        gba.sysbus.store_16(0x0400_0134, 0xc054, MemoryAccess::NonSeq);
+        assert_eq!(gba.serial_gpio_output_state(), None);
     }
 
     #[test]
