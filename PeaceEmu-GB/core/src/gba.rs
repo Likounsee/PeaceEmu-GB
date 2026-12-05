@@ -809,6 +809,18 @@ impl GameBoyAdvance {
         request_irq
     }
 
+    /// Complete a normal 8-bit or 32-bit transfer driven by an external clock.
+    /// The link adapter calls this after receiving the full transfer.
+    pub fn complete_external_serial_transfer(&mut self, received_data: u32) -> bool {
+        let Some(request_irq) = self.io_devs.serial.complete_external_transfer(received_data) else {
+            return false;
+        };
+        if request_irq {
+            signal_irq(&self.io_devs.intc.interrupt_flags, Interrupt::SerialCommunication);
+        }
+        true
+    }
+
     /// Deliver one received UART byte after the host adapter has sampled and
     /// decoded its frame. frame_error represents parity or framing failure.
     /// Returns true when this receive/error event requests the serial IRQ.
@@ -1816,6 +1828,43 @@ mod dma_execution_tests {
         gba.scheduler.update(4096);
         assert!(!gba.handle_events());
         assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0080, 0x0080);
+    }
+
+    #[test]
+    fn external_clocked_normal_8_bit_transfer_accepts_peer_data_and_requests_irq() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_012a, 0x005a, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x4080, MemoryAccess::NonSeq);
+
+        assert!(gba.complete_external_serial_transfer(0x1234_00a5));
+        assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0x00a5);
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0080, 0);
+        assert_ne!(
+            gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16),
+            0,
+        );
+        assert!(!gba.complete_external_serial_transfer(0));
+    }
+
+    #[test]
+    fn external_clocked_normal_32_bit_transfer_accepts_peer_data() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x5080, MemoryAccess::NonSeq);
+        assert!(gba.complete_external_serial_transfer(0x89ab_cdef));
+        assert_eq!(gba.sysbus.load_32(0x0400_0120, MemoryAccess::NonSeq), 0x89ab_cdef);
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0080, 0);
+    }
+
+    #[test]
+    fn external_serial_completion_rejects_internal_clock_and_non_normal_modes() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x4081, MemoryAccess::NonSeq);
+        assert!(!gba.complete_external_serial_transfer(0x55));
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0080, 0x0080);
+
+        gba.sysbus.store_16(0x0400_0128, 0x6080, MemoryAccess::NonSeq);
+        assert!(!gba.complete_external_serial_transfer(0x55));
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0080, 0);
     }
 
     #[test]
