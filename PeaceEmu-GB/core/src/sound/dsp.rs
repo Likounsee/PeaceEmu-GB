@@ -124,6 +124,44 @@ mod tests {
     }
 
     #[test]
+    fn resampler_output_count_and_phase_are_deterministic_for_up_and_downsampling() {
+        for (input_rate, output_rate, input_samples) in [
+            (32_768.0, 44_100.0, 10_000usize),
+            (44_100.0, 32_768.0, 10_000usize),
+            (384_000.0, 8_000.0, 1_000usize),
+            (8_000.0, 384_000.0, 1_000usize),
+        ] {
+            let mut resampler = CosineResampler::new(input_rate, output_rate);
+            let mut output = Vec::new();
+
+            for index in 0..input_samples {
+                let sample = index as f32;
+                resampler.feed(&[sample, -sample], &mut output);
+            }
+
+            let expected_phase_step = input_rate / output_rate;
+            let expected_total_phase = input_samples as f32 / expected_phase_step;
+            let expected_output_count = expected_total_phase.ceil() as usize;
+            let expected_phase = expected_output_count as f32 * expected_phase_step
+                - input_samples as f32;
+
+            assert_eq!(
+                output.len(),
+                expected_output_count,
+                "input={input_rate}, output={output_rate}",
+            );
+            assert!(
+                (resampler.phase - expected_phase).abs() < 0.01,
+                "input={input_rate}, output={output_rate}, phase={}, expected={expected_phase}",
+                resampler.phase,
+            );
+            assert!(
+                output.iter().all(|sample| sample[0].is_finite() && sample[1].is_finite()),
+            );
+        }
+    }
+
+    #[test]
     fn output_rate_changes_are_sanitized_and_reset_only_the_old_phase() {
         let mut resampler = CosineResampler::new(32_768.0, 44_100.0);
         resampler.phase = 0.25;
