@@ -30,7 +30,7 @@ This phase does not claim cycle-accurate audio until register behavior, timer ed
 - Cosine interpolation converts the internal sample stream to the host output rate.
 - Constructor sample rates are bounded and invalid values fall back to safe defaults.
 - The resampler now also revalidates restored input/output frequencies on every feed and rejects a finite but out-of-range restored phase. This prevents a malformed save state from suppressing audio for an effectively unbounded period.
-- Regression added for finite extreme frequency/phase state: `a15c532`, corrected expectation in `8ff4bdc`.
+- Regression coverage includes finite extreme frequency/phase state and invalid zero-frequency recovery: `a15c532`, `8ff4bdc`, `16c18a3`. CI run [47547323361](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47547323361) is running across Ubuntu, macOS and Windows.
 
 ## Remaining work
 
@@ -69,4 +69,4 @@ For each coherent change batch:
 
 ## Status
 
-Phase 2 is **in progress**. Direct Sound FIFO/timer/DMA foundations and the existing PSG output path are implemented, but detailed hardware timing, broader DMA arbitration cases, and comprehensive PSG/resampler conformance remain open. The resampler recovery change is committed but its CI result is not yet confirmed.
+Phase 2 is **in progress**. Direct Sound FIFO/timer/DMA foundations and the existing PSG output path are implemented, but detailed hardware timing, broader DMA arbitration cases, and comprehensive PSG/resampler conformance remain open. The resampler recovery change is committed; its latest cross-platform CI run is still in progress.
