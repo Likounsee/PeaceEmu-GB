@@ -35,8 +35,9 @@ fn length_enable_needs_extra_clock(cycles: usize) -> bool {
 }
 
 #[inline]
-fn clock_length_once(length: &mut f32) {
+fn clock_length_once(length: &mut f32) -> bool {
     advance_length_counter(length, 1);
+    *length == 0.0
 }
 
 #[inline]
@@ -697,7 +698,7 @@ impl SoundController {
                 if self.sqr1_timed && (length_enable_edge || length_reloaded)
                     && length_enable_needs_extra_clock(self.cycles)
                 {
-                    clock_length_once(&mut self.sqr1_length);
+                    if clock_length_once(&mut self.sqr1_length) {\n                        self.sqr1_cur_vol = 16;\n                    }
                 }
             }
 
@@ -726,7 +727,7 @@ impl SoundController {
                 if self.sqr2_timed && length_enable_needs_extra_clock(self.cycles)
                     && (length_enable_edge || length_reloaded)
                 {
-                    clock_length_once(&mut self.sqr2_length);
+                    if clock_length_once(&mut self.sqr2_length) {\n                        self.sqr2_cur_vol = 16;\n                    }
                 }
             }
 
@@ -763,7 +764,7 @@ impl SoundController {
                 if self.wave_timed && length_enable_needs_extra_clock(self.cycles)
                     && (length_enable_edge || length_reloaded)
                 {
-                    clock_length_once(&mut self.wave_length);
+                    if clock_length_once(&mut self.wave_length) {\n                        self.wave_active = false;\n                    }
                 }
             }
 
@@ -796,7 +797,7 @@ impl SoundController {
                 if self.noise_timed && length_enable_needs_extra_clock(self.cycles)
                     && (length_enable_edge || length_reloaded)
                 {
-                    clock_length_once(&mut self.noise_length);
+                    if clock_length_once(&mut self.noise_length) {\n                        self.noise_active = false;\n                    }
                 }
             }
 
@@ -1782,6 +1783,35 @@ mod dma_fifo_trigger_tests {
         assert_eq!(sound.sqr2_length, 63.0 / 256.0);
         assert_eq!(sound.wave_length, 255.0 / 256.0);
         assert_eq!(sound.noise_length, 63.0 / 256.0);
+    }
+
+    #[test]
+    fn extra_length_clock_disables_channels_when_it_expires_the_counter() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+        sound.cycles = 0; // Next step is 1, so enabling length applies an extra clock.
+
+        sound.handle_write(REG_SOUND1CNT_H, 63 | (15 << 12));
+        sound.handle_write(REG_SOUND1CNT_X, (1 << 14) | (1 << 15));
+        assert_eq!(sound.sqr1_length, 0.0);
+        assert_eq!(sound.sqr1_cur_vol, 16);
+
+        sound.handle_write(REG_SOUND2CNT_L, 63 | (15 << 12));
+        sound.handle_write(REG_SOUND2CNT_H, (1 << 14) | (1 << 15));
+        assert_eq!(sound.sqr2_length, 0.0);
+        assert_eq!(sound.sqr2_cur_vol, 16);
+
+        sound.handle_write(REG_SOUND3CNT_L, 1 << 7);
+        sound.handle_write(REG_SOUND3CNT_H, 255);
+        sound.handle_write(REG_SOUND3CNT_X, (1 << 14) | (1 << 15));
+        assert_eq!(sound.wave_length, 0.0);
+        assert!(!sound.wave_active);
+
+        sound.handle_write(REG_SOUND4CNT_L, 63 | (15 << 12));
+        sound.handle_write(REG_SOUND4CNT_H, (1 << 14) | (1 << 15));
+        assert_eq!(sound.noise_length, 0.0);
+        assert!(!sound.noise_active);
     }
 
     #[test]
