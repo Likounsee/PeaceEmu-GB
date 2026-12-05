@@ -1169,7 +1169,14 @@ impl SoundController {
             // Reducing the number of clocks first keeps malformed restored
             // phase values from turning one audio sample into unbounded work.
             let lfsr_period = if self.noise_short { 127 } else { 32_767 };
-            let lfsr_steps = elapsed_steps % lfsr_period;
+            let lfsr_remainder = elapsed_steps % lfsr_period;
+            // A whole LFSR period returns to the same register state, but it
+            // still changes the output bit to the bit emitted by its last edge.
+            let lfsr_steps = if elapsed_steps != 0 && lfsr_remainder == 0 {
+                lfsr_period
+            } else {
+                lfsr_remainder
+            };
             if lfsr_steps != 0 {
                 // Preserve the output bit from the final transition while
                 // jumping over all preceding transitions logarithmically.
@@ -2168,6 +2175,21 @@ mod dma_fifo_trigger_tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn noise_lfsr_full_period_keeps_the_final_output_transition() {
+        for short in [false, true] {
+            let period = if short { 127 } else { 32_767 };
+            let seed = if short { 0x0040 } else { 0x4000 };
+            let state_before_last = advance_noise_lfsr(seed, period - 1, short);
+            let final_output = state_before_last & 1 != 0;
+            let final_state = next_noise_lfsr_state(state_before_last, short);
+
+            assert_eq!(advance_noise_lfsr(seed, period, short), seed);
+            assert_eq!(final_state, seed);
+            assert_eq!(final_output, state_before_last & 1 != 0);
         }
     }
 
