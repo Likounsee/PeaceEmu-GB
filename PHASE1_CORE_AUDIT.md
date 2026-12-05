@@ -530,3 +530,20 @@ The bounding-box calculation is shared with affine rendering. Regression coverag
 Hardware source: Nintendo AGB Programming Manual v1.22, §6.3.1, pp.59–60. It specifies the `(H dots * 4 - 6) / rendering cycles` formula, 308 versus 240 dots depending on DISPCNT[d05], and the normal/affine cycle table. [Manual PDF](https://mutantstargoat.com/~nuclear/tmp/gba_prog_manual.pdf#page=59).
 
 Implementation commits: [76173be](https://github.com/Likounsee/PeaceEmu-GB/commit/76173bed98ef23281382e500951b18e72d74ffbb), [4001796](https://github.com/Likounsee/PeaceEmu-GB/commit/4001796887d68b36c6bf0fd2b244a35684800e21), [a7d5881](https://github.com/Likounsee/PeaceEmu-GB/commit/a7d58812e558f5c7fdff5e922e5c1d4597416f2e). CI for the complete source change is pending; do not treat it as fully validated until Ubuntu, macOS and Windows finish.
+
+
+## Reprise — état réel des phases au 2026-12-05
+
+La Phase 1 reste **incomplète**. Les corrections CPU/bus, mémoire, sauvegardes, DMA, PPU et les premiers modes SIO sont présentes sur `main`, mais elles ne constituent pas encore une implémentation complète du bloc de communication.
+
+Travail SIO restant confirmé par le code et les checkpoints précédents :
+- Finaliser le mode multiplayer : transfert/horloge synchronisés par un endpoint commun, comportement de déconnexion et erreurs, et validation du timing.
+- Finaliser UART : génération et échantillonnage des bits, start/stop, parité, CTS et timing dérivé du baud rate dans le cœur, au lieu de déléguer des octets déjà décodés à l'hôte.
+- Finaliser JOYBUS : protocole et timing de ligne, au-delà de l'exécution de commandes hôte déjà décodées.
+- Compléter l'audit des effets open-bus non résolus et des accès PPU/bus. Les comportements non documentés restent volontairement non implémentés tant qu'une trace matérielle ou une fixture reproductible ne les établit pas.
+
+Les modes SIO 8/32 bits, GPIO et les premières couches multiplayer/UART/JOYBUS ont des implémentations partielles et des tests. Ne pas les marquer comme complets sur la seule base de leurs registres ou de leurs points d'entrée hôte.
+
+La Phase 2 audio/timing a commencé en parallèle : les FIFO Direct Sound, leur power-gating, les déclenchements par timers/cascade et leur DMA ont déjà des tests d'intégration sur `main`. Voir `PHASE2_AUDIO_AUDIT.md`.
+
+**Dernier lot audio ajouté après le checkpoint précédent :** le resampler revalide maintenant les fréquences restaurées depuis un save state et réinitialise une phase finie mais hors de son intervalle valide. Une régression couvre les fréquences et phases finies extrêmes. Commits : `a15c532` et `8ff4bdc`. La CI n'a pas encore été confirmée pour ce lot.
