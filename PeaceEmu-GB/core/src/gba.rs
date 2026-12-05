@@ -1629,8 +1629,8 @@ mod dma_execution_tests {
         gba.sysbus.store_16(0x0400_0128, 0x7c80, MemoryAccess::NonSeq);
         gba.sysbus.store_16(0x0400_0128, 0x7d80, MemoryAccess::NonSeq);
 
-        for byte in [0x11u8, 0x22, 0x33, 0x44] {
-            assert_eq!(gba.receive_uart_byte(byte, false), false);
+        for (index, byte) in [0x11u8, 0x22, 0x33, 0x44].into_iter().enumerate() {
+            assert_eq!(gba.receive_uart_byte(byte, false), index == 3);
         }
         assert!(gba.receive_uart_byte(0x55, false), "overflow must request the enabled UART IRQ");
 
