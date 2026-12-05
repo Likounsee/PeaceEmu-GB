@@ -107,3 +107,14 @@ PSG length counters for square 1, square 2, wave and noise now advance from elap
 Timer overflow handling now batches multiple elapsed increments arithmetically, propagates overflow counts through cascade timers, and dispatches the corresponding IRQ and Direct Sound effects. MMIO timer reads/writes synchronize already elapsed time before accessing registers, so an overflow at the access deadline is not silently discarded. Tests cover delayed multi-overflow cascade chains, timer IRQ on disable/reload writes at the exact deadline, cascade reads, and Direct Sound timer/FIFO interactions. Commits: [381a45c](https://github.com/Likounsee/PeaceEmu-GB/commit/381a45c22cb9e810e39c9d3c82ab5373783bbd5f), [820cb9c](https://github.com/Likounsee/PeaceEmu-GB/commit/820cb9c33248203afa016ee9fe0e0d5bd8d63799).
 
 GitHub Actions run [47560375569](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47560375569) passed workspace check/tests and debugger-feature check/tests on Ubuntu, macOS and Windows for the timer batching changes. This is automated software validation, not hardware-test-ROM or cycle-accuracy certification.
+
+
+## Phase 2 follow-up — PSG trigger reload and mixer output saturation — 2026-12-05
+
+A PSG trigger now reloads a zero length counter even when length counting is disabled at the trigger edge. The later transition that enables length counting can then apply the appropriate extra clock. This is covered across square 1, square 2, wave and noise by `psg_trigger_reloads_zero_length_while_length_counting_is_disabled`.
+
+The final mixer-to-host conversion now uses a wider intermediate and explicit signed-16-bit saturation. This prevents debug-build overflow and release-build wraparound when the sound-bias setting permits a DAC value outside the previous assumed ±512 range. Non-finite resampler output is silenced instead of being cast into an arbitrary host sample. Regression test: `mixer_output_scaling_saturates_without_signed_overflow`.
+
+These fixes do not complete the PSG frame sequencer. Channel clocks are still derived from elapsed-cycle phase calculations rather than a fully explicit eight-step sequencer state machine. Routing/bias conformance, broader clipping tests, DMA arbitration and hardware-ROM validation remain open.
+
+Implementation commits: [7a4a0bc](https://github.com/Likounsee/PeaceEmu-GB/commit/7a4a0bc2aa73d031ceba1c53be987a2fad81ae29), [728a199](https://github.com/Likounsee/PeaceEmu-GB/commit/728a199e31f551f5ecb9f23c2307de063c625cec). GitHub Actions run [47565017346](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47565017346) passed workspace check/tests and debugger-feature check/tests on Ubuntu, macOS and Windows. This validates automated software behavior only, not cycle-accurate hardware conformance.

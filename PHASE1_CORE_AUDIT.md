@@ -569,3 +569,16 @@ The JOYBUS host adapter now has an explicit mode-isolation regression test. Host
 Test: `joybus_host_adapter_rejects_commands_and_register_access_outside_joybus_mode`. The test is included in commit [dae31e0](https://github.com/Likounsee/PeaceEmu-GB/commit/dae31e083ece3172c4c083df93d451eb20b22617). GitHub Actions run [47553154685](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47553154685) passed workspace check, workspace tests, debugger-feature check and debugger-feature tests on Ubuntu, macOS and Windows.
 
 Phase 1 remains **in progress**. UART bit generation/sampling, synchronized multiplayer clock edges, JOYBUS line timing and hardware-backed open-bus corner cases remain unresolved.
+
+
+## Phase 1 follow-up — UART completion scheduling and clock restoration — 2026-12-05
+
+The framed UART transmit path now schedules a core-side `UartTransmitComplete` event after the exact integer-cycle duration of the encoded frame: `floor(bit_count * 16,777,216 / baud)`. The event is appended to the scheduler enum so historical serialized event discriminants remain stable. At the deadline the serial controller completes TX and raises the configured serial IRQ. A host line adapter may still clock the returned bit levels itself and complete early; that path cancels the scheduled fallback. Disabling UART TX or leaving UART mode also cancels the pending event, preventing an old deadline from completing a later byte.
+
+`UartBitClock::new_with_remainder` restores the fractional baud accumulator from a host-side save state. The core save-state regression also confirms that an in-flight UART completion deadline survives a GBA save/restore round trip.
+
+Regression tests: `uart_frame_transmit_completes_at_scheduled_hardware_deadline`, `host_uart_completion_cancels_the_scheduled_fallback`, `uart_frame_completion_deadline_survives_save_state_restore`, `disabling_uart_tx_cancels_its_old_completion_event`, and `uart_bit_clock_restores_fractional_phase_exactly`.
+
+**Boundary remains important:** this is scheduler-owned TX completion timing, not a complete electrical UART implementation. The host adapter still owns line transitions and RX bit sampling/framing. Multiplayer clock synchronization and JOYBUS line timing also remain incomplete.
+
+Implementation commits: [8b96722](https://github.com/Likounsee/PeaceEmu-GB/commit/8b96722), [7a4a0bc](https://github.com/Likounsee/PeaceEmu-GB/commit/7a4a0bc2aa73d031ceba1c53be987a2fad81ae29), [cbfce06](https://github.com/Likounsee/PeaceEmu-GB/commit/cbfce06240d4a365140b4d215eebb8aabd498f25), [728a199](https://github.com/Likounsee/PeaceEmu-GB/commit/728a199e31f551f5ecb9f23c2307de063c625cec). GitHub Actions run [47565017346](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47565017346) passed workspace check/tests and debugger-feature check/tests on Ubuntu, macOS and Windows. This is automated validation, not hardware-equivalence certification.
