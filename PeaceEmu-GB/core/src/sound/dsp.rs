@@ -40,7 +40,11 @@ impl Resampler for CosineResampler {
         // number of input samples.
         self.in_freq = sanitize_sample_rate(self.in_freq, 32_768.0);
         self.out_freq = sanitize_sample_rate(self.out_freq, 44_100.0);
-        let phase_step = self.in_freq / self.out_freq;
+        // Keep the phase accumulator in f64 while processing one input
+        // interval. Repeated f32 additions can drift enough to emit an extra
+        // output sample at exact integer rate ratios (for example 8 kHz to
+        // 384 kHz), even though the persisted phase remains an f32.
+        let phase_step = self.in_freq as f64 / self.out_freq as f64;
         // A malformed restored state or an invalid host rate must never turn
         // the resampling loop into a non-terminating loop.
         if !phase_step.is_finite() || phase_step <= 0.0 {
@@ -52,16 +56,26 @@ impl Resampler for CosineResampler {
         // After each input interval the residual phase is in [0, phase_step).
         // Reject finite-but-corrupt values too; checking only NaN/negative
         // values can suppress audio for an arbitrarily long time.
-        if !self.phase.is_finite() || self.phase < 0.0 || self.phase >= phase_step {
-            self.phase = 0.0;
+        let mut phase = self.phase as f64;
+        if !phase.is_finite() || phase < 0.0 || phase >= phase_step {
+            phase = 0.0;
         }
-        while self.phase < 1.0 {
-            let left = cosine_interpolation(self.last_in_sample[0], s[0], self.phase);
-            let right = cosine_interpolation(self.last_in_sample[1], s[1], self.phase);
+        while phase < 1.0 {
+            let interpolation_phase = phase as f32;
+            let left = cosine_interpolation(
+                self.last_in_sample[0],
+                s[0],
+                interpolation_phase,
+            );
+            let right = cosine_interpolation(
+                self.last_in_sample[1],
+                s[1],
+                interpolation_phase,
+            );
             output.push([left, right]);
-            self.phase += phase_step;
+            phase += phase_step;
         }
-        self.phase -= 1.0;
+        self.phase = (phase - 1.0) as f32;
         self.last_in_sample = *s;
     }
 }
@@ -139,11 +153,11 @@ mod tests {
                 resampler.feed(&[sample, -sample], &mut output);
             }
 
-            let expected_phase_step = input_rate / output_rate;
-            let expected_total_phase = input_samples as f32 / expected_phase_step;
+            let expected_phase_step = input_rate as f64 / output_rate as f64;
+            let expected_total_phase = input_samples as f64 / expected_phase_step;
             let expected_output_count = expected_total_phase.ceil() as usize;
-            let expected_phase = expected_output_count as f32 * expected_phase_step
-                - input_samples as f32;
+            let expected_phase = expected_output_count as f64 * expected_phase_step
+                - input_samples as f64;
 
             assert_eq!(
                 output.len(),
@@ -151,7 +165,7 @@ mod tests {
                 "input={input_rate}, output={output_rate}",
             );
             assert!(
-                (resampler.phase - expected_phase).abs() < 0.01,
+                (resampler.phase as f64 - expected_phase).abs() < 0.001,
                 "input={input_rate}, output={output_rate}, phase={}, expected={expected_phase}",
                 resampler.phase,
             );
