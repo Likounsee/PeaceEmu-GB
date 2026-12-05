@@ -1280,6 +1280,15 @@ impl BusIO for IoDevices {
             }
 
             SOUND_BASE..=SOUND_END => {
+                // Advance PSG state to the exact MMIO write timestamp before
+                // changing channel registers or the sample period. Otherwise
+                // a mid-sample write would apply retroactively to elapsed time.
+                let sample_period = io.sound.sample_period();
+                if let Some(remaining) = io.scheduler.cycles_until_event(EventType::Apu(ApuEvent::Sample)) {
+                    if remaining != 0 {
+                        io.sound.advance_channels_by(sample_period.saturating_sub(remaining));
+                    }
+                }
                 let previous_sample_period = io.sound.sample_period();
                 io.sound.handle_write(io_addr, value);
                 let next_sample_period = io.sound.sample_period();
@@ -2071,6 +2080,24 @@ mod haltcnt_tests {
         io.write_16(0x0002, 0xfffe);
         assert!(!io.gpu.green_swap);
         assert_eq!(io.read_16(0x0002), 0);
+    }
+
+    #[test]
+    fn sound_register_write_synchronizes_psg_to_the_write_timestamp() {
+        let mut io = test_io_devices();
+        io.scheduler.update(200);
+
+        // A normal PSG register write must first account for the 200 cycles
+        // since the previous sample, even though it does not change sample rate.
+        io.write_16(0x0062, 0x0080);
+        assert_eq!(io.sound.emulated_cycles_for_test(), 200);
+
+        // A sample-rate change preserves the elapsed part of the old interval,
+        // then schedules the next sample using the new period.
+        io.write_16(0x0088, 0xc200);
+        assert_eq!(io.sound.emulated_cycles_for_test(), 200);
+        assert_eq!(io.sound.sample_period(), 64);
+        assert_eq!(io.scheduler.get_cycles_to_next_event(), 64);
     }
 
     #[test]

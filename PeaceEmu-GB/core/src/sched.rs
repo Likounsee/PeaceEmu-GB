@@ -209,6 +209,16 @@ impl Scheduler {
     }
 
     #[inline]
+    /// Return the remaining cycles until the next event of this type.
+    /// A due event returns zero; no matching event returns None.
+    pub fn cycles_until_event(&self, typ: EventType) -> Option<usize> {
+        self.events
+            .iter()
+            .filter(|event| event.typ == typ)
+            .map(|event| event.time.saturating_sub(self.timestamp))
+            .min()
+    }
+
     pub fn get_cycles_to_next_event(&self) -> usize {
         if let Some(event) = self.events.peek() {
             event.time.saturating_sub(self.timestamp)

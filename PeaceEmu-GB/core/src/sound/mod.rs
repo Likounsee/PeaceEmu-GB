@@ -372,6 +372,11 @@ impl SoundController {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn emulated_cycles_for_test(&self) -> usize {
+        self.cycles
+    }
+
     pub fn sample_period(&self) -> usize {
         self.cycles_per_sample
     }
@@ -941,6 +946,16 @@ impl SoundController {
 
     /// Advance PSG oscillator phases, length counters, and envelopes by one output sample.
     fn advance_channels(&mut self) {
+        self.advance_channels_by(elapsed_cycles);
+    }
+
+    /// Synchronize PSG channel state by an exact number of emulated CPU cycles.
+    /// This is also used before mid-sample MMIO writes so register changes do
+    /// not retroactively affect time that elapsed before the write.
+    pub(crate) fn advance_channels_by(&mut self, elapsed_cycles: usize) {
+        if elapsed_cycles == 0 {
+            return;
+        }
         if !self.mse {
             self.cycles = 0;
             self.sqr1_phase_cycles = 0;
@@ -949,13 +964,13 @@ impl SoundController {
         }
 
         let previous_cycles = self.cycles;
-        self.cycles = self.cycles.wrapping_add(self.cycles_per_sample);
+        self.cycles = self.cycles.wrapping_add(elapsed_cycles);
         let length_clock_edges =
-            elapsed_clock_edges(previous_cycles, self.cycles_per_sample, PSG_LENGTH_CLOCK_PERIOD);
-        self.sqr1_phase_cycles = self.sqr1_phase_cycles.wrapping_add(self.cycles_per_sample);
-        self.sqr2_phase_cycles = self.sqr2_phase_cycles.wrapping_add(self.cycles_per_sample);
+            elapsed_clock_edges(previous_cycles, elapsed_cycles, PSG_LENGTH_CLOCK_PERIOD);
+        self.sqr1_phase_cycles = self.sqr1_phase_cycles.wrapping_add(elapsed_cycles);
+        self.sqr2_phase_cycles = self.sqr2_phase_cycles.wrapping_add(elapsed_cycles);
         if self.wave_active {
-            self.wave_phase_cycles = self.wave_phase_cycles.wrapping_add(self.cycles_per_sample);
+            self.wave_phase_cycles = self.wave_phase_cycles.wrapping_add(elapsed_cycles);
             if self.wave_timed {
                 advance_length_counter(&mut self.wave_length, length_clock_edges);
                 if self.wave_length <= 0.0 {
@@ -971,9 +986,9 @@ impl SoundController {
             self.normalize_noise_lfsr();
             let period = self.noise_period().max(1);
             let elapsed_steps =
-                elapsed_clock_edges(self.noise_phase_cycles, self.cycles_per_sample, period);
+                elapsed_clock_edges(self.noise_phase_cycles, elapsed_cycles, period);
             self.noise_phase_cycles =
-                advance_phase(self.noise_phase_cycles, self.cycles_per_sample, period);
+                advance_phase(self.noise_phase_cycles, elapsed_cycles, period);
 
             // The maximal non-zero LFSR periods are 2^15-1 and 2^7-1.
             // Reducing the number of clocks first keeps malformed restored
@@ -999,7 +1014,7 @@ impl SoundController {
             let envelope_period = self.noise_step_time.saturating_mul(262_144).max(1);
             let elapsed_steps = elapsed_clock_edges_at_offset(
                 previous_cycles,
-                self.cycles_per_sample,
+                elapsed_cycles,
                 envelope_period,
                 PSG_ENVELOPE_FIRST_EDGE,
             );
@@ -1017,12 +1032,12 @@ impl SoundController {
             let elapsed_steps =
                 elapsed_clock_edges_at_offset(
                     previous_cycles,
-                    self.cycles_per_sample,
+                    elapsed_cycles,
                     sweep_period,
                     PSG_SWEEP_FIRST_EDGE,
                 );
             self.sqr1_sweep_cycles =
-                advance_phase(previous_cycles, self.cycles_per_sample, sweep_period);
+                advance_phase(previous_cycles, elapsed_cycles, sweep_period);
             for _ in 0..elapsed_steps {
                 let previous = (self.sqr1_sweep_shadow, self.sqr1_rate);
                 self.clock_square1_sweep();
@@ -1050,7 +1065,7 @@ impl SoundController {
             let envelope_period = self.sqr1_step_time.saturating_mul(262_144).max(1);
             let elapsed_steps = elapsed_clock_edges_at_offset(
                 previous_cycles,
-                self.cycles_per_sample,
+                elapsed_cycles,
                 envelope_period,
                 PSG_ENVELOPE_FIRST_EDGE,
             );
@@ -1076,7 +1091,7 @@ impl SoundController {
             let envelope_period = self.sqr2_step_time.saturating_mul(262_144).max(1);
             let elapsed_steps = elapsed_clock_edges_at_offset(
                 previous_cycles,
-                self.cycles_per_sample,
+                elapsed_cycles,
                 envelope_period,
                 PSG_ENVELOPE_FIRST_EDGE,
             );
