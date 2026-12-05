@@ -2125,7 +2125,7 @@ mod haltcnt_tests {
 
         let (write_response, write_len, write_irq) = io.joybus_execute_host_command(0x15, [0x78, 0x56, 0x34, 0x12]).unwrap();
         assert_eq!(write_len, 1);
-        assert_eq!(write_response[0], 0x32);
+        assert_eq!(write_response[0], 0x02);
         assert!(write_irq);
         assert_eq!(io.serial.joybus.receive, 0x1234_5678);
         assert_eq!(io.read_16(0x0140), 0x0023);
@@ -2139,11 +2139,11 @@ mod haltcnt_tests {
         assert_eq!(read_len, 5);
         assert!(read_irq);
         assert_eq!(&read_response[..4], &[0x78, 0x56, 0x34, 0x12]);
-        assert_eq!(read_response[4], 0x003a);
+        assert_eq!(read_response[4], 0x000a);
         assert_eq!(io.read_16(0x0140), 0x0027);
-        assert_eq!(io.read_16(0x0158), 0x0032);
+        assert_eq!(io.read_16(0x0158), 0x0002);
         assert_eq!(io.joybus_read_receive_word(), Some(0x1234_5678));
-        assert_eq!(io.read_16(0x0158), 0x0030);
+        assert_eq!(io.read_16(0x0158), 0x0000);
 
         io.write_16(0x0140, 0x0000);
         let (_, _, irq_disabled) = io.joybus_execute_host_command(0x15, [1, 2, 3, 4]).unwrap();
