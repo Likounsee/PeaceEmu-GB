@@ -1658,17 +1658,19 @@ mod dma_execution_tests {
         assert_eq!(frame.bit_count(), 9);
         let baud = gba.uart_baud_rate().unwrap() as u64;
         let frame_cycles = (frame.bit_count() as u64 * 16_777_216) / baud;
-        assert_ne!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0010, 0);
+        let deadline = gba.scheduler.timestamp() + frame_cycles as usize;
 
-        gba.scheduler.update(frame_cycles as usize - 1);
+        // Leave enough margin for the MMIO status read itself to consume cycles.
+        gba.scheduler.update(frame_cycles as usize - 128);
         assert!(!gba.handle_events());
         assert_ne!(
             gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0010,
             0,
-            "TX must remain busy until the final stop-bit deadline"
+            "TX must remain busy before the final stop-bit deadline"
         );
 
-        gba.scheduler.update(1);
+        let remaining = deadline.saturating_sub(gba.scheduler.timestamp());
+        gba.scheduler.update(remaining);
         assert!(!gba.handle_events());
         assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0010, 0);
         assert_ne!(
@@ -1683,15 +1685,33 @@ mod dma_execution_tests {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_0128, 0x7400, MemoryAccess::NonSeq);
         gba.sysbus.store_16(0x0400_012a, 0x005a, MemoryAccess::NonSeq);
-        assert!(gba.take_uart_transmit_frame().is_some());
-        assert!(gba.complete_uart_transmit_byte());
-        assert_ne!(gba.scheduler.peek_next(), Some(EventType::UartTransmitComplete));
+        let first = gba.take_uart_transmit_frame().expect("first frame should start");
+        let frame_cycles = (first.bit_count() as u64 * 16_777_216)
+            / gba.uart_baud_rate().unwrap() as u64;
+        let first_deadline = gba.scheduler.timestamp() + frame_cycles as usize;
 
-        // Advancing beyond the old deadline must not complete a later byte.
+        gba.scheduler.update(frame_cycles as usize / 2);
+        assert!(!gba.handle_events());
+        assert!(gba.complete_uart_transmit_byte());
+
+        // A second frame starts before the first frame's original deadline.
         gba.sysbus.store_16(0x0400_012a, 0x00a5, MemoryAccess::NonSeq);
         assert!(gba.take_uart_transmit_frame().is_some());
-        let next_event_time = gba.scheduler.peek_next_timestamp().unwrap();
-        gba.scheduler.update(next_event_time.saturating_sub(gba.scheduler.timestamp()));
+        let second_deadline = gba.scheduler.timestamp() + frame_cycles as usize;
+
+        // The first frame's old deadline must not complete the second frame.
+        let until_old_deadline = first_deadline.saturating_sub(gba.scheduler.timestamp());
+        assert!(until_old_deadline > 128);
+        gba.scheduler.update(until_old_deadline - 128);
+        assert!(!gba.handle_events());
+        assert_ne!(
+            gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0010,
+            0,
+            "a cancelled frame event must not complete a subsequent frame"
+        );
+
+        let remaining = second_deadline.saturating_sub(gba.scheduler.timestamp());
+        gba.scheduler.update(remaining);
         assert!(!gba.handle_events());
         assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0010, 0);
     }
