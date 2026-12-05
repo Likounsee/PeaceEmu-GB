@@ -40,6 +40,18 @@ impl Resampler for CosineResampler {
         // number of input samples.
         self.in_freq = sanitize_sample_rate(self.in_freq, 32_768.0);
         self.out_freq = sanitize_sample_rate(self.out_freq, 44_100.0);
+
+        // A corrupted save state or a non-finite upstream sample must not
+        // poison every subsequent interpolated output with NaN/Inf.
+        let current_sample = [
+            if s[0].is_finite() { s[0] } else { 0.0 },
+            if s[1].is_finite() { s[1] } else { 0.0 },
+        ];
+        for channel in 0..2 {
+            if !self.last_in_sample[channel].is_finite() {
+                self.last_in_sample[channel] = 0.0;
+            }
+        }
         // Keep the phase accumulator in f64 while processing one input
         // interval. Repeated f32 additions can drift enough to emit an extra
         // output sample at exact integer rate ratios (for example 8 kHz to
@@ -49,7 +61,7 @@ impl Resampler for CosineResampler {
         // the resampling loop into a non-terminating loop.
         if !phase_step.is_finite() || phase_step <= 0.0 {
             self.phase = 0.0;
-            self.last_in_sample = *s;
+            self.last_in_sample = current_sample;
             return;
         }
 
@@ -64,12 +76,12 @@ impl Resampler for CosineResampler {
             let interpolation_phase = phase as f32;
             let left = cosine_interpolation(
                 self.last_in_sample[0],
-                s[0],
+                current_sample[0],
                 interpolation_phase,
             );
             let right = cosine_interpolation(
                 self.last_in_sample[1],
-                s[1],
+                current_sample[1],
                 interpolation_phase,
             );
             output.push([left, right]);
@@ -173,6 +185,27 @@ mod tests {
                 output.iter().all(|sample| sample[0].is_finite() && sample[1].is_finite()),
             );
         }
+    }
+
+    #[test]
+    fn non_finite_samples_and_restored_history_cannot_poison_resampler_output() {
+        let mut resampler = CosineResampler::new(32_768.0, 44_100.0);
+        resampler.last_in_sample = [f32::NAN, f32::INFINITY];
+        let mut output = Vec::new();
+
+        resampler.feed(&[f32::NEG_INFINITY, 1.0], &mut output);
+
+        assert!(!output.is_empty());
+        assert!(output
+            .iter()
+            .all(|sample| sample[0].is_finite() && sample[1].is_finite()));
+        assert_eq!(resampler.last_in_sample, [0.0, 1.0]);
+
+        resampler.feed(&[2.0, f32::NAN], &mut output);
+        assert!(output
+            .iter()
+            .all(|sample| sample[0].is_finite() && sample[1].is_finite()));
+        assert_eq!(resampler.last_in_sample, [2.0, 0.0]);
     }
 
     #[test]
