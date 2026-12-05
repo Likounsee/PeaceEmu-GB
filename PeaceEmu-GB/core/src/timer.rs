@@ -836,4 +836,28 @@ mod tests {
         assert_eq!(timer.data, 7);
         assert_eq!(timer.start_time, 20);
     }
+    #[test]
+    fn delayed_overflow_batch_signals_irq_for_each_timer_in_cascade_chain() {
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
+        let mut timers = Timers::new(flags.clone());
+        let mut dmac = DmaController::new(flags.clone());
+        let mut sched = Scheduler::new();
+        let mut apu = SoundController::new(&mut sched, 44_100.0);
+
+        timers.handle_write(REG_TM0CNT_L, 0xfffe, &mut sched);
+        timers.write_timer_ctl(0, (1 << 7) | (1 << 6), &mut sched);
+        timers.handle_write(REG_TM1CNT_L, 0xffff, &mut sched);
+        timers.write_timer_ctl(1, (1 << 7) | (1 << 6) | (1 << 2), &mut sched);
+
+        // Two timer-0 overflows are coalesced into one MMIO synchronization.
+        // Each edge also overflows timer 1, so both IRQ sources must be raised.
+        timers.sync_timer_for_access(0, 5, &mut apu, &mut dmac, &mut sched);
+
+        let pending = flags.get().value();
+        assert_ne!(pending & (1 << Interrupt::Timer0_Overflow as usize), 0);
+        assert_ne!(pending & (1 << Interrupt::Timer1_Overflow as usize), 0);
+        assert_eq!(timers[0].data, 0xffff);
+        assert_eq!(timers[1].data, 0xffff);
+    }
+
 }
