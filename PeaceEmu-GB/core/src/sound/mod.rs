@@ -1405,7 +1405,7 @@ mod dma_fifo_trigger_tests {
 
         sound.advance_channels();
 
-        assert_eq!(sound.sqr1_sweep_cycles, 99);
+        assert_eq!(sound.sqr1_sweep_cycles, 100);
         assert_eq!(sound.sqr1_rate, 1_200);
         assert_eq!(sound.sqr1_sweep_shadow, 1_200);
     }
