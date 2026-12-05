@@ -828,6 +828,49 @@ mod tests {
 
 
     #[test]
+    fn delayed_timer_batch_cascades_into_both_direct_sound_fifos_and_dma_channels() {
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
+        let mut timers = Timers::new(flags.clone());
+        let mut dmac = DmaController::new(flags.clone());
+        let mut sched = Scheduler::new();
+        let mut apu = SoundController::new(&mut sched, 44_100.0);
+
+        // FIFO A is clocked by Timer 1; FIFO B remains on Timer 0.
+        apu.handle_write(REG_SOUNDCNT_X, 1 << 7);
+        apu.handle_write(REG_SOUNDCNT_H, 1 << 10);
+        for sample in 0..17 {
+            apu.write_fifo(0, sample);
+            apu.write_fifo(1, sample);
+        }
+
+        // Configure the two independent special-timing DMA requests.
+        dmac.channels[1].dst = REG_FIFO_A;
+        dmac.write_16(1, 10, (1 << 15) | (1 << 9) | (3 << 12), &mut sched);
+        dmac.channels[2].dst = REG_FIFO_B;
+        dmac.write_16(2, 10, (1 << 15) | (1 << 9) | (3 << 12), &mut sched);
+
+        // Timer 0 overflows twice in the delayed five-cycle access window.
+        // Each overflow also clocks cascade Timer 1, which overflows twice.
+        timers.handle_write(REG_TM0CNT_L, 0xfffe, &mut sched);
+        timers.write_timer_ctl(0, (1 << 7) | (1 << 6), &mut sched);
+        timers.handle_write(REG_TM1CNT_L, 0xffff, &mut sched);
+        timers.write_timer_ctl(1, (1 << 7) | (1 << 6) | (1 << 2), &mut sched);
+
+        timers.sync_timer_for_access(0, 5, &mut apu, &mut dmac, &mut sched);
+
+        assert_eq!(timers[0].data, 0xffff);
+        assert_eq!(timers[1].data, 0xffff);
+        assert_eq!(apu.fifo_sample_count(0), 15);
+        assert_eq!(apu.fifo_sample_count(1), 15);
+        assert!(dmac.is_channel_pending(1));
+        assert!(dmac.is_channel_pending(2));
+
+        let timer_irq_mask = (1 << Interrupt::Timer0_Overflow as usize)
+            | (1 << Interrupt::Timer1_Overflow as usize);
+        assert_eq!(flags.get().value() & timer_irq_mask, timer_irq_mask);
+    }
+
+    #[test]
     fn timestamp_before_reference_does_not_underflow() {
         let mut timer = timer(0, 20, 7);
 
