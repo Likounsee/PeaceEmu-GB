@@ -1611,12 +1611,47 @@ mod dma_fifo_trigger_tests {
         sound.handle_write(REG_SOUND1CNT_H, 16);
         sound.sqr1_length = 0.0;
         sound.handle_write(REG_SOUND1CNT_X, (1 << 14) | (1 << 15));
-        assert_eq!(sound.sqr1_length, 48.0 / 256.0);
+        assert_eq!(sound.sqr1_length, 47.0 / 256.0);
 
         sound.handle_write(REG_SOUND2CNT_L, 24);
         sound.sqr2_length = 0.0;
         sound.handle_write(REG_SOUND2CNT_H, (1 << 14) | (1 << 15));
-        assert_eq!(sound.sqr2_length, 40.0 / 256.0);
+        assert_eq!(sound.sqr2_length, 39.0 / 256.0);
+    }
+
+    #[test]
+    fn psg_length_trigger_does_not_extra_clock_before_a_length_step() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+        sound.cycles = 32_768; // next sequencer step is step 2 (length clocks)
+
+        sound.handle_write(REG_SOUND1CNT_H, 16);
+        sound.sqr1_length = 0.0;
+        sound.handle_write(REG_SOUND1CNT_X, (1 << 14) | (1 << 15));
+        assert_eq!(sound.sqr1_length, 48.0 / 256.0);
+
+        // Turning length off and on with a non-zero counter also avoids the
+        // extra decrement when the next sequencer step itself clocks length.
+        sound.handle_write(REG_SOUND1CNT_X, 0);
+        sound.handle_write(REG_SOUND1CNT_X, 1 << 14);
+        assert_eq!(sound.sqr1_length, 48.0 / 256.0);
+    }
+
+    #[test]
+    fn enabling_length_mid_sequence_applies_exactly_one_extra_clock() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+        sound.cycles = 0; // next step does not clock length
+        sound.handle_write(REG_SOUND1CNT_H, 16);
+        sound.sqr1_length = 20.0 / 256.0;
+        sound.handle_write(REG_SOUND1CNT_X, 1 << 14);
+        assert_eq!(sound.sqr1_length, 19.0 / 256.0);
+
+        // Rewriting the already-enabled bit does not clock a second time.
+        sound.handle_write(REG_SOUND1CNT_X, 1 << 14);
+        assert_eq!(sound.sqr1_length, 19.0 / 256.0);
     }
 
     #[test]
@@ -1629,12 +1664,12 @@ mod dma_fifo_trigger_tests {
         sound.handle_write(REG_SOUND3CNT_H, 100 | (1 << 13));
         sound.wave_length = 0.0;
         sound.handle_write(REG_SOUND3CNT_X, (1 << 14) | (1 << 15));
-        assert_eq!(sound.wave_length, 156.0 / 256.0);
+        assert_eq!(sound.wave_length, 155.0 / 256.0);
 
         sound.handle_write(REG_SOUND4CNT_L, 20 | (15 << 12));
         sound.noise_length = 0.0;
         sound.handle_write(REG_SOUND4CNT_H, (1 << 14) | (1 << 15));
-        assert_eq!(sound.noise_length, 44.0 / 256.0);
+        assert_eq!(sound.noise_length, 43.0 / 256.0);
     }
 
     #[test]
