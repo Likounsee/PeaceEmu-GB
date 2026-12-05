@@ -1403,8 +1403,8 @@ mod dma_fifo_trigger_tests {
             assert_eq!(length, 1.0 / 256.0);
         }
 
-        // No second length clock occurs during the intervening sample interval.
-        sound.cycles_per_sample = PSG_LENGTH_CLOCK_PERIOD - 1;
+        // The next length clock occurs exactly one full period later.
+        sound.cycles_per_sample = PSG_LENGTH_CLOCK_PERIOD;
         sound.advance_channels();
         assert_eq!(sound.sqr1_length, 0.0);
         assert_eq!(sound.sqr2_length, 0.0);
