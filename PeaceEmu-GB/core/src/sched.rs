@@ -36,6 +36,8 @@ pub enum EventType {
     TimerOverflow(usize),
     // Appended to preserve serialized discriminants of historical events.
     SerialTransferComplete,
+    // UART byte transmission completes after its framed bit periods elapse.
+    UartTransmitComplete,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Eq)]

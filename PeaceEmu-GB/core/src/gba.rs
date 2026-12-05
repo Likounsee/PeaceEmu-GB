@@ -804,6 +804,9 @@ impl GameBoyAdvance {
     /// Notify the emulated UART that a byte has finished transmitting.
     /// Returns true when the UART interrupt condition is asserted.
     pub fn complete_uart_transmit_byte(&mut self) -> bool {
+        // A host adapter may finish clocking the line before the core deadline.
+        // Remove the scheduled fallback so the same byte cannot complete twice.
+        self.scheduler.cancel_pending(EventType::UartTransmitComplete);
         let request_irq = self.io_devs.serial.uart_transmit_completed();
         if request_irq { signal_irq(&self.io_devs.intc.interrupt_flags, Interrupt::SerialCommunication); }
         request_irq
@@ -818,12 +821,28 @@ impl GameBoyAdvance {
     }
 
     /// Take a UART byte as a fully framed, LSB-first electrical bit sequence.
-    /// Call `complete_uart_transmit_byte` after the final stop bit is clocked.
+    /// The core schedules the transmitter's completion at the exact rational
+    /// frame duration. A host line adapter may still clock the returned bits
+    /// itself and call `complete_uart_transmit_byte` when it reaches the stop bit.
     pub fn take_uart_transmit_frame(&mut self) -> Option<UartFrame> {
+        let baud = self.uart_baud_rate()?;
         let data_bits = self.uart_data_bits()?;
         let parity = self.uart_parity()?;
         let byte = self.take_uart_transmit_byte()?;
-        UartFrame::encode(byte, data_bits, parity)
+        let frame = match UartFrame::encode(byte, data_bits, parity) {
+            Some(frame) => frame,
+            None => {
+                self.complete_uart_transmit_byte();
+                return None;
+            }
+        };
+
+        // Include start, data, optional parity and stop bit periods. Integer
+        // truncation matches the cumulative floor used by UartBitClock.
+        let frame_cycles = (frame.bit_count() as u64 * 16_777_216u64) / baud as u64;
+        self.scheduler.cancel_pending(EventType::UartTransmitComplete);
+        self.scheduler.schedule((EventType::UartTransmitComplete, frame_cycles as usize));
+        Some(frame)
     }
 
     /// Decode a sampled UART line frame and deliver its byte to the RX FIFO.
@@ -1205,6 +1224,13 @@ impl GameBoyAdvance {
                 EventType::Apu(event) => io.sound.on_event(event, &mut self.audio_interface),
                 EventType::SerialTransferComplete => {
                     let irq = io.serial.complete_transfer();
+                    if irq {
+                        signal_irq(&io.intc.interrupt_flags, Interrupt::SerialCommunication);
+                    }
+                    None
+                }
+                EventType::UartTransmitComplete => {
+                    let irq = io.serial.uart_transmit_completed();
                     if irq {
                         signal_irq(&io.intc.interrupt_flags, Interrupt::SerialCommunication);
                     }
@@ -1619,6 +1645,55 @@ mod dma_execution_tests {
         let received = UartFrame::encode(0x5a, 8, Some(false)).unwrap();
         assert_eq!(gba.receive_uart_frame(received.bits()), Ok(true));
         assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0x005a);
+    }
+
+    #[test]
+    fn uart_frame_transmit_completes_at_scheduled_hardware_deadline() {
+        let mut gba = test_gba();
+        // UART, 9,600 baud, 7 data bits, TX enabled, completion IRQ enabled.
+        gba.sysbus.store_16(0x0400_0128, 0x7400, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x005a, MemoryAccess::NonSeq);
+
+        let frame = gba.take_uart_transmit_frame().expect("UART TX frame should be available");
+        assert_eq!(frame.bit_count(), 9);
+        let baud = gba.uart_baud_rate().unwrap() as u64;
+        let frame_cycles = (frame.bit_count() as u64 * 16_777_216) / baud;
+        assert_ne!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0010, 0);
+
+        gba.scheduler.update(frame_cycles as usize - 1);
+        assert!(!gba.handle_events());
+        assert_ne!(
+            gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0010,
+            0,
+            "TX must remain busy until the final stop-bit deadline"
+        );
+
+        gba.scheduler.update(1);
+        assert!(!gba.handle_events());
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0010, 0);
+        assert_ne!(
+            gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16),
+            0,
+            "scheduled frame completion must assert the enabled serial IRQ"
+        );
+    }
+
+    #[test]
+    fn host_uart_completion_cancels_the_scheduled_fallback() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x7400, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x005a, MemoryAccess::NonSeq);
+        assert!(gba.take_uart_transmit_frame().is_some());
+        assert!(gba.complete_uart_transmit_byte());
+        assert_ne!(gba.scheduler.peek_next(), Some(EventType::UartTransmitComplete));
+
+        // Advancing beyond the old deadline must not complete a later byte.
+        gba.sysbus.store_16(0x0400_012a, 0x00a5, MemoryAccess::NonSeq);
+        assert!(gba.take_uart_transmit_frame().is_some());
+        let next_event_time = gba.scheduler.peek_next_timestamp().unwrap();
+        gba.scheduler.update(next_event_time.saturating_sub(gba.scheduler.timestamp()));
+        assert!(!gba.handle_events());
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0010, 0);
     }
 
     #[test]
