@@ -444,6 +444,19 @@ mod tests {
     use super::*;
 
     use bit::BitIndex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static NEXT_TEST_FILE: AtomicUsize = AtomicUsize::new(0);
+
+    fn test_save_path(label: &str) -> PathBuf {
+        let id = NEXT_TEST_FILE.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "peaceemu-eeprom-{label}-{}-{id}.sav",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&path);
+        path
+    }
 
     impl EepromController {
         fn consume_dummy_cycles(&self) {
@@ -581,10 +594,7 @@ mod tests {
 
     #[test]
     fn unsupported_save_file_size_is_preserved_without_panicking() {
-        let path = std::env::temp_dir().join(format!(
-            "peaceemu-invalid-eeprom-{}.sav",
-            std::process::id()
-        ));
+        let path = test_save_path("invalid-size");
         let original = [0x12, 0x34, 0x56, 0x78, 0x9a];
         fs::write(&path, original).unwrap();
 
@@ -678,10 +688,7 @@ mod tests {
 
     #[test]
     fn page_programming_is_persisted_to_the_external_save_file() {
-        let path = std::env::temp_dir().join(format!(
-            "peaceemu-eeprom-page-{}.sav",
-            std::process::id()
-        ));
+        let path = test_save_path("page-programming");
         let payload = *b"EEPROM!!";
         let mut eeprom =
             EepromController::new_with_type(Some(path.clone()), EepromType::Eeprom512);
@@ -697,11 +704,7 @@ mod tests {
 
     #[test]
     fn restoring_eeprom_save_state_snapshot_updates_persistent_storage() {
-        let path = std::env::temp_dir().join(format!(
-            "peaceemu-eeprom-snapshot-{}.sav",
-            std::process::id()
-        ));
-        let _ = fs::remove_file(&path);
+        let path = test_save_path("snapshot");
         let mut eeprom =
             EepromController::new_with_type(Some(path.clone()), EepromType::Eeprom8k);
 
@@ -732,8 +735,7 @@ mod tests {
     #[test]
     fn test_spi_read_write() {
         let mut spi = EepromController::new_with_type(None, EepromType::Eeprom512);
-        // hacky way to initialize the backup file with contents.
-        // TODO - implement EepromController initialization with data buffer and not files
+        // Seed the in-memory backing store directly; no filesystem is involved.
         {
             let mut chip = spi.chip.borrow_mut();
             let bytes = chip.memory.bytes_mut();
@@ -742,7 +744,6 @@ mod tests {
             bytes[18] = b'S';
             bytes[19] = b'T';
             bytes[20] = b'!';
-            chip.memory.flush();
         }
 
         let expected = "Work.".as_bytes();
