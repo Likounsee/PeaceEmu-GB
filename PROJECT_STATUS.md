@@ -522,3 +522,8 @@ Code commits: [398a2fe](https://github.com/Likounsee/PeaceEmu-GB/commit/398a2fec
 ## Phase 1 checkpoint — CPU breakpoint save-state policy — 2026-12-05
 
 Clarified that hardware/GDB breakpoints belong to the debugger session rather than the emulated machine. Loading a save state into an existing CPU retains its active breakpoint configuration; constructing a fresh CPU from a save state starts without breakpoints. Removed the misleading TODO that implied they should be serialized and added a regression test for both paths. Commit: [5e1e0d0](https://github.com/Likounsee/PeaceEmu-GB/commit/5e1e0d0d10f832c28240ed8c6b5fff6eec231b61). CI validation is pending. The EEPROM fixture cleanup from [a08d264](https://github.com/Likounsee/PeaceEmu-GB/commit/a08d264aae02a8ec344373aa254dec24c55257dc) is also reflected as resolved in the phase 1 audit. Phase 1 remains active; Phase 2 has not started; overall project estimate remains 15%.
+
+
+## Phase 1 checkpoint — debugger register decoding — 2026-12-05
+
+Completed the debugger register-name TODO: all ARM registers now accept their numeric names `r0` through `r15`, while the existing ABI aliases `fp`, `ip`, `sp`, `lr` and `pc` remain supported. Parsing no longer allocates a temporary vector for each lookup. Added tests for every numeric register, all aliases, and malformed/out-of-range names. Commit: [424e2a9](https://github.com/Likounsee/PeaceEmu-GB/commit/424e2a9a12db22d85b8048ac3bd726beda44cad7). CI validation is pending.
