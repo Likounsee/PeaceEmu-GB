@@ -158,3 +158,14 @@ Sweep ordering is also covered explicitly: `sweep_edge_before_length_expiration_
 Implementation: [2b163a5](https://github.com/Likounsee/PeaceEmu-GB/commit/2b163a5393dadc29f911e39aecfb290dd5db28e0). Sweep regression test: [cc22971](https://github.com/Likounsee/PeaceEmu-GB/commit/cc2297103d27fb9d6d7792f3fc5c459c54ab68df). Automated validation is pending in [run 47573314776](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47573314776).
 
 These are regression fixes and tests around the current elapsed-cycle implementation. The full explicit eight-step sequencer, hardware-ROM validation, and broader trigger/length edge conformance remain open.
+
+
+## Phase 2 follow-up — immediate PSG channel expiry on extra length clock — 2026-12-05
+
+When a trigger or length-enable transition requires the hardware's extra length clock, the affected PSG channel now becomes inactive immediately if that clock consumes its final length unit. Square 1 and Square 2 enter the inactive-volume sentinel state; Wave and Noise clear their active flags. This avoids leaving a channel audible/active until the next regular sample-batched length update.
+
+Regression test: `extra_length_clock_disables_channels_when_it_expires_the_counter`, covering all four PSG channels at the extra-clock boundary. The register-width test fixture was also moved away from that boundary so it tests register field widths without accidentally triggering a channel-expiry event.
+
+GitHub Actions run [47576452995](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47576452995) passed workspace and debugger-feature checks/tests on Ubuntu, macOS and Windows.
+
+This closes one extra-length-clock expiry case, not the full trigger/length ordering matrix. The PSG still derives clocks from elapsed global cycles rather than an explicit serialized eight-step sequencer state. FIFO/DMA arbitration, timer edge ordering, mixer/routing conformance and hardware-ROM validation remain open.
