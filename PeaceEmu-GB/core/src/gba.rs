@@ -817,7 +817,7 @@ impl GameBoyAdvance {
     /// rounding each bit independently (the supported baud rates do not all
     /// divide the 16,777,216 Hz CPU clock evenly).
     pub fn uart_bit_period_cpu_cycles(&self) -> Option<(u32, u32)> {
-        Some((16_777_216, self.uart_baud_rate()?))
+        Some((crate::iodev::GBA_CPU_CLOCK_HZ, self.uart_baud_rate()?))
     }
 
     /// Take a UART byte as a fully framed, LSB-first electrical bit sequence.
@@ -839,7 +839,7 @@ impl GameBoyAdvance {
 
         // Include start, data, optional parity and stop bit periods. Integer
         // truncation matches the cumulative floor used by UartBitClock.
-        let frame_cycles = (frame.bit_count() as u64 * 16_777_216u64) / baud as u64;
+        let frame_cycles = (frame.bit_count() as u64 * crate::iodev::GBA_CPU_CLOCK_HZ as u64) / baud as u64;
         self.scheduler.cancel_pending(EventType::UartTransmitComplete);
         self.scheduler.schedule((EventType::UartTransmitComplete, frame_cycles as usize));
         Some(frame)
