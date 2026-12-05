@@ -89,6 +89,46 @@ fn elapsed_clock_edges_at_offset(
     elapsed_clock_edges(phase_since_edge, elapsed_cycles, period)
 }
 
+/// Count envelope/sweep edges that occur while a length-enabled channel is
+/// still active. A batched sample interval can cross both an envelope edge
+/// and the length-expiration edge; the earlier envelope edge must not be
+/// discarded merely because the channel is inactive at the end of the batch.
+#[inline]
+fn elapsed_clock_edges_before_length_expiration(
+    previous_cycles: usize,
+    elapsed_cycles: usize,
+    edge_period: usize,
+    first_edge_offset: usize,
+    length: f32,
+) -> usize {
+    if !length.is_finite() || length <= 0.0 {
+        return 0;
+    }
+
+    let remaining_length_clocks = (length * 256.0).ceil() as usize;
+    if remaining_length_clocks == 0 {
+        return 0;
+    }
+
+    let length_period = PSG_LENGTH_CLOCK_PERIOD;
+    let first_length_edge = length_period - previous_cycles % length_period;
+    let expiration_delta = first_length_edge.saturating_add(
+        remaining_length_clocks.saturating_sub(1).saturating_mul(length_period),
+    );
+    let active_elapsed = if expiration_delta <= elapsed_cycles {
+        expiration_delta.saturating_sub(1)
+    } else {
+        elapsed_cycles
+    };
+
+    elapsed_clock_edges_at_offset(
+        previous_cycles,
+        active_elapsed,
+        edge_period,
+        first_edge_offset,
+    )
+}
+
 #[inline]
 fn advance_phase(previous_phase: usize, elapsed_cycles: usize, period: usize) -> usize {
     let period = period.max(1);
@@ -967,6 +1007,76 @@ impl SoundController {
         self.cycles = self.cycles.wrapping_add(elapsed_cycles);
         let length_clock_edges =
             elapsed_clock_edges(previous_cycles, elapsed_cycles, PSG_LENGTH_CLOCK_PERIOD);
+        let noise_envelope_edges = if self.noise_active && self.noise_step_time != 0 {
+            let period = self.noise_step_time.saturating_mul(262_144).max(1);
+            if self.noise_timed {
+                elapsed_clock_edges_before_length_expiration(
+                    previous_cycles, elapsed_cycles, period, PSG_ENVELOPE_FIRST_EDGE,
+                    self.noise_length,
+                )
+            } else {
+                elapsed_clock_edges_at_offset(
+                    previous_cycles, elapsed_cycles, period, PSG_ENVELOPE_FIRST_EDGE,
+                )
+            }
+        } else {
+            0
+        };
+        let sqr1_sweep_edges = if self.sqr1_sweep_enabled
+            && self.sqr1_sweep_time != 0
+            && self.sqr1_cur_vol <= 15
+            && (!self.sqr1_timed || self.sqr1_length > 0.0)
+        {
+            let period = self.sqr1_sweep_time.saturating_mul(131_072).max(1);
+            if self.sqr1_timed {
+                elapsed_clock_edges_before_length_expiration(
+                    previous_cycles, elapsed_cycles, period, PSG_SWEEP_FIRST_EDGE,
+                    self.sqr1_length,
+                )
+            } else {
+                elapsed_clock_edges_at_offset(
+                    previous_cycles, elapsed_cycles, period, PSG_SWEEP_FIRST_EDGE,
+                )
+            }
+        } else {
+            0
+        };
+        let sqr1_envelope_edges = if self.sqr1_step_time != 0
+            && self.sqr1_cur_vol <= 15
+            && (!self.sqr1_timed || self.sqr1_length > 0.0)
+        {
+            let period = self.sqr1_step_time.saturating_mul(262_144).max(1);
+            if self.sqr1_timed {
+                elapsed_clock_edges_before_length_expiration(
+                    previous_cycles, elapsed_cycles, period, PSG_ENVELOPE_FIRST_EDGE,
+                    self.sqr1_length,
+                )
+            } else {
+                elapsed_clock_edges_at_offset(
+                    previous_cycles, elapsed_cycles, period, PSG_ENVELOPE_FIRST_EDGE,
+                )
+            }
+        } else {
+            0
+        };
+        let sqr2_envelope_edges = if self.sqr2_step_time != 0
+            && self.sqr2_cur_vol <= 15
+            && (!self.sqr2_timed || self.sqr2_length > 0.0)
+        {
+            let period = self.sqr2_step_time.saturating_mul(262_144).max(1);
+            if self.sqr2_timed {
+                elapsed_clock_edges_before_length_expiration(
+                    previous_cycles, elapsed_cycles, period, PSG_ENVELOPE_FIRST_EDGE,
+                    self.sqr2_length,
+                )
+            } else {
+                elapsed_clock_edges_at_offset(
+                    previous_cycles, elapsed_cycles, period, PSG_ENVELOPE_FIRST_EDGE,
+                )
+            }
+        } else {
+            0
+        };
         self.sqr1_phase_cycles = self.sqr1_phase_cycles.wrapping_add(elapsed_cycles);
         self.sqr2_phase_cycles = self.sqr2_phase_cycles.wrapping_add(elapsed_cycles);
         if self.wave_active {
@@ -1007,21 +1117,11 @@ impl SoundController {
             }
         }
 
-        if self.noise_step_time != 0
-            && self.noise_active
-            && (!self.noise_timed || self.noise_length > 0.0)
-        {
-            let envelope_period = self.noise_step_time.saturating_mul(262_144).max(1);
-            let elapsed_steps = elapsed_clock_edges_at_offset(
-                previous_cycles,
-                elapsed_cycles,
-                envelope_period,
-                PSG_ENVELOPE_FIRST_EDGE,
-            );
+        if noise_envelope_edges != 0 {
             self.noise_cur_vol = advance_envelope_volume(
                 self.noise_cur_vol,
                 self.noise_step_increase,
-                elapsed_steps,
+                noise_envelope_edges,
             );
         }
 
@@ -1029,16 +1129,9 @@ impl SoundController {
             let sweep_period = self.sqr1_sweep_time.saturating_mul(131_072).max(1);
             // Sweep is one divider of the shared APU frame-sequencer clock.
             // It must not restart its phase when channel 1 is triggered.
-            let elapsed_steps =
-                elapsed_clock_edges_at_offset(
-                    previous_cycles,
-                    elapsed_cycles,
-                    sweep_period,
-                    PSG_SWEEP_FIRST_EDGE,
-                );
             self.sqr1_sweep_cycles =
                 advance_phase(previous_cycles, elapsed_cycles, sweep_period);
-            for _ in 0..elapsed_steps {
+            for _ in 0..sqr1_sweep_edges {
                 let previous = (self.sqr1_sweep_shadow, self.sqr1_rate);
                 self.clock_square1_sweep();
                 if self.sqr1_cur_vol > 15
@@ -1057,22 +1150,11 @@ impl SoundController {
             }
         }
 
-        if self.sqr1_step_time != 0
-            && self.sqr1_cur_vol <= 15
-            && (!self.sqr1_timed || self.sqr1_length > 0.0)
-        {
-            // The envelope sequencer clocks at 64 Hz on the 16.78 MHz GBA clock.
-            let envelope_period = self.sqr1_step_time.saturating_mul(262_144).max(1);
-            let elapsed_steps = elapsed_clock_edges_at_offset(
-                previous_cycles,
-                elapsed_cycles,
-                envelope_period,
-                PSG_ENVELOPE_FIRST_EDGE,
-            );
+        if sqr1_envelope_edges != 0 {
             self.sqr1_cur_vol = advance_envelope_volume(
                 self.sqr1_cur_vol,
                 self.sqr1_step_increase,
-                elapsed_steps,
+                sqr1_envelope_edges,
             );
         }
 
@@ -1084,21 +1166,11 @@ impl SoundController {
             }
         }
 
-        if self.sqr2_step_time != 0
-            && self.sqr2_cur_vol <= 15
-            && (!self.sqr2_timed || self.sqr2_length > 0.0)
-        {
-            let envelope_period = self.sqr2_step_time.saturating_mul(262_144).max(1);
-            let elapsed_steps = elapsed_clock_edges_at_offset(
-                previous_cycles,
-                elapsed_cycles,
-                envelope_period,
-                PSG_ENVELOPE_FIRST_EDGE,
-            );
+        if sqr2_envelope_edges != 0 {
             self.sqr2_cur_vol = advance_envelope_volume(
                 self.sqr2_cur_vol,
                 self.sqr2_step_increase,
-                elapsed_steps,
+                sqr2_envelope_edges,
             );
         }
     }
@@ -2418,6 +2490,31 @@ mod dma_fifo_trigger_tests {
         assert_eq!(sound.dma_sound[1].fifo.count(), 16);
         assert_eq!(sound.dma_sound[1].value, 32);
         assert!(dmac.is_active());
+    }
+
+    #[test]
+    fn envelope_edges_before_length_expiration_are_preserved_in_large_batches() {
+        let mut scheduler = Scheduler::new();
+        let mut batched = SoundController::new(&mut scheduler, 32_768.0);
+        batched.mse = true;
+        batched.sqr1_timed = true;
+        batched.sqr1_length = 4.0 / 256.0;
+        batched.sqr1_cur_vol = 5;
+        batched.sqr1_step_time = 1;
+        batched.sqr1_step_increase = true;
+
+        let mut stepped = batched.clone();
+
+        // Step 7's envelope edge (cycle 229,376) precedes the length
+        // expiration edge (cycle 262,144), even though both are crossed.
+        batched.advance_channels_by(300_000);
+        stepped.advance_channels_by(229_376);
+        stepped.advance_channels_by(70_624);
+
+        assert_eq!(batched.sqr1_cur_vol, 6);
+        assert_eq!(batched.sqr1_cur_vol, stepped.sqr1_cur_vol);
+        assert_eq!(batched.sqr1_length, 0.0);
+        assert_eq!(batched.sqr1_length, stepped.sqr1_length);
     }
 
     #[test]
