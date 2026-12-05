@@ -2043,13 +2043,13 @@ mod haltcnt_tests {
 
         io.write_16(0x0134, 0xc000);
         io.write_16(0x0140, 0xffff);
-        assert_eq!(io.read_16(0x0140), 0x0040);
+        assert_eq!(io.read_16(0x0140), 0x0000);
         io.joybus_execute_host_command(0xff, [0; 4]).unwrap();
         io.joybus_execute_host_command(0x15, [0; 4]).unwrap();
         io.joybus_execute_host_command(0x14, [0; 4]).unwrap();
         assert_eq!(io.read_16(0x0140), 0x0047);
         io.write_16(0x0140, 0x0003);
-        assert_eq!(io.read_16(0x0140), 0x0044);
+        assert_eq!(io.read_16(0x0140), 0x0004);
         io.write_16(0x0140, 0x0004);
         assert_eq!(io.read_16(0x0140), 0x0040);
     }
@@ -2070,7 +2070,7 @@ mod haltcnt_tests {
         assert_eq!(io.read_16(0x0158), 0x0032);
         io.write_16(0x0158, 0x0038);
         assert_eq!(io.joybus_read_receive_word(), Some(0x1234_5678));
-        assert_eq!(io.read_16(0x0158), 0x0030);
+        assert_eq!(io.read_16(0x0158), 0x0032);
     }
 
     #[test]

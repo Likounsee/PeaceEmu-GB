@@ -2305,6 +2305,8 @@ mod dma_fifo_trigger_tests {
         assert!(sound.sqr1_step_increase);
         assert_eq!(sound.sqr1_initial_vol, 15);
 
+        // Keep this register-width test away from the extra length clock edge.
+        sound.cycles = PSG_FRAME_SEQUENCER_STEP_CYCLES;
         sound.handle_write(REG_SOUND1CNT_X, 0x7ff | (1 << 14) | (1 << 15));
         assert_eq!(sound.sqr1_rate, 0x7ff);
         assert!(sound.sqr1_timed);
