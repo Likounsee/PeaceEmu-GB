@@ -32,6 +32,42 @@ pub struct UartFrame {
     len: u8,
 }
 
+/// Drift-free integer-cycle clock for UART bit periods.
+///
+/// The GBA CPU clock is not an integer multiple of every supported baud rate.
+/// This accumulator distributes fractional cycles across successive bit periods
+/// so the total elapsed cycles remain equal to the exact rational duration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UartBitClock {
+    cpu_hz: u64,
+    baud: u64,
+    remainder: u64,
+}
+
+impl UartBitClock {
+    /// Create a bit clock from the CPU frequency and UART baud rate.
+    pub fn new(cpu_hz: u32, baud: u32) -> Option<Self> {
+        if cpu_hz == 0 || baud == 0 || baud > cpu_hz {
+            return None;
+        }
+        Some(Self { cpu_hz: cpu_hz as u64, baud: baud as u64, remainder: 0 })
+    }
+
+    /// Advance one bit and return the integer CPU cycles until its next edge.
+    /// Across N calls, the returned periods sum to floor(N * cpu_hz / baud).
+    #[inline]
+    pub fn next_bit_cycles(&mut self) -> u32 {
+        let accumulated = self.remainder + self.cpu_hz;
+        let cycles = accumulated / self.baud;
+        self.remainder = accumulated % self.baud;
+        cycles as u32
+    }
+
+    /// Fractional remainder retained for deterministic save/restore by a host adapter.
+    #[inline]
+    pub fn remainder(&self) -> u32 { self.remainder as u32 }
+}
+
 /// Errors detected while decoding a sampled UART frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UartFrameError {
@@ -2134,6 +2170,23 @@ mod uart_frame_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn uart_bit_clock_distributes_fractional_cycles_without_long_term_drift() {
+        let mut clock = UartBitClock::new(16_777_216, 115_200).unwrap();
+        let mut elapsed = 0u64;
+        for bit_count in 1..=10_000u64 {
+            elapsed += clock.next_bit_cycles() as u64;
+            assert_eq!(elapsed, bit_count * 16_777_216 / 115_200);
+        }
+    }
+
+    #[test]
+    fn uart_bit_clock_rejects_invalid_frequencies() {
+        assert!(UartBitClock::new(0, 9_600).is_none());
+        assert!(UartBitClock::new(16_777_216, 0).is_none());
+        assert!(UartBitClock::new(9_600, 16_777_216).is_none());
     }
 
     #[test]
