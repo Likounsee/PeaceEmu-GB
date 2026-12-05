@@ -58,6 +58,31 @@ impl ObjAttrs {
         }
         OVRAM - VRAM_ADDR + 0x20 * tile_number
     }
+
+    fn bounding_box_size(&self) -> (i32, i32) {
+        let (obj_w, obj_h) = self.size();
+        if matches!(self.0.objtype(), ObjType::AffineDoubleSize) {
+            (2 * obj_w, 2 * obj_h)
+        } else {
+            (obj_w, obj_h)
+        }
+    }
+
+    fn intersects_scanline(&self, scanline: i32) -> bool {
+        let (_, ref_y) = self.coords();
+        let (_, bbox_h) = self.bounding_box_size();
+        scanline >= ref_y && scanline < ref_y + bbox_h
+    }
+
+    fn rendering_cycles(&self) -> Option<u32> {
+        let (obj_w, _) = self.size();
+        match self.0.objtype() {
+            ObjType::Hidden => None,
+            ObjType::Normal => Some(obj_w as u32),
+            ObjType::Affine => Some(10 + 2 * obj_w as u32),
+            ObjType::AffineDoubleSize => Some(10 + 4 * obj_w as u32),
+        }
+    }
     fn affine_index(&self) -> u32 {
         let attr1 = (self.1).0;
         ((attr1 >> 9) & 0x1f) as u32
@@ -96,10 +121,7 @@ impl Gpu {
 
         let (obj_w, obj_h) = attrs.size();
 
-        let (bbox_w, bbox_h) = match attrs.0.objtype() {
-            ObjType::AffineDoubleSize => (2 * obj_w, 2 * obj_h),
-            _ => (obj_w, obj_h),
-        };
+        let (bbox_w, bbox_h) = attrs.bounding_box_size();
 
         // skip this obj if not within its vertical bounds.
         if !(screen_y >= ref_y && screen_y < ref_y + bbox_h) {
@@ -327,10 +349,32 @@ impl Gpu {
     }
 
     pub(in super::super) fn render_objs(&mut self) {
+        // Nintendo's AGB programming manual specifies 308 horizontal dots of
+        // OBJ processing time normally, reduced to 240 when DISPCNT bit 5
+        // reserves H-Blank. Six cycles are consumed before OBJ evaluation.
+        let mut remaining_cycles = if self.dispcnt.hblank_interval_free {
+            240 * 4 - 6
+        } else {
+            308 * 4 - 6
+        };
+
         for obj_num in 0..128 {
             let obj = self.read_obj_attrs(obj_num);
+            let Some(rendering_cycles) = obj.rendering_cycles() else {
+                continue;
+            };
+            if !obj.intersects_scanline(self.vcount as i32) {
+                continue;
+            }
+            if rendering_cycles > remaining_cycles {
+                // OBJ evaluation is in OAM order. Once the line's rendering
+                // budget is exhausted, later objects cannot be displayed.
+                break;
+            }
+            remaining_cycles -= rendering_cycles;
+
             match obj.0.objtype() {
-                ObjType::Hidden => continue,
+                ObjType::Hidden => unreachable!(),
                 ObjType::Normal => self.render_normal_obj(obj, obj_num),
                 ObjType::Affine | ObjType::AffineDoubleSize => self.render_affine_obj(obj, obj_num),
             }
@@ -431,6 +475,67 @@ mod tests {
         gpu.dispcnt.obj_character_vram_mapping = true;
         gpu.render_objs();
         assert_eq!(gpu.obj_buffer_get(0, 0).color, Rgb15(0x03e0));
+    }
+
+    #[test]
+    fn obj_scanline_cycle_budget_counts_offscreen_objects_and_hblank_mode() {
+        fn setup_gpu(offscreen_objects: usize, hblank_interval_free: bool) -> Gpu {
+            let mut scheduler = Scheduler::new();
+            let mut gpu = Gpu::new(&mut scheduler, Rc::new(Cell::new(Default::default())));
+            gpu.dispcnt.enable_obj = true;
+            gpu.dispcnt.hblank_interval_free = hblank_interval_free;
+
+            // Offscreen 64x64 normal OBJs still consume their OAM-order
+            // rendering budget. X=300 wraps to -212, fully left of screen.
+            for sprite in 0..offscreen_objects {
+                let offset = sprite * ATTRS_SIZE as usize;
+                gpu.oam[offset..offset + 2].copy_from_slice(&0u16.to_le_bytes());
+                gpu.oam[offset + 2..offset + 4]
+                    .copy_from_slice(&(300u16 | (3 << 14)).to_le_bytes());
+                gpu.oam[offset + 4..offset + 6].copy_from_slice(&1u16.to_le_bytes());
+            }
+
+            // The next 64x64 sprite is visible at x=0.
+            let offset = offscreen_objects * ATTRS_SIZE as usize;
+            gpu.oam[offset..offset + 2].copy_from_slice(&0u16.to_le_bytes());
+            gpu.oam[offset + 2..offset + 4]
+                .copy_from_slice(&(3u16 << 14).to_le_bytes());
+            gpu.oam[offset + 4..offset + 6].copy_from_slice(&1u16.to_le_bytes());
+
+            for sprite in offscreen_objects + 1..128 {
+                let offset = sprite * ATTRS_SIZE as usize;
+                gpu.oam[offset..offset + 2].copy_from_slice(&0x0200u16.to_le_bytes());
+            }
+
+            gpu.vram[0x1_0020] = 1;
+            gpu.palette_ram[0x202..0x204].copy_from_slice(&0x001fu16.to_le_bytes());
+            gpu
+        }
+
+        // 14 offscreen 64-pixel sprites cost 896 cycles. With H-Blank
+        // reserved, only 954 - 6 = 948 cycles are available, so the next
+        // 64-cycle sprite cannot be evaluated.
+        let mut hblank_free_gpu = setup_gpu(14, true);
+        hblank_free_gpu.render_objs();
+        assert_eq!(
+            hblank_free_gpu.obj_buffer_get(0, 0).color,
+            Rgb15::TRANSPARENT
+        );
+
+        // Without reserving H-Blank, the same object fits in the larger
+        // 308-dot budget.
+        let mut normal_gpu = setup_gpu(14, false);
+        normal_gpu.render_objs();
+        assert_eq!(normal_gpu.obj_buffer_get(0, 0).color, Rgb15(0x001f));
+
+        // 19 offscreen sprites consume 1216 cycles. Only ten remain from
+        // the normal 1226-cycle budget, so the next sprite is dropped.
+        let mut exhausted_gpu = setup_gpu(19, false);
+        exhausted_gpu.render_objs();
+        assert_eq!(
+            exhausted_gpu.obj_buffer_get(0, 0).color,
+            Rgb15::TRANSPARENT
+        );
     }
 
     #[test]
