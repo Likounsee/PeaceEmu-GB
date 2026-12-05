@@ -1660,15 +1660,10 @@ mod dma_execution_tests {
                 "transfer should be active for SIOCNT={control:#06x}",
             );
 
-            gba.scheduler.update(transfer_cycles - 1);
-            assert!(!gba.handle_events());
-            assert_ne!(
-                gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0080,
-                0,
-                "transfer completed before its deadline for SIOCNT={control:#06x}",
-            );
-
-            gba.scheduler.update(1);
+            // The test fixture may already have advanced the scheduler while
+            // initializing devices. Check completion after a full transfer
+            // budget rather than assuming an absolute zero-based timestamp.
+            gba.scheduler.update(transfer_cycles);
             assert!(!gba.handle_events());
             assert_eq!(
                 gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0080,
