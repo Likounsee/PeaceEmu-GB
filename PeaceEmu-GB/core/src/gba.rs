@@ -1405,7 +1405,7 @@ mod dma_execution_tests {
     fn joybus_word_access_side_effects_and_host_irq_are_preserved() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_0134, 0xc000, MemoryAccess::NonSeq);
-        gba.sysbus.store_16(0x0400_0140, 0x0020, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0140, 0x0040, MemoryAccess::NonSeq);
         assert_eq!(gba.joybus_execute_host_command(0x15, [0x78, 0x56, 0x34, 0x12]), Some(vec![0x08]));
         assert_eq!(gba.sysbus.load_16(0x0400_0158, MemoryAccess::NonSeq) & 0x0008, 0x0008);
         assert_eq!(gba.sysbus.load_32(0x0400_0150, MemoryAccess::NonSeq), 0x1234_5678);
@@ -1414,6 +1414,8 @@ mod dma_execution_tests {
         assert_eq!(gba.sysbus.load_16(0x0400_0158, MemoryAccess::NonSeq) & 0x0002, 0x0002);
         assert_eq!(gba.joybus_execute_host_command(0x14, [0; 4]), Some(vec![0xef, 0xcd, 0xab, 0x89, 0x02]));
         assert_eq!(gba.sysbus.load_16(0x0400_0158, MemoryAccess::NonSeq) & 0x0002, 0);
+        assert_eq!(gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16), 0);
+        assert_eq!(gba.joybus_execute_host_command(0xff, [0; 4]), Some(vec![0x00, 0x04, 0x08]));
         assert_ne!(gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16), 0);
     }
 
@@ -1421,7 +1423,7 @@ mod dma_execution_tests {
     fn joybus_state_survives_current_save_state_round_trip() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_0134, 0xc000, MemoryAccess::NonSeq);
-        gba.sysbus.store_16(0x0400_0140, 0x0020, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0140, 0x0040, MemoryAccess::NonSeq);
         gba.sysbus.store_32(0x0400_0154, 0x7654_3210, MemoryAccess::NonSeq);
         gba.joybus_execute_host_command(0x15, [1, 2, 3, 4]).unwrap();
         let bytes = gba.save_state().expect("save state should encode");
@@ -1437,7 +1439,7 @@ mod dma_execution_tests {
     fn save_state_v10_migrates_with_default_joybus_registers() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_0134, 0xc000, MemoryAccess::NonSeq);
-        gba.sysbus.store_16(0x0400_0140, 0x0020, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0140, 0x0040, MemoryAccess::NonSeq);
         gba.joybus_execute_host_command(0x15, [1, 2, 3, 4]).unwrap();
         let current = gba.save_state().expect("current state should encode");
         let decoded = decode_save_state(&current).expect("current state should decode");

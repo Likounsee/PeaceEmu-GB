@@ -225,7 +225,7 @@ impl Default for JoyBusController {
 }
 
 impl JoyBusController {
-    const IRQ_ENABLE: u16 = 1 << 5;
+    const IRQ_ENABLE: u16 = 1 << 6;
     const COMPLETION_FLAGS: u16 = 0x0007;
     const STATUS_WRITABLE: u16 = 0x0030;
 
@@ -283,14 +283,14 @@ impl JoyBusController {
                 self.control |= 1 << 1;
                 self.status |= 1 << 3;
                 response[0] = self.status as u8;
-                (1, self.control & Self::IRQ_ENABLE != 0)
+                (1, false)
             }
             0x14 => {
                 response[..4].copy_from_slice(&self.transmit.to_le_bytes());
                 response[4] = self.status as u8;
                 self.status &= !(1 << 1);
                 self.control |= 1 << 2;
-                (5, self.control & Self::IRQ_ENABLE != 0)
+                (5, false)
             }
             _ => return None,
         };
@@ -2034,7 +2034,7 @@ mod haltcnt_tests {
     #[test]
     fn joybus_registers_are_only_active_in_joybus_mode() {
         let mut io = test_io_devices();
-        io.write_16(0x0140, 0x0020);
+        io.write_16(0x0140, 0x0040);
         assert_eq!(io.read_16(0x0140), 0);
         // The host adapter must not be able to inject a JOYBUS command while
         // the serial port is in its reset/default mode.
@@ -2043,15 +2043,15 @@ mod haltcnt_tests {
 
         io.write_16(0x0134, 0xc000);
         io.write_16(0x0140, 0xffff);
-        assert_eq!(io.read_16(0x0140), 0x0020);
+        assert_eq!(io.read_16(0x0140), 0x0040);
         io.joybus_execute_host_command(0xff, [0; 4]).unwrap();
         io.joybus_execute_host_command(0x15, [0; 4]).unwrap();
         io.joybus_execute_host_command(0x14, [0; 4]).unwrap();
-        assert_eq!(io.read_16(0x0140), 0x0027);
+        assert_eq!(io.read_16(0x0140), 0x0047);
         io.write_16(0x0140, 0x0003);
-        assert_eq!(io.read_16(0x0140), 0x0004);
+        assert_eq!(io.read_16(0x0140), 0x0044);
         io.write_16(0x0140, 0x0004);
-        assert_eq!(io.read_16(0x0140), 0x0000);
+        assert_eq!(io.read_16(0x0140), 0x0040);
     }
 
     #[test]
@@ -2099,7 +2099,7 @@ mod haltcnt_tests {
     fn joybus_type_status_request_returns_device_type_and_status_without_completion_irq() {
         let mut io = test_io_devices();
         io.write_16(0x0134, 0xc000);
-        io.write_16(0x0140, 0x0020);
+        io.write_16(0x0140, 0x0040);
         io.write_16(0x0158, 0x0030);
 
         let (response, len, request_irq) =
@@ -2113,23 +2113,23 @@ mod haltcnt_tests {
     }
 
     #[test]
-    fn joybus_host_commands_update_registers_and_gate_irq_with_control_bit_five() {
+    fn joybus_host_commands_update_registers_and_gate_reset_irq_with_control_bit_six() {
         let mut io = test_io_devices();
         io.write_16(0x0134, 0xc000);
-        io.write_16(0x0140, 0x0020);
+        io.write_16(0x0140, 0x0040);
 
         let (reset_response, reset_len, reset_irq) = io.joybus_execute_host_command(0xff, [0; 4]).unwrap();
         assert_eq!(reset_len, 3);
         assert_eq!(&reset_response[..3], &[0x00, 0x04, 0x00]);
         assert!(reset_irq);
-        assert_eq!(io.read_16(0x0140), 0x0021);
+        assert_eq!(io.read_16(0x0140), 0x0041);
 
         let (write_response, write_len, write_irq) = io.joybus_execute_host_command(0x15, [0x78, 0x56, 0x34, 0x12]).unwrap();
         assert_eq!(write_len, 1);
         assert_eq!(write_response[0], 0x08);
-        assert!(write_irq);
+        assert!(!write_irq);
         assert_eq!(io.serial.joybus.receive, 0x1234_5678);
-        assert_eq!(io.read_16(0x0140), 0x0023);
+        assert_eq!(io.read_16(0x0140), 0x0043);
         assert_eq!(io.read_16(0x0158), 0x0008);
 
         // The manual's transfer table sends JOY_TRANS_L low byte, JOY_TRANS_L
@@ -2138,10 +2138,10 @@ mod haltcnt_tests {
         assert!(io.joybus_write_transmit_word(0x1234_5678));
         let (read_response, read_len, read_irq) = io.joybus_execute_host_command(0x14, [0; 4]).unwrap();
         assert_eq!(read_len, 5);
-        assert!(read_irq);
+        assert!(!read_irq);
         assert_eq!(&read_response[..4], &[0x78, 0x56, 0x34, 0x12]);
         assert_eq!(read_response[4], 0x000a);
-        assert_eq!(io.read_16(0x0140), 0x0027);
+        assert_eq!(io.read_16(0x0140), 0x0047);
         assert_eq!(io.read_16(0x0158), 0x0008);
         assert_eq!(io.joybus_read_receive_word(), Some(0x1234_5678));
         assert_eq!(io.read_16(0x0158), 0x0000);
