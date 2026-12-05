@@ -826,6 +826,25 @@ mod tests {
 
 
     #[test]
+    fn simultaneous_direct_sound_fifo_requests_keep_both_dma_channels_pending() {
+        let mut dmac = DmaController::new(interrupt_flags());
+        let mut scheduler = Scheduler::new();
+
+        for (channel_id, fifo_addr) in [(1, REG_FIFO_A), (2, REG_FIFO_B)] {
+            dmac.channels[channel_id].dst = fifo_addr;
+            // Enable repeat + special timing, which selects Direct Sound FIFO mode.
+            dmac.write_16(channel_id, 10, (1 << 15) | (1 << 9) | (3 << 12), &mut scheduler);
+        }
+
+        dmac.notify_sound_fifo(REG_FIFO_A);
+        dmac.notify_sound_fifo(REG_FIFO_B);
+
+        assert_eq!(dmac.pending_set & 0b0110, 0b0110);
+        assert_eq!(dmac.channels[1].internal.remaining, 4);
+        assert_eq!(dmac.channels[2].internal.remaining, 4);
+    }
+
+    #[test]
     fn duplicate_dma_notification_does_not_restart_in_progress_request() {
         let mut dmac = DmaController::new(interrupt_flags());
         dmac.channels[0].ctrl.set_enabled(true);
