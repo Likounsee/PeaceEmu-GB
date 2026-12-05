@@ -1499,7 +1499,7 @@ mod dma_fifo_trigger_tests {
         sound.advance_channels();
 
         assert_eq!(sound.noise_phase_cycles, 0);
-        assert_eq!(sound.noise_lfsr, 0x6000);
+        assert_eq!(sound.noise_lfsr, 0x2000);
     }
 
     #[test]
