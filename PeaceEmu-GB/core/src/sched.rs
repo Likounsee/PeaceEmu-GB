@@ -142,7 +142,7 @@ impl Scheduler {
     /// Schedule an event to be executed in `when` cycles from now
     pub fn schedule(&mut self, event: FutureEvent) {
         let (typ, when) = event;
-        let event = Event::new(typ, self.timestamp + when);
+        let event = Event::new(typ, self.timestamp.saturating_add(when));
         self.events.push(event);
     }
 
@@ -186,7 +186,7 @@ impl Scheduler {
     /// Updates the scheduler timestamp
     #[inline]
     pub fn update(&mut self, cycles: usize) {
-        self.timestamp += cycles;
+        self.timestamp = self.timestamp.saturating_add(cycles);
     }
 
     pub fn pop_pending_event(&mut self) -> Option<(EventType, usize)> {
@@ -205,7 +205,7 @@ impl Scheduler {
 
     #[inline]
     pub fn fast_forward_to_next(&mut self) {
-        self.timestamp += self.get_cycles_to_next_event();
+        self.timestamp = self.timestamp.saturating_add(self.get_cycles_to_next_event());
     }
 
     #[inline]
@@ -298,6 +298,31 @@ mod test {
             println!("[holder] got event {:?} extra_cycles {}", e, extra_cycles);
             self.event_bitmask |= get_event_bit(e);
         }
+    }
+
+    #[test]
+    fn scheduler_timestamp_and_deadlines_saturate_instead_of_wrapping() {
+        let mut scheduler = Scheduler::new();
+        scheduler.timestamp = usize::MAX - 2;
+
+        scheduler.schedule((EventType::RunLimitReached, 5));
+        assert_eq!(scheduler.peek_next_timestamp(), Some(usize::MAX));
+
+        scheduler.update(10);
+        assert_eq!(scheduler.timestamp(), usize::MAX);
+        assert_eq!(
+            scheduler.pop_pending_event(),
+            Some((EventType::RunLimitReached, usize::MAX))
+        );
+
+        scheduler.timestamp = usize::MAX - 1;
+        scheduler.schedule((EventType::Gpu(GpuEvent::HDraw), 1));
+        scheduler.fast_forward_to_next();
+        assert_eq!(scheduler.timestamp(), usize::MAX);
+        assert_eq!(
+            scheduler.pop_pending_event(),
+            Some((EventType::Gpu(GpuEvent::HDraw), usize::MAX))
+        );
     }
 
     #[test]
