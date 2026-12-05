@@ -148,3 +148,13 @@ Implementation: [0193f82](https://github.com/Likounsee/PeaceEmu-GB/commit/0193f8
 
 This fixes a batched-update ordering defect in the existing elapsed-cycle model; it does not complete the explicit eight-step sequencer or establish hardware-ROM conformance.
 
+
+## Phase 2 follow-up — square-channel envelope and sweep edge ordering — 2026-12-05
+
+Square 1 and Square 2 envelope edges are now applied before a later length-counter edge can deactivate their channels, matching the already corrected Noise-channel ordering. Regression test `square2_envelope_edge_before_length_expiration_is_not_lost` compares a 400,000-cycle batch with updates split at the envelope edge.
+
+Sweep ordering is also covered explicitly: `sweep_edge_before_length_expiration_is_not_lost` verifies that Square 1's sweep edge at 65,536 cycles is committed before the length counter expires at 131,072 cycles, both in a batched update and in split updates. Sweep processing already precedes the length-disable transition; this test protects that ordering against regressions.
+
+Implementation: [2b163a5](https://github.com/Likounsee/PeaceEmu-GB/commit/2b163a5393dadc29f911e39aecfb290dd5db28e0). Sweep regression test: [cc22971](https://github.com/Likounsee/PeaceEmu-GB/commit/cc2297103d27fb9d6d7792f3fc5c459c54ab68df). Automated validation is pending in [run 47573314776](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47573314776).
+
+These are regression fixes and tests around the current elapsed-cycle implementation. The full explicit eight-step sequencer, hardware-ROM validation, and broader trigger/length edge conformance remain open.
