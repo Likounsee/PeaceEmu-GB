@@ -1632,6 +1632,25 @@ mod haltcnt_tests {
         assert!(!io.serial.uart_tx_in_flight);
     }
 
+
+    #[test]
+    fn uart_cts_blocks_transmission_until_external_peer_is_ready() {
+        let mut io = test_io_devices();
+        io.serial.control = 0x3000 | 0x0100 | 0x0400 | 0x0004;
+        io.serial.uart_tx_fifo[0] = 0xa5;
+        io.serial.uart_tx_len = 1;
+
+        // CTS gating must not consume the queued byte or mark it in flight.
+        assert_eq!(io.serial.uart_take_transmit_byte(), None);
+        assert_eq!(io.serial.uart_tx_len, 1);
+        assert!(!io.serial.uart_tx_in_flight);
+
+        io.serial.set_uart_cts_ready(true);
+        assert_eq!(io.serial.uart_take_transmit_byte(), Some(0xa5));
+        assert_eq!(io.serial.uart_tx_len, 0);
+        assert!(io.serial.uart_tx_in_flight);
+    }
+
     #[test]
     fn uart_receive_fifo_reports_overflow_and_preserves_queued_bytes() {
         let mut io = test_io_devices();
