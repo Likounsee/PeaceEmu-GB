@@ -1959,8 +1959,8 @@ mod dma_execution_tests {
     #[test]
     fn uart_framing_errors_are_ignored_when_receive_is_disabled() {
         let mut gba = test_gba();
-        // UART mode, 8 data bits, RX disabled.
-        gba.sysbus.store_16(0x0400_0128, 0x7c00 | 0x0080, MemoryAccess::NonSeq);
+        // UART mode, 8 data bits, RX disabled (bit 11 clear), IRQ enabled.
+        gba.sysbus.store_16(0x0400_0128, 0x7400 | 0x0080, MemoryAccess::NonSeq);
         let frame = UartFrame::encode(0xa5, 8, None).unwrap();
         let mut bits = frame.bits().to_vec();
         bits[0] = true;
