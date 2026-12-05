@@ -77,6 +77,20 @@ impl UartBitClock {
         cycles as u32
     }
 
+    /// Advance a complete frame and return its exact integer CPU-cycle duration.
+    ///
+    /// Unlike multiplying a rounded single-bit period, this carries the
+    /// fractional remainder across frame boundaries. Host adapters can use it
+    /// when they schedule whole UART frames rather than individual bit edges.
+    #[inline]
+    pub fn next_frame_cycles(&mut self, bit_count: u32) -> u64 {
+        let accumulated =
+            self.remainder as u128 + self.cpu_hz as u128 * bit_count as u128;
+        let cycles = accumulated / self.baud as u128;
+        self.remainder = (accumulated % self.baud as u128) as u64;
+        cycles as u64
+    }
+
     /// Fractional remainder retained for deterministic save/restore by a host adapter.
     #[inline]
     pub fn remainder(&self) -> u32 { self.remainder as u32 }
@@ -2237,6 +2251,24 @@ mod uart_frame_tests {
         for bit_count in 1..=10_000u64 {
             elapsed += clock.next_bit_cycles() as u64;
             assert_eq!(elapsed, bit_count * 16_777_216 / 115_200);
+        }
+    }
+
+    #[test]
+    fn uart_frame_clock_preserves_fractional_phase_across_consecutive_frames() {
+        for baud in [9_600, 38_400, 57_600, 115_200] {
+            let mut frame_clock = UartBitClock::new(GBA_CPU_CLOCK_HZ, baud).unwrap();
+            let mut bit_clock = UartBitClock::new(GBA_CPU_CLOCK_HZ, baud).unwrap();
+
+            for _ in 0..10_000 {
+                let frame_cycles = frame_clock.next_frame_cycles(10);
+                let bit_cycles: u64 = (0..10)
+                    .map(|_| bit_clock.next_bit_cycles() as u64)
+                    .sum();
+
+                assert_eq!(frame_cycles, bit_cycles, "baud={baud}");
+                assert_eq!(frame_clock.remainder(), bit_clock.remainder());
+            }
         }
     }
 
