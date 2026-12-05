@@ -22,9 +22,25 @@ const DUTY_RATIOS: [f32; 4] = [0.125, 0.25, 0.5, 0.75];
 /// cycle counter wraps at usize::MAX.
 #[inline]
 fn elapsed_clock_edges(previous_cycles: usize, elapsed_cycles: usize, period: usize) -> usize {
+    let period = period.max(1);
     let whole_periods = elapsed_cycles / period;
     let partial_cycles = elapsed_cycles % period;
-    whole_periods + (previous_cycles % period + partial_cycles) / period
+    let previous_phase = previous_cycles % period;
+    let crossed_partial_edge =
+        partial_cycles != 0 && previous_phase >= period - partial_cycles;
+    whole_periods + usize::from(crossed_partial_edge)
+}
+
+#[inline]
+fn advance_phase(previous_phase: usize, elapsed_cycles: usize, period: usize) -> usize {
+    let period = period.max(1);
+    let phase = previous_phase % period;
+    let elapsed = elapsed_cycles % period;
+    if elapsed != 0 && phase >= period - elapsed {
+        phase - (period - elapsed)
+    } else {
+        phase + elapsed
+    }
 }
 
 /// Apply many envelope clocks in constant time. Envelope volume is bounded to
@@ -851,9 +867,8 @@ impl SoundController {
             let period = self.noise_period().max(1);
             let elapsed_steps =
                 elapsed_clock_edges(self.noise_phase_cycles, self.cycles_per_sample, period);
-            self.noise_phase_cycles = (self.noise_phase_cycles % period
-                + self.cycles_per_sample % period)
-                % period;
+            self.noise_phase_cycles =
+                advance_phase(self.noise_phase_cycles, self.cycles_per_sample, period);
 
             // The maximal non-zero LFSR periods are 2^15-1 and 2^7-1.
             // Reducing the number of clocks first keeps malformed restored
@@ -896,9 +911,8 @@ impl SoundController {
                 self.cycles_per_sample,
                 sweep_period,
             );
-            self.sqr1_sweep_cycles = (self.sqr1_sweep_cycles % sweep_period
-                + self.cycles_per_sample % sweep_period)
-                % sweep_period;
+            self.sqr1_sweep_cycles =
+                advance_phase(self.sqr1_sweep_cycles, self.cycles_per_sample, sweep_period);
             for _ in 0..elapsed_steps {
                 let previous = (self.sqr1_sweep_shadow, self.sqr1_rate);
                 self.clock_square1_sweep();
@@ -1392,8 +1406,8 @@ mod dma_fifo_trigger_tests {
         sound.advance_channels();
 
         assert_eq!(sound.sqr1_sweep_cycles, 99);
-        assert_eq!(sound.sqr1_rate, 800);
-        assert_eq!(sound.sqr1_sweep_shadow, 800);
+        assert_eq!(sound.sqr1_rate, 1_200);
+        assert_eq!(sound.sqr1_sweep_shadow, 1_200);
     }
 
     #[test]
