@@ -1623,6 +1623,40 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn uart_receive_fifo_overrun_preserves_queued_bytes_and_sets_read_to_clear_error() {
+        let mut gba = test_gba();
+        // UART mode, 8-bit data, FIFO enabled, receiver enabled and IRQ enabled.
+        gba.sysbus.store_16(0x0400_0128, 0x7c80, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7d80, MemoryAccess::NonSeq);
+
+        for byte in [0x11u8, 0x22, 0x33, 0x44] {
+            assert_eq!(gba.receive_uart_byte(byte, false), false);
+        }
+        assert!(gba.receive_uart_byte(0x55, false), "overflow must request the enabled UART IRQ");
+
+        let status = gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq);
+        assert_ne!(status & 0x0040, 0, "RX FIFO overflow must set the error flag");
+        assert_eq!(
+            gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0040,
+            0,
+            "reading SIOCNT clears the UART error flag"
+        );
+
+        for expected in [0x11u16, 0x22, 0x33, 0x44] {
+            assert_eq!(
+                gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq),
+                expected,
+                "overflow must not overwrite or reorder queued receive bytes"
+            );
+        }
+        assert_ne!(
+            gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0020,
+            0,
+            "draining the FIFO must restore RX-empty status"
+        );
+    }
+
+    #[test]
     fn uart_non_fifo_overrun_sets_read_to_clear_error() {
         let mut gba = test_gba();
         // UART mode, receiver enabled, serial IRQ enabled, FIFO disabled.
