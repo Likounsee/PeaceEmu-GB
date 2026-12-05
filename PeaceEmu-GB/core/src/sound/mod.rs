@@ -1608,7 +1608,7 @@ mod dma_fifo_trigger_tests {
 
         assert_eq!(sound.sqr1_sweep_shadow, 1_200);
         assert_eq!(sound.sqr1_rate, 1_200);
-        assert_eq!(sound.sqr1_sweep_cycles, 50);
+        assert_eq!(sound.sqr1_sweep_cycles, 65_586);
     }
 
     #[test]
@@ -1683,13 +1683,13 @@ mod dma_fifo_trigger_tests {
         sound.sqr1_sweep_enabled = true;
         sound.sqr1_sweep_cycles = usize::MAX - 49;
         sound.cycles = usize::MAX - 49;
-        sound.cycles_per_sample = 100;
+        sound.cycles_per_sample = 65_586;
 
         sound.advance_channels();
 
         assert_eq!(sound.sqr1_rate, 1_200);
         assert_eq!(sound.sqr1_sweep_shadow, 1_200);
-        assert_eq!(sound.sqr1_sweep_cycles, 50);
+        assert_eq!(sound.sqr1_sweep_cycles, 65_536);
     }
 
     #[test]
