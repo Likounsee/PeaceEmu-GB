@@ -527,3 +527,10 @@ Clarified that hardware/GDB breakpoints belong to the debugger session rather th
 ## Phase 1 checkpoint — debugger register decoding — 2026-12-05
 
 Completed the debugger register-name TODO: all ARM registers now accept their numeric names `r0` through `r15`, while the existing ABI aliases `fp`, `ip`, `sp`, `lr` and `pc` remain supported. Parsing no longer allocates a temporary vector for each lookup. Added tests for every numeric register, all aliases, and malformed/out-of-range names. Commit: [424e2a9](https://github.com/Likounsee/PeaceEmu-GB/commit/424e2a9a12db22d85b8048ac3bd726beda44cad7). CI validation is pending.
+
+
+## Phase 1 checkpoint — PPU brightness coefficient clamp — 2026-12-05
+
+Fixed a PPU arithmetic edge case in both brightness increase and decrease: BLDY's 5-bit EVY field is clamped to the hardware maximum of 16 before interpolation, preventing values 17..=31 from underflowing the complementary coefficient. Added a regression test covering every out-of-range value for both effects.
+
+Code commit: [f7fb566](https://github.com/Likounsee/PeaceEmu-GB/commit/f7fb566b43dee5fcb6c60c868c8f696f9f125645). CI run [47529265541](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47529265541) passed workspace check, full workspace tests, debugger-feature check and debugger-feature tests on Ubuntu, Windows and macOS. Phase 1 remains active; Phase 2 has not started. The overall estimate remains 15% because this is one targeted PPU correction, not broad ROM compatibility evidence.
