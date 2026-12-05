@@ -1627,8 +1627,9 @@ mod haltcnt_tests {
         assert_eq!(io.serial.uart_take_transmit_byte(), None);
         assert!(!io.serial.uart_transmit_completed() && io.serial.uart_tx_in_flight == false);
         assert_eq!(io.serial.uart_take_transmit_byte(), Some(0x34));
-        assert!(io.serial.uart_transmit_completed());
+        assert!(!io.serial.uart_transmit_completed());
         assert_eq!(io.serial.uart_tx_len, 0);
+        assert!(!io.serial.uart_tx_in_flight);
     }
 
     #[test]
