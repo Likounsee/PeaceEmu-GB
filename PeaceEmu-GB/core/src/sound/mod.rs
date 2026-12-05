@@ -2540,6 +2540,81 @@ mod dma_fifo_trigger_tests {
     }
 
     #[test]
+    fn sequencer_edges_stop_at_length_expiration_for_all_phase_offsets() {
+        fn reference_edges_before_expiration(
+            previous_cycles: usize,
+            elapsed_cycles: usize,
+            edge_period: usize,
+            first_edge_offset: usize,
+            length: f32,
+        ) -> usize {
+            let length_clocks = (length * 256.0).ceil() as usize;
+            if length_clocks == 0 {
+                return 0;
+            }
+
+            let first_length_edge =
+                PSG_LENGTH_CLOCK_PERIOD - previous_cycles % PSG_LENGTH_CLOCK_PERIOD;
+            let expiration = first_length_edge
+                + (length_clocks - 1) * PSG_LENGTH_CLOCK_PERIOD;
+            let phase = previous_cycles % edge_period;
+            let offset = first_edge_offset % edge_period;
+            let mut next_edge = (offset + edge_period - phase) % edge_period;
+            if next_edge == 0 {
+                next_edge = edge_period;
+            }
+
+            let mut count = 0;
+            while next_edge <= elapsed_cycles && next_edge < expiration {
+                count += 1;
+                next_edge += edge_period;
+            }
+            count
+        }
+
+        // Include boundaries immediately before/after each frame-sequencer
+        // step and timestamps close to usize wraparound.
+        let phases = [
+            0,
+            1,
+            PSG_FRAME_SEQUENCER_STEP_CYCLES - 1,
+            PSG_FRAME_SEQUENCER_STEP_CYCLES,
+            PSG_LENGTH_CLOCK_PERIOD - 1,
+            PSG_LENGTH_CLOCK_PERIOD,
+            PSG_ENVELOPE_FIRST_EDGE - 1,
+            PSG_ENVELOPE_FIRST_EDGE,
+            usize::MAX - 1_000,
+        ];
+        let lengths = [1.0 / 256.0, 2.0 / 256.0, 5.0 / 256.0, 64.0 / 256.0];
+        let elapsed_intervals = [1, 32_768, 65_536, 300_000, 1_000_000];
+        let clocks = [
+            (262_144, PSG_ENVELOPE_FIRST_EDGE),
+            (524_288, PSG_ENVELOPE_FIRST_EDGE),
+            (131_072, PSG_SWEEP_FIRST_EDGE),
+            (262_144, PSG_SWEEP_FIRST_EDGE),
+        ];
+
+        for previous in phases {
+            for length in lengths {
+                for elapsed in elapsed_intervals {
+                    for (period, offset) in clocks {
+                        let actual = elapsed_clock_edges_before_length_expiration(
+                            previous, elapsed, period, offset, length,
+                        );
+                        let expected = reference_edges_before_expiration(
+                            previous, elapsed, period, offset, length,
+                        );
+                        assert_eq!(
+                            actual, expected,
+                            "phase={previous}, elapsed={elapsed}, period={period}, offset={offset}, length={length}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn fifo_dma_trigger_uses_the_fifo_selected_timer() {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);
