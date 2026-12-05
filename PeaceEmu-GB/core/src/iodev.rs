@@ -455,6 +455,14 @@ impl SerialController {
         if self.rcnt & 0x8000 != 0 { 0xffff } else { self.control & 0x3000 }
     }
 
+    /// Save states can be corrupted or truncated. Clamp serialized FIFO
+    /// lengths before they are used to index the fixed-size hardware FIFOs.
+    #[inline]
+    fn normalize_uart_fifo_lengths(&mut self) {
+        self.uart_tx_len = self.uart_tx_len.min(self.uart_tx_fifo.len() as u8);
+        self.uart_rx_len = self.uart_rx_len.min(self.uart_rx_fifo.len() as u8);
+    }
+
     fn read_register(&mut self, addr: Addr) -> u16 {
         if self.rcnt & 0xc000 == 0xc000
             && matches!(addr, REG_JOYCNT | REG_JOY_RECV | REG_JOY_RECV_H | REG_JOY_TRANS | REG_JOY_TRANS_H | REG_JOYSTAT)
@@ -462,6 +470,7 @@ impl SerialController {
             return self.joybus.read_register(addr);
         }
         if self.normal_mode() == 0x3000 {
+            self.normalize_uart_fifo_lengths();
             match addr {
                 REG_SIODATA8 => {
                     if self.control & 0x0100 != 0 {
@@ -531,6 +540,9 @@ impl SerialController {
         {
             self.joybus.write_register(addr, value);
             return;
+        }
+        if self.normal_mode() == 0x3000 {
+            self.normalize_uart_fifo_lengths();
         }
         match addr {
             REG_SIODATA32_L if self.normal_mode() == 0x1000 => {
@@ -719,6 +731,7 @@ impl SerialController {
 
     /// Move the next UART transmit byte to the host-side line adapter.
     pub(crate) fn uart_take_transmit_byte(&mut self) -> Option<u8> {
+        self.normalize_uart_fifo_lengths();
         if self.normal_mode() != 0x3000 || self.control & 0x0400 == 0 || self.uart_tx_in_flight { return None; }
         if self.control & 0x0004 != 0 && !self.uart_cts_ready { return None; }
         let byte = if self.control & 0x0100 != 0 {
@@ -753,6 +766,7 @@ impl SerialController {
     /// The caller reports parity/framing errors detected from the sampled bits.
     pub(crate) fn uart_receive_byte(&mut self, value: u8, frame_error: bool) -> bool {
         if self.normal_mode() != 0x3000 || self.control & 0x0800 == 0 { return false; }
+        self.normalize_uart_fifo_lengths();
         let value = if self.control & 0x0080 != 0 { value } else { value & 0x7f };
         if frame_error {
             self.uart_error = true;
@@ -2379,5 +2393,34 @@ mod uart_frame_tests {
         assert_eq!(UartFrame::decode(&bits, 8, Some(false)), Err(UartFrameError::StopBitLow));
         assert_eq!(UartFrame::decode(&bits[..10], 8, Some(false)), Err(UartFrameError::InvalidLength));
         assert_eq!(UartFrame::decode(&bits, 6, None), Err(UartFrameError::InvalidDataWidth));
+    }
+}
+
+
+#[cfg(test)]
+mod uart_fifo_state_tests {
+    use super::*;
+
+    #[test]
+    fn malformed_uart_fifo_lengths_are_clamped_before_access() {
+        let mut serial = SerialController::default();
+        // UART mode, TX/RX enabled, FIFO enabled and serial IRQ enabled.
+        serial.control = 0x7d00;
+        serial.uart_tx_len = u8::MAX;
+        serial.uart_rx_len = u8::MAX;
+
+        // A receive overrun against the recovered full FIFO reports the
+        // normal error IRQ instead of indexing beyond the four-byte array.
+        assert!(serial.uart_receive_byte(0x55, false));
+        assert_eq!(serial.uart_rx_len, 4);
+
+        let status = serial.read_register(REG_SIOCNT);
+        assert_ne!(status & 0x0010, 0, "TX FIFO full status must be restored");
+        assert_eq!(status & 0x0020, 0, "RX FIFO must not report empty");
+        assert_ne!(status & 0x0040, 0, "RX overrun must set the error flag");
+
+        // TX FIFO length is normalized before the fixed-size FIFO is read.
+        assert_eq!(serial.uart_take_transmit_byte(), Some(0));
+        assert_eq!(serial.uart_tx_len, 3);
     }
 }
