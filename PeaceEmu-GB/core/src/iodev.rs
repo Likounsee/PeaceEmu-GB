@@ -1233,7 +1233,7 @@ impl BusIO for IoDevices {
                 return value;
             }
         }
-        self.default_read_32(addr)
+        self.read_16(addr) as u32 | ((self.read_16(addr + 2) as u32) << 16)
     }
 
     fn read_16(&mut self, addr: Addr) -> u16 {
