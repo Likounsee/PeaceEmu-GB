@@ -151,7 +151,7 @@ This fixes a batched-update ordering defect in the existing elapsed-cycle model;
 
 ## Phase 2 follow-up — square-channel envelope and sweep edge ordering — 2026-12-05
 
-Square 1 and Square 2 envelope edges are now applied before a later length-counter edge can deactivate their channels, matching the already corrected Noise-channel ordering. Regression test `square2_envelope_edge_before_length_expiration_is_not_lost` compares a 400,000-cycle batch with updates split at the envelope edge.
+Square 1 and Square 2 envelope edges are now applied before a later length-counter edge can deactivate their channels, matching the already corrected Noise-channel ordering. Regression test `square2_envelope_edge_before_length_expiration_is_not_lost` compares a 300,000-cycle batch with updates split at the envelope edge, while keeping the channel active long enough to observe the envelope result.
 
 Sweep ordering is also covered explicitly: `sweep_edge_before_length_expiration_is_not_lost` verifies that Square 1's sweep edge at 65,536 cycles is committed before the length counter expires at 131,072 cycles, both in a batched update and in split updates. Sweep processing already precedes the length-disable transition; this test protects that ordering against regressions.
 
