@@ -501,17 +501,29 @@ impl SerialController {
     /// Completes an internally-clocked transfer with no connected peer.
     /// The disconnected SI line is pulled high, so each received bit is one.
     pub(crate) fn complete_transfer(&mut self) -> bool {
-        if !self.transfer_active {
+        if !self.transfer_active || self.rcnt & 0x8000 != 0 {
             return false;
         }
+
+        // This scheduler event belongs only to internally-clocked normal
+        // 8/32-bit transfers. Multiplayer, UART and JOYBUS have independent
+        // link/line completion paths and must not be mutated by a stale event.
+        let disconnected_data = match self.control & 0x3000 {
+            0x0000 => {
+                self.data8 = u8::MAX;
+                true
+            }
+            0x1000 => {
+                self.data32 = u32::MAX;
+                true
+            }
+            _ => false,
+        };
+        if !disconnected_data {
+            return false;
+        }
+
         self.transfer_active = false;
-        if self.control & 0x3000 == 0x1000 && self.rcnt & 0x8000 == 0 {
-            self.data32 = u32::MAX;
-        } else if self.control & 0x3000 == 0 && self.rcnt & 0x8000 == 0 {
-            self.data8 = u8::MAX;
-        } else {
-            return false;
-        }
         self.control &= !0x0080;
         self.control & 0x4000 != 0
     }
@@ -1500,6 +1512,19 @@ mod haltcnt_tests {
         io.write_16(0x0128, 0);
         io.write_16(0x012a, 0xabcd);
         assert_eq!(io.read_16(0x012a), 0x00cd);
+    }
+
+    #[test]
+    fn normal_serial_completion_does_not_clear_multiplayer_transfer() {
+        let mut io = test_io_devices();
+        io.write_16(0x0128, 0x2000);
+        io.serial.set_multiplayer_link_status(false, true, None);
+        io.write_16(0x0128, 0x2080);
+
+        assert!(io.serial.multiplayer_transfer_active());
+        assert!(!io.serial.complete_transfer());
+        assert!(io.serial.multiplayer_transfer_active());
+        assert_ne!(io.read_16(0x0128) & 0x0080, 0);
     }
 
     #[test]
