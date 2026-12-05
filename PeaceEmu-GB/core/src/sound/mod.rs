@@ -850,9 +850,21 @@ impl SoundController {
         if self.noise_active {
             self.noise_phase_cycles =
                 self.noise_phase_cycles.wrapping_add(self.cycles_per_sample);
-            let period = self.noise_period();
-            while self.noise_phase_cycles >= period {
-                self.noise_phase_cycles -= period;
+            let period = self.noise_period().max(1);
+            let elapsed_steps = elapsed_clock_edges(
+                self.noise_phase_cycles,
+                self.cycles_per_sample,
+                period,
+            );
+            self.noise_phase_cycles = (self.noise_phase_cycles % period
+                + self.cycles_per_sample % period)
+                % period;
+
+            // The maximal non-zero LFSR periods are 2^15-1 and 2^7-1.
+            // Reducing the number of clocks first keeps malformed restored
+            // phase values from turning one audio sample into unbounded work.
+            let lfsr_period = if self.noise_short { 127 } else { 32_767 };
+            for _ in 0..(elapsed_steps % lfsr_period) {
                 self.clock_noise();
             }
 
@@ -1474,6 +1486,23 @@ mod dma_fifo_trigger_tests {
         sound.sqr1_cur_vol = 0;
         sound.advance_channels();
         assert_eq!(sound.sqr1_cur_vol, 1);
+    }
+
+    #[test]
+    fn noise_phase_catch_up_is_bounded_for_corrupt_restored_state() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.noise_active = true;
+        sound.noise_phase_cycles = usize::MAX;
+        sound.cycles_per_sample = usize::MAX;
+        sound.noise_lfsr = 0x7fff;
+        sound.noise_short = false;
+
+        sound.advance_channels();
+
+        assert!(sound.noise_phase_cycles < sound.noise_period());
+        assert_ne!(sound.noise_lfsr, 0x7fff);
     }
 
     #[test]
