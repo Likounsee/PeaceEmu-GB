@@ -5094,6 +5094,8 @@ mod dma_execution_tests {
     fn uart_fifo_empty_irq_fires_when_last_queued_byte_moves_to_shift_register() {
         let mut gba = test_gba();
         // UART mode, FIFO enabled, TX enabled, serial IRQ enabled.
+        // FIFO mode is enabled by a follow-up SIOCNT write after entering UART.
+        gba.sysbus.store_16(0x0400_0128, 0x7400, MemoryAccess::NonSeq);
         gba.sysbus.store_16(0x0400_0128, 0x7500, MemoryAccess::NonSeq);
         gba.sysbus.store_16(0x0400_012a, 0x0011, MemoryAccess::NonSeq);
         gba.sysbus.store_16(0x0400_012a, 0x0022, MemoryAccess::NonSeq);
