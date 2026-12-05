@@ -17,6 +17,16 @@ const DMG_RATIOS: [f32; 4] = [0.25, 0.5, 1.0, 0.0];
 const DMA_TIMERS: [usize; 2] = [0, 1];
 const DUTY_RATIOS: [f32; 4] = [0.125, 0.25, 0.5, 0.75];
 
+/// Count sequencer edges crossed while advancing from an absolute cycle value.
+/// Splitting whole and partial periods keeps the result correct when the global
+/// cycle counter wraps at usize::MAX.
+#[inline]
+fn elapsed_clock_edges(previous_cycles: usize, elapsed_cycles: usize, period: usize) -> usize {
+    let whole_periods = elapsed_cycles / period;
+    let partial_cycles = elapsed_cycles % period;
+    whole_periods + (previous_cycles % period + partial_cycles) / period
+}
+
 fn default_inactive_volume() -> usize {
     16
 }
@@ -848,9 +858,8 @@ impl SoundController {
             && (!self.noise_timed || self.noise_length > 0.0)
         {
             let envelope_period = self.noise_step_time * 262_144;
-            let previous_steps = previous_cycles / envelope_period;
-            let current_steps = self.cycles / envelope_period;
-            for _ in previous_steps..current_steps {
+            let elapsed_steps = elapsed_clock_edges(previous_cycles, self.cycles_per_sample, envelope_period);
+            for _ in 0..elapsed_steps {
                 if self.noise_step_increase {
                     self.noise_cur_vol = (self.noise_cur_vol + 1).min(15);
                 } else {
@@ -883,9 +892,8 @@ impl SoundController {
         {
             // The envelope sequencer clocks at 64 Hz on the 16.78 MHz GBA clock.
             let envelope_period = self.sqr1_step_time * 262_144;
-            let previous_steps = previous_cycles / envelope_period;
-            let current_steps = self.cycles / envelope_period;
-            for _ in previous_steps..current_steps {
+            let elapsed_steps = elapsed_clock_edges(previous_cycles, self.cycles_per_sample, envelope_period);
+            for _ in 0..elapsed_steps {
                 if self.sqr1_step_increase {
                     self.sqr1_cur_vol = (self.sqr1_cur_vol + 1).min(15);
                 } else {
@@ -907,9 +915,8 @@ impl SoundController {
             && (!self.sqr2_timed || self.sqr2_length > 0.0)
         {
             let envelope_period = self.sqr2_step_time * 262_144;
-            let previous_steps = previous_cycles / envelope_period;
-            let current_steps = self.cycles / envelope_period;
-            for _ in previous_steps..current_steps {
+            let elapsed_steps = elapsed_clock_edges(previous_cycles, self.cycles_per_sample, envelope_period);
+            for _ in 0..elapsed_steps {
                 if self.sqr2_step_increase {
                     self.sqr2_cur_vol = (self.sqr2_cur_vol + 1).min(15);
                 } else {
@@ -1399,6 +1406,38 @@ mod dma_fifo_trigger_tests {
         sound.sqr1_cur_vol = 0;
         sound.advance_channels();
         assert_eq!(sound.sqr1_cur_vol, 1);
+    }
+
+    #[test]
+    fn envelope_clocks_survive_global_cycle_counter_wraparound() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+
+        // usize::MAX is one cycle before the next 2^18-cycle envelope edge.
+        // Advancing 100 cycles wraps the global counter but crosses that edge.
+        sound.cycles = usize::MAX - 49;
+        sound.cycles_per_sample = 100;
+
+        sound.sqr1_cur_vol = 0;
+        sound.sqr1_step_time = 1;
+        sound.sqr1_step_increase = true;
+
+        sound.sqr2_cur_vol = 0;
+        sound.sqr2_step_time = 1;
+        sound.sqr2_step_increase = true;
+
+        sound.noise_active = true;
+        sound.noise_cur_vol = 0;
+        sound.noise_step_time = 1;
+        sound.noise_step_increase = true;
+
+        sound.advance_channels();
+
+        assert_eq!(sound.cycles, 50);
+        assert_eq!(sound.sqr1_cur_vol, 1);
+        assert_eq!(sound.sqr2_cur_vol, 1);
+        assert_eq!(sound.noise_cur_vol, 1);
     }
 
     #[test]
