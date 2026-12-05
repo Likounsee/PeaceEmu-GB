@@ -2563,14 +2563,15 @@ mod dma_fifo_trigger_tests {
 
         let mut stepped = batched.clone();
 
-        // The envelope edge at cycle 229,376 precedes length expiration.
-        batched.advance_channels_by(400_000);
+        // The envelope edge at cycle 229,376 occurs before the fifth
+        // length edge at 327,680, both relative to this batched interval.
+        batched.advance_channels_by(300_000);
         stepped.advance_channels_by(229_376);
-        stepped.advance_channels_by(170_624);
+        stepped.advance_channels_by(70_624);
 
         assert_eq!(batched.sqr2_cur_vol, 6);
         assert_eq!(batched.sqr2_cur_vol, stepped.sqr2_cur_vol);
-        assert_eq!(batched.sqr2_length, 0.0);
+        assert_eq!(batched.sqr2_length, 1.0 / 256.0);
         assert_eq!(batched.sqr2_length, stepped.sqr2_length);
     }
 
