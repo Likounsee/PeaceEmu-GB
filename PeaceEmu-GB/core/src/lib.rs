@@ -114,6 +114,7 @@ pub mod prelude {
         AudioInterface, DynAudioInterface, NullAudio, SimpleAudioInterface,
     };
     pub use super::{GBAError, GBAResult, GameBoyAdvance};
+    pub use super::iodev::{GBA_CPU_CLOCK_HZ, UartBitClock, UartFrame, UartFrameError};
     pub use arm7tdmi;
     pub use arm7tdmi::memory::{Addr, BusIO, MemoryAccess, MemoryAccessWidth, MemoryInterface};
     pub use rustboyadvance_utils::{read_bin_file, write_bin_file};
