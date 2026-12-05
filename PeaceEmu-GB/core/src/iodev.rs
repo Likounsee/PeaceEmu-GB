@@ -1654,7 +1654,7 @@ mod haltcnt_tests {
 
     #[test]
     fn uart_cts_changes_only_gate_the_next_frame_not_the_in_flight_frame() {
-        let mut io = io();
+        let mut io = test_io_devices();
         io.serial.control = 0x3000 | 0x0100 | 0x0400 | 0x0004;
         io.serial.uart_tx_fifo[..2].copy_from_slice(&[0x12, 0x34]);
         io.serial.uart_tx_len = 2;
