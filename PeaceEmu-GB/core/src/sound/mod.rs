@@ -730,6 +730,15 @@ impl SoundController {
     }
 
     fn clock_noise(&mut self) {
+        // A maximal-length LFSR must never enter the all-zero state. A corrupt
+        // or legacy save state can contain zero (or bits outside the selected
+        // 7/15-bit register), which would otherwise produce permanent silence.
+        let mask = if self.noise_short { 0x007f } else { 0x7fff };
+        self.noise_lfsr &= mask;
+        if self.noise_lfsr == 0 {
+            self.noise_lfsr = if self.noise_short { 0x0040 } else { 0x4000 };
+        }
+
         let carry = self.noise_lfsr & 1 != 0;
         self.noise_output_high = carry;
         self.noise_lfsr >>= 1;
@@ -1535,6 +1544,40 @@ mod dma_fifo_trigger_tests {
 
         assert_eq!(sound.noise_phase_cycles, 0);
         assert_eq!(sound.noise_lfsr, 0x2000);
+    }
+
+    #[test]
+    fn zero_noise_lfsr_recovers_to_nonzero_long_mode_sequence() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.noise_active = true;
+        sound.noise_short = false;
+        sound.noise_phase_cycles = sound.noise_period() - 1;
+        sound.cycles_per_sample = 1;
+        sound.noise_lfsr = 0;
+
+        sound.advance_channels();
+
+        assert_eq!(sound.noise_lfsr, 0x2000);
+        assert!(!sound.noise_output_high);
+    }
+
+    #[test]
+    fn zero_noise_lfsr_recovers_to_nonzero_short_mode_sequence() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.noise_active = true;
+        sound.noise_short = true;
+        sound.noise_phase_cycles = sound.noise_period() - 1;
+        sound.cycles_per_sample = 1;
+        sound.noise_lfsr = 0xffff;
+
+        sound.advance_channels();
+
+        assert_eq!(sound.noise_lfsr, 0x0020);
+        assert!(!sound.noise_output_high);
     }
 
     #[test]
