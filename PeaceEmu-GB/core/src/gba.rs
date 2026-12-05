@@ -831,7 +831,6 @@ impl GameBoyAdvance {
     /// frame duration. A host line adapter may still clock the returned bits
     /// itself and call `complete_uart_transmit_byte` when it reaches the stop bit.
     pub fn take_uart_transmit_frame(&mut self) -> Option<UartFrame> {
-        let baud = self.uart_baud_rate()?;
         let data_bits = self.uart_data_bits()?;
         let parity = self.uart_parity()?;
         let byte = self.take_uart_transmit_byte()?;
