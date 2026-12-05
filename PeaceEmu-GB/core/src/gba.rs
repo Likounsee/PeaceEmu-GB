@@ -5090,4 +5090,30 @@ mod dma_execution_tests {
         assert_eq!(gba.sysbus.load_32(0x03ff_fffc, access), 0x0bad_f00d);
     }
 
+    #[test]
+    fn uart_fifo_empty_irq_fires_when_last_queued_byte_moves_to_shift_register() {
+        let mut gba = test_gba();
+        // UART mode, FIFO enabled, TX enabled, serial IRQ enabled.
+        gba.sysbus.store_16(0x0400_0128, 0x7500, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x0011, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x0022, MemoryAccess::NonSeq);
+
+        let irq_mask = 1 << Interrupt::SerialCommunication as u16;
+        assert_eq!(gba.interrupt_flags.get().value() & irq_mask, 0);
+
+        // Removing the first byte leaves one queued byte, so the FIFO-empty
+        // interrupt must not fire yet. The shift register remains occupied.
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0x11));
+        assert_eq!(gba.interrupt_flags.get().value() & irq_mask, 0);
+        assert_eq!(gba.take_uart_transmit_byte(), None);
+
+        assert!(!gba.complete_uart_transmit_byte());
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0x22));
+
+        // FIFO-empty is signalled as the final queued byte enters the shift
+        // register, not when its stop bit later completes transmission.
+        assert_ne!(gba.interrupt_flags.get().value() & irq_mask, 0);
+        assert!(!gba.complete_uart_transmit_byte());
+    }
+
 }

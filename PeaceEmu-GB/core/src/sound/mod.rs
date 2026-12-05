@@ -2971,4 +2971,42 @@ mod dma_fifo_trigger_tests {
         assert_eq!(sound.dma_sound[0].fifo.count(), 16);
         assert!(dmac.is_active());
     }
+    #[test]
+    fn psg_shared_frame_sequencer_orders_length_sweep_and_envelope_edges() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+
+        // Wave length clocks on steps 2, 4, 6 and 0 (the eighth elapsed step).
+        sound.wave_active = true;
+        sound.wave_timed = true;
+        sound.wave_length = 10.0 / 256.0;
+
+        // Square 1 sweep clocks on steps 2 and 6; its envelope clocks on step 7.
+        sound.sqr1_sweep_enabled = true;
+        sound.sqr1_sweep_time = 1;
+        sound.sqr1_sweep_shift = 1;
+        sound.sqr1_sweep_shadow = 256;
+        sound.sqr1_rate = 256;
+        sound.sqr1_cur_vol = 4;
+        sound.sqr1_step_time = 1;
+        sound.sqr1_step_increase = true;
+
+        for step in 1..=8 {
+            sound.advance_channels_by(PSG_FRAME_SEQUENCER_STEP_CYCLES);
+            match step {
+                2 => assert_eq!(sound.sqr1_rate, 384, "sweep must clock on step 2"),
+                6 => assert_eq!(sound.sqr1_rate, 864, "sweep must clock again on step 6"),
+                7 => assert_eq!(sound.sqr1_cur_vol, 5, "envelope must clock on step 7"),
+                _ => {}
+            }
+        }
+
+        assert_eq!(
+            sound.wave_length,
+            6.0 / 256.0,
+            "length must clock on steps 2, 4, 6 and 0",
+        );
+    }
+
 }

@@ -193,3 +193,12 @@ A new integration regression exercises the delayed MMIO synchronization path wit
 Regression test: `delayed_timer_batch_cascades_into_both_direct_sound_fifos_and_dma_channels` in `timer.rs`. GitHub Actions run [47581959945](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47581959945) passed workspace checks/tests and debugger-feature checks/tests on Ubuntu, Windows and macOS.
 
 This protects the combined delayed-overflow/cascade/FIFO/DMA path, including simultaneous A/B requests. It does not yet establish complete DMA arbitration timing or hardware-ROM conformance. The explicit eight-step PSG sequencer, full timer edge matrix, mixer/routing validation and hardware test-ROM verification remain open.
+
+
+## Phase 2 follow-up — shared PSG frame-sequencer edge ordering — 2026-12-06
+
+A combined eight-step regression now exercises the shared PSG timing schedule rather than testing each divider in isolation. It verifies square-channel sweep clocks on steps 2 and 6, the envelope clock on step 7, and wave-channel length clocks on steps 2, 4, 6 and the wrapped step 0. The test advances the sound controller in exact 32,768-cycle sequencer intervals and checks the observable channel state at each relevant edge.
+
+Regression test: `psg_shared_frame_sequencer_orders_length_sweep_and_envelope_edges` in `sound/mod.rs`.
+
+This strengthens coverage of the existing elapsed-cycle/phase-offset model; it does not introduce a dedicated serialized eight-step sequencer state machine. Save-state compatibility remains a constraint on that future architectural change.

@@ -645,3 +645,12 @@ The CPU-facing JOYBUS MMIO path now distinguishes 32-bit register transactions f
 Regression tests: `joybus_receive_status_clears_only_on_a_32_bit_receive_register_read` and `joybus_receive_status_flag_requires_a_word_transmit_write`. Hardware semantics were checked against the Nintendo AGB Programming Manual's JOYBUS register description; see the JOYBUS references already listed in the source research. GitHub Actions run [47581959945](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47581959945) passed workspace checks/tests and debugger-feature checks/tests on Ubuntu, Windows and macOS.
 
 This completes the documented access-width behavior for these JOYBUS status flags at the CPU MMIO boundary. It does not implement JOYBUS electrical line signaling, bit framing, open-drain behavior or cycle-accurate command timing; those remain host-adapter responsibilities.
+
+
+## Phase 1 follow-up — UART FIFO-empty interrupt edge — 2026-12-06
+
+A core-level integration regression now verifies the UART transmit FIFO-empty interrupt at the actual dequeue boundary. With two queued bytes, removing the first byte does not assert the interrupt; removing the final queued byte asserts it as that byte enters the transmit shift register. The in-flight frame still blocks a subsequent dequeue, and FIFO mode does not incorrectly raise the non-FIFO transmit-completion IRQ.
+
+Regression test: `uart_fifo_empty_irq_fires_when_last_queued_byte_moves_to_shift_register` in `gba.rs`. This is an integration-level check of the core API and interrupt controller, complementing the existing FIFO register and frame-deadline tests.
+
+This does not implement core-owned UART electrical bit transitions or receive sampling. Those, multiplayer synchronization and JOYBUS line timing remain open.
