@@ -249,14 +249,8 @@ impl JoyBusController {
             }
             REG_JOY_RECV => self.receive = (self.receive & 0xffff_0000) | value as u32,
             REG_JOY_RECV_H => self.receive = (self.receive & 0x0000_ffff) | ((value as u32) << 16),
-            REG_JOY_TRANS => {
-                self.transmit = (self.transmit & 0xffff_0000) | value as u32;
-                self.status |= 1 << 1;
-            }
-            REG_JOY_TRANS_H => {
-                self.transmit = (self.transmit & 0x0000_ffff) | ((value as u32) << 16);
-                self.status |= 1 << 1;
-            }
+            REG_JOY_TRANS => self.transmit = (self.transmit & 0xffff_0000) | value as u32,
+            REG_JOY_TRANS_H => self.transmit = (self.transmit & 0x0000_ffff) | ((value as u32) << 16),
             REG_JOYSTAT => self.status = (self.status & !Self::STATUS_WRITABLE) | (value & Self::STATUS_WRITABLE),
             _ => {}
         }
@@ -1354,6 +1348,18 @@ impl BusIO for IoDevices {
         }
     }
 
+    fn write_32(&mut self, addr: Addr, value: u32) {
+        // JOYSTAT's Receive Status Flag is raised only by a word write to
+        // JOY_TRANS. Two independent halfword writes must not emulate it.
+        if io_register_address(addr) == REG_JOY_TRANS
+            && self.serial.joybus_write_transmit_word(value)
+        {
+            return;
+        }
+        self.write_16(addr, value as u16);
+        self.write_16(addr + 2, (value >> 16) as u16);
+    }
+
     fn write_16(&mut self, addr: Addr, value: u16) {
         let io = self;
         let io_addr = io_register_address(addr);
@@ -2240,26 +2246,24 @@ mod haltcnt_tests {
     }
 
     #[test]
-    fn joybus_mmio_transmit_writes_set_receive_status_flag() {
+    fn joybus_receive_status_flag_requires_a_word_transmit_write() {
         let mut io = test_io_devices();
         io.write_16(0x0134, 0xc000);
 
+        // Halfword writes update the data register but do not complete a word write.
         io.write_16(0x0154, 0x5678);
-        assert_eq!(io.read_16(0x0158) & (1 << 1), 1 << 1);
-        assert_eq!(io.read_16(0x0154), 0x5678);
-
-        // JOYCNT acknowledges the receive-status flag.
-        io.write_16(0x0140, 1 << 1);
-        assert_eq!(io.read_16(0x0158) & (1 << 1), 0);
-
         io.write_16(0x0156, 0x1234);
-        assert_eq!(io.read_16(0x0158) & (1 << 1), 1 << 1);
-        assert_eq!(io.read_16(0x0156), 0x1234);
+        assert_eq!(io.read_16(0x0158) & (1 << 1), 0);
+        assert_eq!(io.read_32(0x0154), 0x1234_5678);
 
-        io.write_16(0x0140, 1 << 1);
+        // A 32-bit JOY_TRANS write raises JOYSTAT Receive Status Flag.
         io.write_32(0x0154, 0x89ab_cdef);
         assert_eq!(io.read_16(0x0158) & (1 << 1), 1 << 1);
         assert_eq!(io.read_32(0x0154), 0x89ab_cdef);
+
+        // The flag is acknowledged by the remote JOYBUS Data Read command.
+        io.joybus_execute_host_command(0x14, [0; 4]).unwrap();
+        assert_eq!(io.read_16(0x0158) & (1 << 1), 0);
     }
 
     #[test]
