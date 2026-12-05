@@ -1417,6 +1417,36 @@ mod dma_fifo_trigger_tests {
     }
 
     #[test]
+    fn psg_length_clock_survives_global_cycle_counter_wraparound() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.cycles = usize::MAX;
+        sound.cycles_per_sample = 1;
+
+        sound.sqr1_timed = true;
+        sound.sqr1_length = 2.0 / 256.0;
+        sound.sqr1_cur_vol = 15;
+        sound.sqr2_timed = true;
+        sound.sqr2_length = 2.0 / 256.0;
+        sound.sqr2_cur_vol = 15;
+        sound.wave_active = true;
+        sound.wave_timed = true;
+        sound.wave_length = 2.0 / 256.0;
+        sound.noise_active = true;
+        sound.noise_timed = true;
+        sound.noise_length = 2.0 / 256.0;
+
+        sound.advance_channels();
+
+        assert_eq!(sound.cycles, 0);
+        assert_eq!(sound.sqr1_length, 1.0 / 256.0);
+        assert_eq!(sound.sqr2_length, 1.0 / 256.0);
+        assert_eq!(sound.wave_length, 1.0 / 256.0);
+        assert_eq!(sound.noise_length, 1.0 / 256.0);
+    }
+
+    #[test]
     fn psg_length_counters_recover_non_finite_restored_values() {
         let mut length = f32::NAN;
         advance_length_counter(&mut length, 1);
