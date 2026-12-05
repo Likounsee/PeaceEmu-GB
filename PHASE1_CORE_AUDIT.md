@@ -668,3 +668,10 @@ Regression test: `uart_cts_input_is_external_and_resets_after_save_state_migrati
 Added an end-to-end GPIO regression for SI changing between input and output while the external line changes level. It confirms that externally driven transitions are ignored while SI is configured as an output, releasing SI while the external line is already low does not synthesize a falling edge, and a later genuine high-to-low transition raises the serial IRQ when enabled.
 
 Regression test: `gpio_si_direction_changes_do_not_create_synthetic_falling_edges` in `iodev.rs`.
+
+
+## Phase 1 follow-up — UART receive FIFO overrun preservation — 2026-12-06
+
+Added a GBA-level regression for receive FIFO saturation. After four bytes fill the UART RX FIFO, a fifth byte must raise the configured serial interrupt and set the read-to-clear SIOCNT error flag without overwriting or reordering the four queued bytes. Draining all four bytes must restore the RX-empty status bit.
+
+Regression test: `uart_receive_fifo_overrun_preserves_queued_bytes_and_sets_read_to_clear_error` in `gba.rs`. This covers the full-FIFO overrun path and its externally visible status/IRQ behavior; UART electrical bit sampling remains host-adapter driven.
