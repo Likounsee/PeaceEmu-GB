@@ -2540,6 +2540,29 @@ mod dma_fifo_trigger_tests {
     }
 
     #[test]
+    fn length_expiration_edge_count_rejects_invalid_lengths() {
+        for length in [
+            0.0,
+            -1.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ] {
+            assert_eq!(
+                elapsed_clock_edges_before_length_expiration(
+                    0,
+                    1_000_000,
+                    262_144,
+                    PSG_ENVELOPE_FIRST_EDGE,
+                    length,
+                ),
+                0,
+                "invalid channel length {length:?} must not clock its envelope",
+            );
+        }
+    }
+
+    #[test]
     fn sequencer_edges_stop_at_length_expiration_for_all_phase_offsets() {
         fn reference_edges_before_expiration(
             previous_cycles: usize,
