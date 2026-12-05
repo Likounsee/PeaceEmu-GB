@@ -221,7 +221,7 @@ impl Gpu {
             return;
         }
 
-        let tile_base = OVRAM - VRAM_ADDR + 0x20 * (attrs.2.tile() as u32);
+        let tile_base = attrs.tile_base(self.dispcnt.obj_mapping());
         if tile_base < self.vram_obj_tiles_start {
             return;
         }
