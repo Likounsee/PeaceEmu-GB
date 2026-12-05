@@ -138,3 +138,13 @@ PSG envelope and sweep edge counts are now limited to edges that occur before a 
 Implementation commits: [e38603f](https://github.com/Likounsee/PeaceEmu-GB/commit/e38603fe0a2292d47d1b8dbff0c1bc50fb4ac880), [e46b90d](https://github.com/Likounsee/PeaceEmu-GB/commit/e46b90d57536b9c48fda010c7dfd4da32d308aa1), and [5de70ae](https://github.com/Likounsee/PeaceEmu-GB/commit/5de70ae96ee303be3d457d12fc213584fd62d53d). The first regression-test attempt exposed an inactive-channel volume overwrite; the follow-up fix is included in [run 47569754795](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47569754795), which passed workspace and debugger-feature checks/tests on Ubuntu, macOS and Windows.
 
 These are timing corrections around the existing elapsed-cycle model, not a complete explicit eight-step PSG sequencer. Trigger/length ordering at all simultaneous frame-sequencer edges, full FIFO/DMA arbitration, timer conformance, routing/bias accuracy and hardware-ROM validation remain open.
+
+
+## Phase 2 follow-up — noise envelope edge before length expiry — 2026-12-05
+
+Noise-channel envelope clocks are now applied before the length counter disables the channel. The envelope edge count is clipped to the channel's active interval, so an edge that occurs earlier in a large batched interval is not discarded when a later length edge expires the channel. Regression test: `noise_envelope_edge_before_length_expiration_is_not_lost`, which compares a single 400,000-cycle advance against two advances split at the envelope edge.
+
+Implementation: [0193f82](https://github.com/Likounsee/PeaceEmu-GB/commit/0193f82b200d63a16b1d852d00d236547c900450); test: [959c449](https://github.com/Likounsee/PeaceEmu-GB/commit/959c4490f935092a952c73c3b9db11f3a04b2faf). GitHub Actions run [47572684952](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47572684952) passed workspace and debugger-feature checks/tests on Ubuntu, macOS and Windows.
+
+This fixes a batched-update ordering defect in the existing elapsed-cycle model; it does not complete the explicit eight-step sequencer or establish hardware-ROM conformance.
+
