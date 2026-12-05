@@ -225,3 +225,10 @@ The batch-partition differential regression now runs a 500,003-cycle scenario wi
 The first, longer version of this regression exposed a divergence when square-1 sweep overflow disabled the channel inside a large batch: the batched path and fragmented path left different square-1 length values. The test was narrowed to the non-overflowing sweep path rather than masking that unresolved case. Sweep-overflow ordering relative to length clocks across large synchronization batches remains an explicit issue for the sequencer/event-ordering work; do not treat the current regression as covering that edge.
 
 Regression test: `psg_channel_state_is_independent_of_audio_sync_batch_partitioning` in `sound/mod.rs`.
+
+
+## Phase 2 follow-up — square-1 length divider after sweep overflow — 2026-12-06
+
+A differential regression exposed and now fixes a synchronization-partition bug: when square 1 sweep overflow disabled the channel inside a large audio synchronization batch, the code stopped advancing its timed length counter for the remainder of that batch. Fragmented synchronization continued to clock the shared length divider, leaving different saved/runtime channel state. Length advancement is now independent of the channel's active-volume sentinel, so the counter continues to receive frame-sequencer clocks after sweep disables output.
+
+Regression test: `square1_length_clock_continues_after_sweep_overflow_in_large_batches` compares a single 262,144-cycle update with eight 32,768-cycle updates and verifies identical sweep and length state. This addresses the previously documented overflow divergence; full explicit sequencer event ordering and hardware-ROM conformance remain open.

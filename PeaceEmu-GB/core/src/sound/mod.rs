@@ -1235,7 +1235,11 @@ impl SoundController {
                 sqr1_envelope_edges,
             );
         }
-        if self.sqr1_timed && self.sqr1_cur_vol <= 15 {
+        // The length divider continues running after sweep overflow disables
+        // channel 1. Keeping it independent from channel activity makes a large
+        // synchronization batch produce the same counter state as many small
+        // batches, and matches the hardware's shared frame-sequencer clock.
+        if self.sqr1_timed {
             advance_length_counter(&mut self.sqr1_length, length_clock_edges);
             if self.sqr1_length <= 0.0 {
                 self.sqr1_length = 0.0;
@@ -1694,6 +1698,39 @@ mod dma_fifo_trigger_tests {
         assert!(!sound.noise_active);
     }
 
+
+    #[test]
+    fn square1_length_clock_continues_after_sweep_overflow_in_large_batches() {
+        let mut scheduler = Scheduler::new();
+        let mut batched = SoundController::new(&mut scheduler, 32_768.0);
+        let mut fragmented = batched.clone();
+
+        for sound in [&mut batched, &mut fragmented] {
+            sound.mse = true;
+            sound.sqr1_timed = true;
+            sound.sqr1_length = 6.0 / 256.0;
+            sound.sqr1_cur_vol = 8;
+            sound.sqr1_sweep_enabled = true;
+            sound.sqr1_sweep_time = 1;
+            sound.sqr1_sweep_shift = 1;
+            sound.sqr1_sweep_shadow = 2_000;
+            sound.sqr1_rate = 2_000;
+        }
+
+        // Sweep overflows on the first step-2 edge. Length still receives
+        // four shared divider clocks before the end of this interval.
+        batched.advance_channels_by(PSG_LENGTH_CLOCK_PERIOD * 4);
+        for _ in 0..8 {
+            fragmented.advance_channels_by(PSG_FRAME_SEQUENCER_STEP_CYCLES);
+        }
+
+        assert_eq!(batched.sqr1_cur_vol, 16);
+        assert_eq!(fragmented.sqr1_cur_vol, 16);
+        assert_eq!(batched.sqr1_length, 2.0 / 256.0);
+        assert_eq!(batched.sqr1_length, fragmented.sqr1_length);
+        assert_eq!(batched.sqr1_sweep_shadow, fragmented.sqr1_sweep_shadow);
+        assert_eq!(batched.sqr1_rate, fragmented.sqr1_rate);
+    }
 
     #[test]
     fn psg_length_sweep_and_envelope_clocks_share_one_sequencer_epoch() {
