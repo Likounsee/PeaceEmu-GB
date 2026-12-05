@@ -1108,6 +1108,17 @@ impl SoundController {
                 self.clock_noise();
             }
 
+            // Apply envelope edges that occurred before the length counter
+            // expired. The edge count is clipped to the channel's active
+            // interval above, so this must happen before clearing noise_active.
+            if noise_envelope_edges != 0 {
+                self.noise_cur_vol = advance_envelope_volume(
+                    self.noise_cur_vol,
+                    self.noise_step_increase,
+                    noise_envelope_edges,
+                );
+            }
+
             if self.noise_timed {
                 advance_length_counter(&mut self.noise_length, length_clock_edges);
                 if self.noise_length <= 0.0 {
@@ -1115,14 +1126,6 @@ impl SoundController {
                     self.noise_active = false;
                 }
             }
-        }
-
-        if self.noise_active && noise_envelope_edges != 0 {
-            self.noise_cur_vol = advance_envelope_volume(
-                self.noise_cur_vol,
-                self.noise_step_increase,
-                noise_envelope_edges,
-            );
         }
 
         if self.sqr1_sweep_enabled && self.sqr1_sweep_time != 0 && self.sqr1_cur_vol <= 15 {
@@ -2515,6 +2518,27 @@ mod dma_fifo_trigger_tests {
         assert_eq!(batched.sqr1_cur_vol, stepped.sqr1_cur_vol);
         assert_eq!(batched.sqr1_length, 1.0 / 256.0);
         assert_eq!(batched.sqr1_length, stepped.sqr1_length);
+    }
+
+    #[test]
+    fn noise_envelope_edge_before_length_expiration_is_not_lost() {
+        let mut scheduler = Scheduler::new();
+        let mut batched = SoundController::new(&mut scheduler, 32_768.0);
+        batched.mse = true;
+        batched.noise_active = true;
+        batched.noise_timed = true;
+        batched.noise_length = 5.0 / 256.0;
+        batched.noise_cur_vol = 5;
+        batched.noise_step_time = 1;
+        batched.noise_step_increase = true;
+
+        // The envelope edge at cycle 229,376 precedes the fifth length
+        // clock at cycle 327,680, even though both occur in this batch.
+        batched.advance_channels_by(400_000);
+
+        assert_eq!(batched.noise_cur_vol, 6);
+        assert_eq!(batched.noise_length, 0.0);
+        assert!(!batched.noise_active);
     }
 
     #[test]
