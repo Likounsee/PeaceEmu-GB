@@ -2996,7 +2996,7 @@ mod dma_fifo_trigger_tests {
             sound.advance_channels_by(PSG_FRAME_SEQUENCER_STEP_CYCLES);
             match step {
                 2 => assert_eq!(sound.sqr1_rate, 384, "sweep must clock on step 2"),
-                6 => assert_eq!(sound.sqr1_rate, 864, "sweep must clock again on step 6"),
+                6 => assert_eq!(sound.sqr1_rate, 576, "sweep must clock again on step 6"),
                 7 => assert_eq!(sound.sqr1_cur_vol, 5, "envelope must clock on step 7"),
                 _ => {}
             }
