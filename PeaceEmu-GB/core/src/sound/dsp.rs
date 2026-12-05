@@ -232,8 +232,8 @@ mod tests {
 
         assert_eq!(resampler.in_freq, MAX_SAMPLE_RATE);
         assert_eq!(resampler.out_freq, 44_100.0);
-        let expected_phase = MAX_SAMPLE_RATE / 44_100.0 - 1.0;
-        assert!((resampler.phase - expected_phase).abs() < f32::EPSILON);
+        let expected_phase = (MAX_SAMPLE_RATE as f64 / 44_100.0 - 1.0) as f32;
+        assert_eq!(resampler.phase, expected_phase);
         assert!(resampler.phase >= 0.0 && resampler.phase < MAX_SAMPLE_RATE / 44_100.0);
         assert_eq!(resampler.last_in_sample, [0.5, -0.5]);
         assert_eq!(output, vec![[0.0, 0.0]]);
