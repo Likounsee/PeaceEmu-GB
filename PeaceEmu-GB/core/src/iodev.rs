@@ -1958,7 +1958,7 @@ mod haltcnt_tests {
         assert_eq!(io.serial_gpio_output_state(), None);
 
         // SC and SI are outputs; only SI is driven high.
-        io.write_16(0x0134, 0x8064);
+        io.write_16(0x0134, 0x8054);
         assert_eq!(io.serial_gpio_output_state(), Some((0x05, 0x04)));
 
         // Direction changes are reflected immediately and GPIO mode is required.
