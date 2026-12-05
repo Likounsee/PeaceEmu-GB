@@ -1631,6 +1631,42 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn normal_serial_all_clock_rates_complete_on_the_exact_hardware_deadline() {
+        // SIOCNT bit 1 selects 256 kHz (64 cycles/bit) or 2 MHz
+        // (8 cycles/bit); bit 12 selects an 8- or 32-bit transfer.
+        for (control, transfer_cycles) in [
+            (0x4081, 512usize),
+            (0x4083, 64),
+            (0x5081, 2_048),
+            (0x5083, 256),
+        ] {
+            let mut gba = test_gba();
+            gba.sysbus.store_16(0x0400_0128, control, MemoryAccess::NonSeq);
+            assert_eq!(
+                gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0080,
+                0x0080,
+                "transfer should be active for SIOCNT={control:#06x}",
+            );
+
+            gba.scheduler.update(transfer_cycles - 1);
+            assert!(!gba.handle_events());
+            assert_ne!(
+                gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0080,
+                0,
+                "transfer completed before its deadline for SIOCNT={control:#06x}",
+            );
+
+            gba.scheduler.update(1);
+            assert!(!gba.handle_events());
+            assert_eq!(
+                gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0080,
+                0,
+                "transfer did not complete at its deadline for SIOCNT={control:#06x}",
+            );
+        }
+    }
+
+    #[test]
     fn multiplayer_registers_survive_save_state_round_trip() {
         let mut gba = test_gba();
         gba.set_multiplayer_link_status(false, true, None);
