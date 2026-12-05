@@ -517,3 +517,8 @@ Code commits: [398a2fe](https://github.com/Likounsee/PeaceEmu-GB/commit/398a2fec
 - CI run [47527636322](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47527636322) passed workspace check, workspace tests, debugger-feature check and debugger-feature tests on Ubuntu, macOS and Windows. Each platform reported 303 default core tests and 308 debugger-feature core tests passing, with zero failures.
 - A follow-up style-only commit [afe6c17](https://github.com/Likounsee/PeaceEmu-GB/commit/afe6c17c815224f71561913871375d086c88ae11) removed four redundant parentheses around JOYBUS register patterns. It changes no behavior and has not had a separate CI run.
 - Phase 1 remains active; Phase 2 has not started. The unresolved CPU/DMA open-bus hardware rules and bit-level UART/link timing still require authoritative hardware traces or reproducible tests. Overall project estimate remains 15%.
+
+
+## Phase 1 checkpoint — CPU breakpoint save-state policy — 2026-12-05
+
+Clarified that hardware/GDB breakpoints belong to the debugger session rather than the emulated machine. Loading a save state into an existing CPU retains its active breakpoint configuration; constructing a fresh CPU from a save state starts without breakpoints. Removed the misleading TODO that implied they should be serialized and added a regression test for both paths. Commit: [5e1e0d0](https://github.com/Likounsee/PeaceEmu-GB/commit/5e1e0d0d10f832c28240ed8c6b5fff6eec231b61). CI validation is pending. The EEPROM fixture cleanup from [a08d264](https://github.com/Likounsee/PeaceEmu-GB/commit/a08d264aae02a8ec344373aa254dec24c55257dc) is also reflected as resolved in the phase 1 audit. Phase 1 remains active; Phase 2 has not started; overall project estimate remains 15%.
