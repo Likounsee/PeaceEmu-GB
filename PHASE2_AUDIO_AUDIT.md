@@ -70,3 +70,14 @@ For each coherent change batch:
 ## Status
 
 Phase 2 is **in progress**. Direct Sound FIFO/timer/DMA foundations and the existing PSG output path are implemented, but detailed hardware timing, broader DMA arbitration cases, and comprehensive PSG/resampler conformance remain open. The resampler recovery change is committed; its latest cross-platform CI run is still in progress.
+
+
+## Follow-up hardening — December 2026
+
+- PSG noise phase advancement no longer adds the sample's elapsed cycles to the phase before computing elapsed LFSR edges. This had counted the new sample interval twice at a period boundary. The phase is now normalized from the prior phase plus the new interval, and the LFSR advances only for the edges actually crossed.
+- Noise catch-up work is bounded for malformed restored phase state by reducing elapsed LFSR clocks modulo the maximal non-zero polynomial period (15-bit or 7-bit mode).
+- Envelope catch-up uses bounded arithmetic rather than iterating once per elapsed envelope step; sweep arithmetic rejects corrupt shadow frequencies without overflow.
+- Regression tests cover single-edge noise advancement, extreme/corrupt noise phase state, envelope catch-up bounds and sweep counter wraparound.
+- Phase 2's latest automated validation is GitHub Actions run [47549005811](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47549005811), green on Ubuntu, macOS and Windows at commit `f52de4f`. Note that this run includes the noise fix and the preceding audio/SIO changes, but does not include subsequent documentation-only edits.
+
+Phase 2 remains **in progress**. In particular, PSG length clocks still need a hardware-sequencer-focused audit, and FIFO/DMA simultaneous-request arbitration, timer edge ordering, mixer/bias/clipping and resampler conformance still require deeper coverage. Unit-test success must not be presented as cycle-accurate hardware validation.
