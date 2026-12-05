@@ -116,15 +116,17 @@ mod tests {
     }
 
     #[test]
-    fn corrupted_frequency_state_cannot_stall_the_resampler() {
+    fn corrupted_frequency_state_uses_safe_default_and_keeps_resampling() {
         let mut resampler = CosineResampler::new(32_768.0, 44_100.0);
         resampler.in_freq = 0.0;
         let mut output = Vec::new();
 
         resampler.feed(&[1.0, -1.0], &mut output);
 
-        assert!(output.is_empty());
-        assert_eq!(resampler.phase, 0.0);
+        assert_eq!(resampler.in_freq, 32_768.0);
+        assert_eq!(resampler.out_freq, 44_100.0);
+        assert_eq!(output.len(), 2);
+        assert!(resampler.phase.is_finite() && (0.0..1.0).contains(&resampler.phase));
         assert_eq!(resampler.last_in_sample, [1.0, -1.0]);
     }
 
