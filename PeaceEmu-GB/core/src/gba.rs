@@ -1587,6 +1587,37 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn uart_frame_api_uses_configured_parity_and_rational_bit_clock() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x7c00 | 0x0200 | 0x0080, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x00a5, MemoryAccess::NonSeq);
+
+        let frame = gba.take_uart_transmit_frame().expect("UART TX frame should be available");
+        assert_eq!(frame.bit_count(), 11);
+        assert_eq!(frame.bits()[0], false);
+        assert_eq!(frame.bits()[10], true);
+        assert_eq!(UartFrame::decode(frame.bits(), 8, Some(false)), Ok(0xa5));
+        assert_eq!(gba.uart_bit_period_cpu_cycles(), Some((16_777_216, 9_600)));
+        assert!(gba.complete_uart_transmit_byte());
+
+        let received = UartFrame::encode(0x5a, 8, Some(false)).unwrap();
+        assert_eq!(gba.receive_uart_frame(received.bits()), Ok(true));
+        assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0x005a);
+    }
+
+    #[test]
+    fn uart_frame_parity_error_does_not_inject_a_receive_byte() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x7c00 | 0x0200 | 0x0080, MemoryAccess::NonSeq);
+        let frame = UartFrame::encode(0xa5, 8, Some(false)).unwrap();
+        let mut bits = frame.bits().to_vec();
+        bits[9] = !bits[9];
+
+        assert_eq!(gba.receive_uart_frame(&bits), Err(UartFrameError::ParityMismatch));
+        assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0);
+    }
+
+    #[test]
     fn uart_seven_bit_mode_masks_transmit_and_receive_data() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_0128, 0x7c00, MemoryAccess::NonSeq);
