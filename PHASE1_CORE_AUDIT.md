@@ -582,3 +582,12 @@ Regression tests: `uart_frame_transmit_completes_at_scheduled_hardware_deadline`
 **Boundary remains important:** this is scheduler-owned TX completion timing, not a complete electrical UART implementation. The host adapter still owns line transitions and RX bit sampling/framing. Multiplayer clock synchronization and JOYBUS line timing also remain incomplete.
 
 Implementation commits: [8b96722](https://github.com/Likounsee/PeaceEmu-GB/commit/8b96722), [7a4a0bc](https://github.com/Likounsee/PeaceEmu-GB/commit/7a4a0bc2aa73d031ceba1c53be987a2fad81ae29), [cbfce06](https://github.com/Likounsee/PeaceEmu-GB/commit/cbfce06240d4a365140b4d215eebb8aabd498f25), [728a199](https://github.com/Likounsee/PeaceEmu-GB/commit/728a199e31f551f5ecb9f23c2307de063c625cec). GitHub Actions run [47565017346](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47565017346) passed workspace check/tests and debugger-feature check/tests on Ubuntu, macOS and Windows. This is automated validation, not hardware-equivalence certification.
+
+
+## Phase 1 follow-up — scheduler overflow safety — 2026-12-05
+
+Scheduler-relative deadlines, cycle advancement and fast-forward now use saturating arithmetic. A timestamp close to `usize::MAX` can no longer wrap the event queue back to an earlier time or panic during debug execution. Regression test: `scheduler_timestamp_and_deadlines_saturate_instead_of_wrapping`.
+
+GitHub Actions run [47565849556](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47565849556) passed workspace check/tests and debugger-feature check/tests on Ubuntu, macOS and Windows at commit [619aa62](https://github.com/Likounsee/PeaceEmu-GB/commit/619aa620394eee9fe433defd520fcdb62f2da0e5).
+
+This is defensive scheduler hardening, not a resolution of the remaining SIO electrical timing or hardware-backed open-bus findings. UART still delegates line transitions and RX sampling to the host adapter.

@@ -118,3 +118,12 @@ The final mixer-to-host conversion now uses a wider intermediate and explicit si
 These fixes do not complete the PSG frame sequencer. Channel clocks are still derived from elapsed-cycle phase calculations rather than a fully explicit eight-step sequencer state machine. Routing/bias conformance, broader clipping tests, DMA arbitration and hardware-ROM validation remain open.
 
 Implementation commits: [7a4a0bc](https://github.com/Likounsee/PeaceEmu-GB/commit/7a4a0bc2aa73d031ceba1c53be987a2fad81ae29), [728a199](https://github.com/Likounsee/PeaceEmu-GB/commit/728a199e31f551f5ecb9f23c2307de063c625cec). GitHub Actions run [47565017346](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47565017346) passed workspace check/tests and debugger-feature check/tests on Ubuntu, macOS and Windows. This validates automated software behavior only, not cycle-accurate hardware conformance.
+
+
+## Phase 2 follow-up — runtime audio output-rate changes — 2026-12-05
+
+The audio callback now observes `AudioInterface::get_sample_rate()` at each output-sample boundary. When the host device changes its output rate, the cosine resampler updates its output frequency and resets the interpolation phase while retaining the previous input sample as the next interpolation start point. Invalid/non-finite rates preserve the last valid output rate.
+
+Regression test: `output_rate_changes_are_sanitized_and_reset_only_the_old_phase`. Implementation: [0b84660](https://github.com/Likounsee/PeaceEmu-GB/commit/0b846603afc0a06bfeaa4f781b0dff64010be3af), with corrected invalid-rate expectation in [041c5b5](https://github.com/Likounsee/PeaceEmu-GB/commit/041c5b5e47b1358a1eea24bba771ca161f12b636). GitHub Actions run [47565849556](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47565849556) passed workspace check/tests and debugger-feature check/tests on Ubuntu, macOS and Windows, including scheduler hardening commit [619aa62](https://github.com/Likounsee/PeaceEmu-GB/commit/619aa620394eee9fe433defd520fcdb62f2da0e5).
+
+Runtime rate changes are now handled; full resampler conformance, filter quality, routing/bias accuracy and hardware-ROM validation remain open. This CI result is not a claim of cycle-accurate audio.
