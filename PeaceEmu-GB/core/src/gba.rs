@@ -1717,6 +1717,59 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn uart_frame_completion_deadline_survives_save_state_restore() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x7400, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x005a, MemoryAccess::NonSeq);
+        let frame = gba.take_uart_transmit_frame().expect("UART TX frame should start");
+        let duration = (frame.bit_count() as u64 * 16_777_216)
+            / gba.uart_baud_rate().unwrap() as u64;
+        let deadline = gba.scheduler.timestamp() + duration as usize;
+
+        gba.scheduler.update(duration as usize / 2);
+        assert!(!gba.handle_events());
+        let state = gba.save_state().expect("in-flight UART state should encode");
+        gba.restore_state(&state).expect("in-flight UART state should restore");
+
+        let remaining = deadline.saturating_sub(gba.scheduler.timestamp());
+        gba.scheduler.update(remaining);
+        assert!(!gba.handle_events());
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0010, 0);
+    }
+
+    #[test]
+    fn disabling_uart_tx_cancels_its_old_completion_event() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x7400, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x005a, MemoryAccess::NonSeq);
+        let frame = gba.take_uart_transmit_frame().expect("first frame should start");
+        let duration = (frame.bit_count() as u64 * 16_777_216)
+            / gba.uart_baud_rate().unwrap() as u64;
+        let old_deadline = gba.scheduler.timestamp() + duration as usize;
+
+        gba.scheduler.update(duration as usize / 2);
+        assert!(!gba.handle_events());
+
+        // Disable TX, then re-enable it and start a byte through the legacy
+        // host adapter API. The old frame deadline must not complete this byte.
+        gba.sysbus.store_16(0x0400_0128, 0x7000, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7400, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x00a5, MemoryAccess::NonSeq);
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0xa5));
+
+        let until_old_deadline = old_deadline.saturating_sub(gba.scheduler.timestamp());
+        assert!(until_old_deadline > 128);
+        gba.scheduler.update(until_old_deadline - 128);
+        assert!(!gba.handle_events());
+        assert_ne!(
+            gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0010,
+            0,
+            "a stale event must not complete a new byte after TX is re-enabled"
+        );
+        assert!(gba.complete_uart_transmit_byte());
+    }
+
+    #[test]
     fn uart_frame_parity_error_does_not_inject_a_receive_byte() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_0128, 0x7c00 | 0x0200 | 0x0080, MemoryAccess::NonSeq);

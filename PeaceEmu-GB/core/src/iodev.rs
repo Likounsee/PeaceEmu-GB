@@ -551,6 +551,11 @@ impl SerialController {
     fn abort_transfer(&mut self, scheduler: &mut SharedScheduler) {
         scheduler.cancel_pending(EventType::SerialTransferComplete);
         self.transfer_active = false;
+        if self.normal_mode() != 0x3000 || self.control & 0x0400 == 0 {
+            scheduler.cancel_pending(EventType::UartTransmitComplete);
+            self.uart_tx_in_flight = false;
+            self.uart_tx_full = false;
+        }
         // SIOCNT bit 7 is UART data width, not Start/Busy.
         if self.normal_mode() != 0x3000 { self.control &= !0x0080; }
     }
@@ -574,9 +579,16 @@ impl SerialController {
         };
         if self.control & 0x3000 != 0x3000 { self.control |= 0x0004; }
 
-        if previous_mode == 0x3000 && self.control & 0x3000 != 0x3000 {
+        if previous_mode == 0x3000
+            && (self.control & 0x3000 != 0x3000 || self.control & 0x0400 == 0)
+        {
+            // A disabled or mode-switched transmitter cannot leave a stale
+            // completion event that might finish a later UART byte.
+            scheduler.cancel_pending(EventType::UartTransmitComplete);
             self.uart_tx_in_flight = false;
             self.uart_tx_full = false;
+        }
+        if previous_mode == 0x3000 && self.control & 0x3000 != 0x3000 {
             self.uart_rx_ready = false;
         }
 

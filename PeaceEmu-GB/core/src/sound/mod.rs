@@ -637,7 +637,7 @@ impl SoundController {
                     {
                         self.sqr1_cur_vol = 16;
                     }
-                    if self.sqr1_timed && self.sqr1_length <= 0.0 {
+                    if self.sqr1_length <= 0.0 {
                         self.sqr1_length = (64 - self.sqr1_length_reg) as f32 / 256.0;
                         length_reloaded = true;
                     }
@@ -666,7 +666,7 @@ impl SoundController {
                 if value.bit(15) {
                     self.sqr2_phase_cycles = 0;
                     self.sqr2_cur_vol = self.sqr2_initial_vol;
-                    if self.sqr2_timed && self.sqr2_length <= 0.0 {
+                    if self.sqr2_length <= 0.0 {
                         self.sqr2_length = (64 - self.sqr2_length_reg) as f32 / 256.0;
                         length_reloaded = true;
                     }
@@ -703,7 +703,7 @@ impl SoundController {
                 if value.bit(15) {
                     self.wave_phase_cycles = 0;
                     self.wave_active = self.wave_enabled;
-                    if self.wave_timed && self.wave_length <= 0.0 {
+                    if self.wave_length <= 0.0 {
                         self.wave_length = (256 - self.wave_length_reg) as f32 / 256.0;
                         length_reloaded = true;
                     }
@@ -736,7 +736,7 @@ impl SoundController {
                     self.noise_output_high = false;
                     self.noise_cur_vol = self.noise_initial_vol;
                     self.noise_active = true;
-                    if self.noise_timed && self.noise_length <= 0.0 {
+                    if self.noise_length <= 0.0 {
                         self.noise_length = (64 - self.noise_length_reg) as f32 / 256.0;
                         length_reloaded = true;
                     }
@@ -1617,6 +1617,38 @@ mod dma_fifo_trigger_tests {
         sound.sqr2_length = 0.0;
         sound.handle_write(REG_SOUND2CNT_H, (1 << 14) | (1 << 15));
         assert_eq!(sound.sqr2_length, 39.0 / 256.0);
+    }
+
+    #[test]
+    fn psg_trigger_reloads_zero_length_while_length_counting_is_disabled() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+        sound.cycles = 0;
+
+        // Trigger all four channels with length counting disabled. Hardware
+        // reloads a zero counter on trigger independently of the enable bit.
+        sound.handle_write(REG_SOUND1CNT_X, 1 << 15);
+        sound.handle_write(REG_SOUND2CNT_H, 1 << 15);
+        sound.handle_write(REG_SOUND3CNT_L, 1 << 7);
+        sound.handle_write(REG_SOUND3CNT_X, 1 << 15);
+        sound.handle_write(REG_SOUND4CNT_H, 1 << 15);
+
+        assert_eq!(sound.sqr1_length, 64.0 / 256.0);
+        assert_eq!(sound.sqr2_length, 64.0 / 256.0);
+        assert_eq!(sound.wave_length, 256.0 / 256.0);
+        assert_eq!(sound.noise_length, 64.0 / 256.0);
+
+        // Enabling length during a non-length step applies exactly one
+        // extra clock to the already reloaded counters.
+        sound.handle_write(REG_SOUND1CNT_X, 1 << 14);
+        sound.handle_write(REG_SOUND2CNT_H, 1 << 14);
+        sound.handle_write(REG_SOUND3CNT_X, 1 << 14);
+        sound.handle_write(REG_SOUND4CNT_H, 1 << 14);
+        assert_eq!(sound.sqr1_length, 63.0 / 256.0);
+        assert_eq!(sound.sqr2_length, 63.0 / 256.0);
+        assert_eq!(sound.wave_length, 255.0 / 256.0);
+        assert_eq!(sound.noise_length, 63.0 / 256.0);
     }
 
     #[test]
