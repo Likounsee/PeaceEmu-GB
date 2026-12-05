@@ -3076,7 +3076,7 @@ mod dma_fifo_trigger_tests {
 
             sound.handle_write(REG_SOUND1CNT_L, (1 << 4) | 1);
             sound.handle_write(REG_SOUND1CNT_H, (1 << 11) | (8 << 12));
-            sound.handle_write(REG_SOUND1CNT_X, 440 | (1 << 14) | (1 << 15));
+            sound.handle_write(REG_SOUND1CNT_X, 100 | (1 << 14) | (1 << 15));
 
             sound.handle_write(REG_SOUND2CNT_L, (1 << 11) | (9 << 12));
             sound.handle_write(REG_SOUND2CNT_H, 520 | (1 << 14) | (1 << 15));
@@ -3092,7 +3092,7 @@ mod dma_fifo_trigger_tests {
 
         let mut batched = configured_sound();
         let mut fragmented = configured_sound();
-        const TOTAL_CYCLES: usize = 1_000_003;
+        const TOTAL_CYCLES: usize = 500_003;
 
         batched.advance_channels_by(TOTAL_CYCLES);
         let mut remaining = TOTAL_CYCLES;
@@ -3111,6 +3111,7 @@ mod dma_fifo_trigger_tests {
         assert_eq!(batched.noise_phase_cycles, fragmented.noise_phase_cycles);
         assert_eq!(batched.noise_lfsr, fragmented.noise_lfsr);
         assert_eq!(batched.noise_output_high, fragmented.noise_output_high);
+        assert_eq!(batched.sqr1_sweep_shadow, 505, "four non-overflowing sweep clocks must be applied");
         assert_eq!(batched.sqr1_sweep_shadow, fragmented.sqr1_sweep_shadow);
         assert_eq!(batched.sqr1_rate, fragmented.sqr1_rate);
         assert_eq!(batched.sqr1_cur_vol, fragmented.sqr1_cur_vol);
