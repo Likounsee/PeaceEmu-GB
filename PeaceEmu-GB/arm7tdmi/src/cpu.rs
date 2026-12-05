@@ -152,9 +152,12 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
             pipeline: state.pipeline,
             next_fetch_access: state.next_fetch_access,
 
-            breakpoints: Vec::new(), // TODO include breakpoints in saved state
+            // Breakpoints belong to the active debugger/GDB session, not to the
+            // emulated machine state. A newly constructed CPU therefore starts
+            // with no breakpoints after loading a save state.
+            breakpoints: Vec::new(),
 
-            // savestate does not keep debugger related information, so just reinitialize to default
+            // Save states intentionally exclude debugger-only presentation state.
             #[cfg(feature = "debugger")]
             dbg: DebuggerState::default(),
         }
@@ -172,6 +175,8 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
         }
     }
 
+    /// Restores emulated CPU state while retaining debugger-session configuration
+    /// (including hardware breakpoints) on this existing CPU instance.
     pub fn restore_state(&mut self, state: SavedCpuState) {
         self.pc = state.pc;
         self.cpsr = state.cpsr;
@@ -602,6 +607,26 @@ mod instruction_fetch_tests {
         fn store_16(&mut self, _addr: u32, _value: u16, _access: MemoryAccess) {}
         fn store_32(&mut self, _addr: u32, _value: u32, _access: MemoryAccess) {}
         fn idle_cycle(&mut self) {}
+    }
+
+    #[test]
+    fn hardware_breakpoints_are_debugger_session_state_not_save_state() {
+        let bus = Shared::new(crate::SimpleMemory::new(0x100));
+        let mut cpu = Arm7tdmiCore::new(bus);
+        cpu.add_breakpoint(0x0800_1234);
+
+        let state = cpu.save_state();
+        cpu.restore_state(state.clone());
+
+        // Loading into an existing debugger session must not discard its
+        // configured hardware breakpoints.
+        assert_eq!(cpu.breakpoints, vec![0x0800_1234]);
+
+        // Constructing a fresh CPU from a save state starts a fresh debugger
+        // session, so no old GDB breakpoint is implicitly restored.
+        let restored_bus = Shared::new(crate::SimpleMemory::new(0x100));
+        let restored = Arm7tdmiCore::from_saved_state(restored_bus, state);
+        assert!(restored.breakpoints.is_empty());
     }
 
     #[test]
