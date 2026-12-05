@@ -1786,6 +1786,29 @@ mod dma_fifo_trigger_tests {
     }
 
     #[test]
+    fn simultaneous_fifo_a_and_b_overflows_request_both_dma_channels() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        let mut dmac = make_dmac();
+        sound.mse = true;
+
+        dmac.channels[2].dst = REG_FIFO_B;
+        dmac.write_16(2, 10, (1 << 15) | (1 << 9) | (3 << 12), &mut scheduler);
+
+        for _ in 0..17 {
+            sound.dma_sound[0].fifo.write(0x11);
+            sound.dma_sound[1].fifo.write(0x22);
+        }
+
+        sound.handle_timer_overflow(&mut dmac, 0, 1);
+
+        assert_eq!(sound.dma_sound[0].fifo.count(), 16);
+        assert_eq!(sound.dma_sound[1].fifo.count(), 16);
+        assert_eq!(dmac.pending_set, (1 << 1) | (1 << 2));
+        assert_eq!(dmac.highest_priority_pending_channel(), Some(1));
+    }
+
+    #[test]
     fn fifo_dma_trigger_uses_the_fifo_selected_timer() {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);
