@@ -1780,6 +1780,28 @@ mod haltcnt_tests {
     }
 
     #[test]
+    fn joybus_host_adapter_rejects_commands_and_register_access_outside_joybus_mode() {
+        let mut io = test_io_devices();
+
+        // RCNT GPIO mode must not expose the JOYBUS host command adapter.
+        io.write_16(0x0134, 0x8000);
+        assert!(io.joybus_execute_host_command(0xff, [0; 4]).is_none());
+        assert!(!io.joybus_write_transmit_word(0x1234_5678));
+        assert_eq!(io.joybus_read_receive_word(), None);
+
+        // Switching to JOYBUS mode enables the adapter.
+        io.write_16(0x0134, 0xc000);
+        assert!(io.joybus_execute_host_command(0x00, [0; 4]).is_some());
+        assert!(io.joybus_write_transmit_word(0x1234_5678));
+
+        // Leaving JOYBUS mode immediately hides the adapter again.
+        io.write_16(0x0134, 0x0000);
+        assert!(io.joybus_execute_host_command(0x00, [0; 4]).is_none());
+        assert!(!io.joybus_write_transmit_word(0));
+        assert_eq!(io.joybus_read_receive_word(), None);
+    }
+
+    #[test]
     fn joybus_type_status_request_returns_device_type_and_status_without_completion_irq() {
         let mut io = test_io_devices();
         io.write_16(0x0134, 0xc000);
