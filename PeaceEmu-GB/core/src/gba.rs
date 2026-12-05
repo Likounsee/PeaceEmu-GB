@@ -1151,7 +1151,7 @@ impl GameBoyAdvance {
         }
 
         let start_time = self.scheduler.timestamp();
-        let end_time = start_time + cycles_to_run;
+        let end_time = start_time.saturating_add(cycles_to_run);
 
         // Register an event to mark the end of this run
         self.scheduler
