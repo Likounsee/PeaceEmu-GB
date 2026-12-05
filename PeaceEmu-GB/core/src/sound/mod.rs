@@ -858,7 +858,11 @@ impl SoundController {
             && (!self.noise_timed || self.noise_length > 0.0)
         {
             let envelope_period = self.noise_step_time * 262_144;
-            let elapsed_steps = elapsed_clock_edges(previous_cycles, self.cycles_per_sample, envelope_period);
+            let elapsed_steps = elapsed_clock_edges(
+                previous_cycles,
+                self.cycles_per_sample,
+                envelope_period,
+            );
             for _ in 0..elapsed_steps {
                 if self.noise_step_increase {
                     self.noise_cur_vol = (self.noise_cur_vol + 1).min(15);
