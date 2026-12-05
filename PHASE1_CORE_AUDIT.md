@@ -547,3 +547,16 @@ Les modes SIO 8/32 bits, GPIO et les premières couches multiplayer/UART/JOYBUS 
 La Phase 2 audio/timing a commencé en parallèle : les FIFO Direct Sound, leur power-gating, les déclenchements par timers/cascade et leur DMA ont déjà des tests d'intégration sur `main`. Voir `PHASE2_AUDIO_AUDIT.md`.
 
 **Dernier lot audio ajouté après le checkpoint précédent :** le resampler revalide maintenant les fréquences restaurées depuis un save state et réinitialise une phase finie mais hors de son intervalle valide. Une régression couvre les fréquences et phases finies extrêmes. Commits : `a15c532` et `8ff4bdc`. La CI n'a pas encore été confirmée pour ce lot.
+
+
+## Follow-up hardening — December 2026
+
+- Normal serial transfer completion now validates the selected mode before clearing the active/busy state. A stale normal-transfer completion cannot cancel a multiplayer transfer. Regression test: `normal_serial_completion_does_not_clear_multiplayer_transfer`.
+- Externally clocked normal 8/32-bit transfers expose an explicit completion entry point; internal-clock transfers and GPIO/JOYBUS modes reject that path. The normal serial timing tests cover all supported transfer sizes and clock rates at their exact deadlines.
+- UART currently exposes host-adapter boundaries for baud/data/parity configuration, transmit-byte handoff/completion, CTS gating, receive injection, FIFO state and error/IRQ handling. Tests now exercise configuration decoding, TX in-flight serialization, FIFO order, receive overflow and read-to-clear error behavior.
+- Multiplayer link endpoints expose parent/child status, transfer-busy lifecycle and four received data slots; two-endpoint exchange and save-state behavior have regression coverage.
+- GPIO pin direction/latch/input behavior and JOYBUS host-command/register paths have dedicated tests.
+- **Important boundary:** UART is not yet a bit-level electrical/clocked implementation. The host adapter still owns line timing, bit sampling and frame decoding. Multiplayer clock edges and JOYBUS electrical timing likewise remain host-adapter responsibilities. Do not mark SIO complete on the basis of register/API coverage alone.
+- Open-bus CPU store semantics and the unresolved DMA-to-CPU visibility window remain open pending hardware-backed traces; the earlier restrictions in this audit still apply.
+
+Validation: GitHub Actions run [47549005811](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47549005811) passed on Ubuntu, macOS and Windows, including workspace and debugger-feature checks/tests, at commit `f52de4f`. This validates compilation and automated tests, not hardware equivalence.
