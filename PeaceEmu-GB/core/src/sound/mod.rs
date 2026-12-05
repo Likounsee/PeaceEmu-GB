@@ -890,7 +890,7 @@ impl SoundController {
         }
 
         if self.sqr1_sweep_enabled && self.sqr1_sweep_time != 0 && self.sqr1_cur_vol <= 15 {
-            let sweep_period = self.sqr1_sweep_time * 131_072;
+            let sweep_period = self.sqr1_sweep_time.saturating_mul(131_072).max(1);
             let elapsed_steps = elapsed_clock_edges(
                 self.sqr1_sweep_cycles,
                 self.cycles_per_sample,
@@ -1373,6 +1373,27 @@ mod dma_fifo_trigger_tests {
         sound.advance_channels();
         assert_eq!(sound.sqr1_rate, 500);
         assert!(sound.sqr1_sweep_negate_used);
+    }
+
+    #[test]
+    fn square1_sweep_period_does_not_overflow_for_corrupt_restored_state() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.sqr1_cur_vol = 15;
+        sound.sqr1_rate = 800;
+        sound.sqr1_sweep_shadow = 800;
+        sound.sqr1_sweep_time = usize::MAX;
+        sound.sqr1_sweep_shift = 1;
+        sound.sqr1_sweep_enabled = true;
+        sound.sqr1_sweep_cycles = usize::MAX - 100;
+        sound.cycles_per_sample = 200;
+
+        sound.advance_channels();
+
+        assert_eq!(sound.sqr1_sweep_cycles, 99);
+        assert_eq!(sound.sqr1_rate, 800);
+        assert_eq!(sound.sqr1_sweep_shadow, 800);
     }
 
     #[test]
