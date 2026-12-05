@@ -46,6 +46,28 @@ fn elapsed_clock_edges(previous_cycles: usize, elapsed_cycles: usize, period: us
     whole_periods + usize::from(crossed_partial_edge)
 }
 
+/// Count edges for a sequencer clock whose first edge is phase-offset from
+/// cycle zero. The APU frame sequencer clocks sweep on step 2 and envelopes on
+/// step 7; treating both as zero-phase dividers produces the right average
+/// frequency but the wrong hardware-visible edge timing.
+#[inline]
+fn elapsed_clock_edges_at_offset(
+    previous_cycles: usize,
+    elapsed_cycles: usize,
+    period: usize,
+    first_edge_offset: usize,
+) -> usize {
+    let period = period.max(1);
+    let phase = previous_cycles % period;
+    let offset = first_edge_offset % period;
+    let phase_since_edge = if phase >= offset {
+        phase - offset
+    } else {
+        period - (offset - phase)
+    };
+    elapsed_clock_edges(phase_since_edge, elapsed_cycles, period)
+}
+
 #[inline]
 fn advance_phase(previous_phase: usize, elapsed_cycles: usize, period: usize) -> usize {
     let period = period.max(1);
@@ -926,10 +948,11 @@ impl SoundController {
             && (!self.noise_timed || self.noise_length > 0.0)
         {
             let envelope_period = self.noise_step_time.saturating_mul(262_144).max(1);
-            let elapsed_steps = elapsed_clock_edges(
+            let elapsed_steps = elapsed_clock_edges_at_offset(
                 previous_cycles,
                 self.cycles_per_sample,
                 envelope_period,
+                7 * 32_768,
             );
             self.noise_cur_vol = advance_envelope_volume(
                 self.noise_cur_vol,
@@ -943,7 +966,12 @@ impl SoundController {
             // Sweep is one divider of the shared APU frame-sequencer clock.
             // It must not restart its phase when channel 1 is triggered.
             let elapsed_steps =
-                elapsed_clock_edges(previous_cycles, self.cycles_per_sample, sweep_period);
+                elapsed_clock_edges_at_offset(
+                    previous_cycles,
+                    self.cycles_per_sample,
+                    sweep_period,
+                    2 * 32_768,
+                );
             self.sqr1_sweep_cycles =
                 advance_phase(previous_cycles, self.cycles_per_sample, sweep_period);
             for _ in 0..elapsed_steps {
@@ -1435,15 +1463,20 @@ mod dma_fifo_trigger_tests {
         sound.sqr1_sweep_shadow = 400;
         sound.sqr1_sweep_enabled = true;
 
-        // Two 256 Hz length edges equal one 128 Hz sweep edge.
+        // Step 2 clocks both length and sweep; step 4 clocks length only.
         sound.advance_channels();
+        assert_eq!(sound.sqr1_length, 1.0 - 1.0 / 256.0);
+        assert_eq!(sound.sqr1_sweep_shadow, 600);
+        assert_eq!(sound.sqr1_cur_vol, 0);
+
         sound.advance_channels();
         assert_eq!(sound.sqr1_length, 1.0 - 2.0 / 256.0);
         assert_eq!(sound.sqr1_sweep_shadow, 600);
         assert_eq!(sound.sqr1_cur_vol, 0);
 
-        // Two more length edges reach the first 64 Hz envelope edge.
+        // Step 6 clocks length and sweep; step 7 clocks the envelope.
         sound.advance_channels();
+        assert_eq!(sound.sqr1_sweep_shadow, 900);
         sound.advance_channels();
         assert_eq!(sound.sqr1_length, 1.0 - 4.0 / 256.0);
         assert_eq!(sound.sqr1_cur_vol, 1);
@@ -1558,7 +1591,7 @@ mod dma_fifo_trigger_tests {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);
         sound.mse = true;
-        sound.cycles = 131_072 - 50;
+        sound.cycles = 65_536 - 50;
         sound.cycles_per_sample = 100;
         sound.sqr1_cur_vol = 15;
         sound.sqr1_initial_vol = 15;
@@ -1589,13 +1622,13 @@ mod dma_fifo_trigger_tests {
         sound.sqr1_sweep_time = usize::MAX;
         sound.sqr1_sweep_shift = 1;
         sound.sqr1_sweep_enabled = true;
-        sound.sqr1_sweep_cycles = usize::MAX - 100;
-        sound.cycles = usize::MAX - 100;
+        sound.sqr1_sweep_cycles = 65_436;
+        sound.cycles = 65_436;
         sound.cycles_per_sample = 200;
 
         sound.advance_channels();
 
-        assert_eq!(sound.sqr1_sweep_cycles, 100);
+        assert_eq!(sound.sqr1_sweep_cycles, 65_636);
         assert_eq!(sound.sqr1_rate, 1_200);
         assert_eq!(sound.sqr1_sweep_shadow, 1_200);
     }
@@ -1824,10 +1857,10 @@ mod dma_fifo_trigger_tests {
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);
         sound.mse = true;
 
-        // usize::MAX is one cycle before the next 2^18-cycle envelope edge.
-        // Advancing 100 cycles wraps the global counter but crosses that edge.
-        sound.cycles = usize::MAX - 49;
-        sound.cycles_per_sample = 100;
+        // Place the wrapped counter 50 cycles before the step-7 envelope
+        // edge, then advance far enough to cross both that edge and usize wrap.
+        sound.cycles = usize::MAX - 32_817;
+        sound.cycles_per_sample = 32_818;
 
         sound.sqr1_cur_vol = 0;
         sound.sqr1_step_time = 1;
@@ -1844,7 +1877,7 @@ mod dma_fifo_trigger_tests {
 
         sound.advance_channels();
 
-        assert_eq!(sound.cycles, 50);
+        assert_eq!(sound.cycles, 0);
         assert_eq!(sound.sqr1_cur_vol, 1);
         assert_eq!(sound.sqr2_cur_vol, 1);
         assert_eq!(sound.noise_cur_vol, 1);
