@@ -636,3 +636,12 @@ The new scheduler-side tests compare 10,000 mixed 10/11-bit frames at each of th
 Implementation: [1c745f5](https://github.com/Likounsee/PeaceEmu-GB/commit/1c745f544f5e16b132b3fe8067f158ec0da6babf), [6ab35e0](https://github.com/Likounsee/PeaceEmu-GB/commit/6ab35e050eb22df510ca0effd4a8afbb86e1c891), with migration/regression fixture refinement [c137285](https://github.com/Likounsee/PeaceEmu-GB/commit/c137285ecf1ca39e6e32616d62d7c6464e42cc1d). GitHub Actions run [47579148251](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47579148251) passed workspace check/tests and debugger-feature check/tests on Ubuntu, macOS and Windows.
 
 This only corrects the core's scheduled whole-frame completion deadline. It does not move bit-level line generation, electrical transitions or RX sampling into the core; those remain the host adapter's responsibility. UART electrical timing, multiplayer synchronization, JOYBUS line timing and hardware-backed open-bus corner cases remain open.
+
+
+## Phase 1 follow-up — JOYBUS MMIO word-access semantics — 2026-12-06
+
+The CPU-facing JOYBUS MMIO path now distinguishes 32-bit register transactions from two independent 16-bit accesses. A word read from JOY_RECV returns the complete receive word and clears JOYSTAT Send Status Flag (bit 3); halfword reads do not clear it. A word write to JOY_TRANS updates the complete transmit word and sets JOYSTAT Receive Status Flag (bit 1); two halfword writes update the register halves but do not set that flag. Other I/O word writes retain the ordinary two-halfword fallback. The host command 0x14 clears bit 1, while command 0x15 sets bit 3.
+
+Regression tests: `joybus_receive_status_clears_only_on_a_32_bit_receive_register_read` and `joybus_receive_status_flag_requires_a_word_transmit_write`. Hardware semantics were checked against the Nintendo AGB Programming Manual's JOYBUS register description; see the JOYBUS references already listed in the source research. GitHub Actions run [47581959945](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47581959945) passed workspace checks/tests and debugger-feature checks/tests on Ubuntu, Windows and macOS.
+
+This completes the documented access-width behavior for these JOYBUS status flags at the CPU MMIO boundary. It does not implement JOYBUS electrical line signaling, bit framing, open-drain behavior or cycle-accurate command timing; those remain host-adapter responsibilities.

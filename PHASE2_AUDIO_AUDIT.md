@@ -184,3 +184,12 @@ The noise oscillator's delayed catch-up path now applies powers of the 7-bit or 
 Implementation: [96ad8c4](https://github.com/Likounsee/PeaceEmu-GB/commit/96ad8c49b1aca0ff3b0b998821f3a530034d5647); full-period output correction [2a8b4a4](https://github.com/Likounsee/PeaceEmu-GB/commit/2a8b4a44139f276a93c1e40ef20c9566208ad7d2); strengthened reference test [c690686](https://github.com/Likounsee/PeaceEmu-GB/commit/c6906861982545b3264cd73038a66a4139ee8d48). GitHub Actions run [47577634041](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47577634041) passed workspace and debugger-feature checks/tests on Ubuntu, macOS and Windows. No benchmark was run, so no measured speedup is claimed.
 
 The PSG still does not have a dedicated eight-step sequencer state machine. Its length, sweep and envelope events are derived from elapsed global cycles and phase offsets. The remaining work includes explicit sequencer event ordering, full trigger/length-enable interaction coverage, FIFO/DMA simultaneous-request arbitration, timer edge conformance, mixer/routing validation and hardware test-ROM verification.
+
+
+## Phase 2 follow-up — delayed cascaded timer batch with simultaneous FIFO DMA — 2026-12-06
+
+A new integration regression exercises the delayed MMIO synchronization path with two Direct Sound FIFOs using independent timer selections. FIFO A is clocked by Timer 1 in cascade mode; FIFO B remains clocked by Timer 0. Both FIFOs are filled to 17 samples and have independent special-timing DMA channels targeting FIFO A/B. A delayed five-cycle synchronization causes two Timer 0 overflows and two cascaded Timer 1 overflows. The test verifies both timer counters, both FIFO sample counts (15 each), both DMA channels' pending state and both timer IRQ flags.
+
+Regression test: `delayed_timer_batch_cascades_into_both_direct_sound_fifos_and_dma_channels` in `timer.rs`. GitHub Actions run [47581959945](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47581959945) passed workspace checks/tests and debugger-feature checks/tests on Ubuntu, Windows and macOS.
+
+This protects the combined delayed-overflow/cascade/FIFO/DMA path, including simultaneous A/B requests. It does not yet establish complete DMA arbitration timing or hardware-ROM conformance. The explicit eight-step PSG sequencer, full timer edge matrix, mixer/routing validation and hardware test-ROM verification remain open.
