@@ -516,6 +516,25 @@ impl SerialController {
         self.control & 0x4000 != 0
     }
 
+    /// Complete a normal-mode transfer clocked by an external serial peer.
+    /// The host adapter supplies the bits sampled on SI after the final clock
+    /// edge; UART and multiplayer transfers use their dedicated interfaces.
+    pub(crate) fn complete_external_transfer(&mut self, received_data: u32) -> Option<bool> {
+        if !self.transfer_active || self.control & 0x0001 != 0 || self.rcnt & 0x8000 != 0 {
+            return None;
+        }
+
+        match self.control & 0x3000 {
+            0x0000 => self.data8 = received_data as u8,
+            0x1000 => self.data32 = received_data,
+            _ => return None,
+        }
+
+        self.transfer_active = false;
+        self.control &= !0x0080;
+        Some(self.control & 0x4000 != 0)
+    }
+
     /// Move the next UART transmit byte to the host-side line adapter.
     pub(crate) fn uart_take_transmit_byte(&mut self) -> Option<u8> {
         if self.normal_mode() != 0x3000 || self.control & 0x0400 == 0 || self.uart_tx_in_flight { return None; }
