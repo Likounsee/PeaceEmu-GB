@@ -946,7 +946,7 @@ impl SoundController {
 
     /// Advance PSG oscillator phases, length counters, and envelopes by one output sample.
     fn advance_channels(&mut self) {
-        self.advance_channels_by(elapsed_cycles);
+        self.advance_channels_by(self.cycles_per_sample);
     }
 
     /// Synchronize PSG channel state by an exact number of emulated CPU cycles.
