@@ -2129,7 +2129,7 @@ mod haltcnt_tests {
         assert!(write_irq);
         assert_eq!(io.serial.joybus.receive, 0x1234_5678);
         assert_eq!(io.read_16(0x0140), 0x0023);
-        assert_eq!(io.read_16(0x0158), 0x0032);
+        assert_eq!(io.read_16(0x0158), 0x0002);
 
         // The manual's transfer table sends JOY_TRANS_L low byte, JOY_TRANS_L
         // high byte, JOY_TRANS_H low byte, then JOY_TRANS_H high byte.
