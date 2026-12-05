@@ -1489,7 +1489,7 @@ mod dma_fifo_trigger_tests {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);
         sound.mse = true;
-        sound.cycles = 7 * 32_768 - 1;
+        sound.cycles = 7 * 32_768 - 2;
         sound.cycles_per_sample = 1;
 
         sound.sqr1_cur_vol = 4;
