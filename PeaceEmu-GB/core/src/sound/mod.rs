@@ -2376,6 +2376,36 @@ mod dma_fifo_trigger_tests {
     }
 
     #[test]
+    fn direct_sound_fifos_consume_only_on_their_independently_selected_timers() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        let mut dmac = make_dmac();
+        sound.mse = true;
+
+        dmac.channels[2].dst = REG_FIFO_B;
+        dmac.write_16(2, 10, (1 << 15) | (1 << 9) | (3 << 12), &mut scheduler);
+        sound.dma_sound[0].timer_select = 0;
+        sound.dma_sound[1].timer_select = 1;
+
+        for value in 0..17 {
+            sound.dma_sound[0].fifo.write(value);
+            sound.dma_sound[1].fifo.write(value + 32);
+        }
+
+        sound.handle_timer_overflow(&mut dmac, 0, 1);
+        assert_eq!(sound.dma_sound[0].fifo.count(), 16);
+        assert_eq!(sound.dma_sound[1].fifo.count(), 17);
+        assert_eq!(sound.dma_sound[0].value, 0);
+        assert_eq!(sound.dma_sound[1].value, 0);
+
+        sound.handle_timer_overflow(&mut dmac, 1, 1);
+        assert_eq!(sound.dma_sound[0].fifo.count(), 16);
+        assert_eq!(sound.dma_sound[1].fifo.count(), 16);
+        assert_eq!(sound.dma_sound[1].value, 32);
+        assert!(dmac.is_active());
+    }
+
+    #[test]
     fn fifo_dma_trigger_uses_the_fifo_selected_timer() {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);

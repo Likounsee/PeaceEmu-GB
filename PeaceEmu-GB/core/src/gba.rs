@@ -1681,6 +1681,56 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn uart_frame_deadlines_match_fractional_clock_for_all_baud_and_frame_modes() {
+        for baud_code in 0..4u16 {
+            for data_bits_8 in [false, true] {
+                for parity_mode in 0..3u16 {
+                    let mut gba = test_gba();
+                    let parity_bits = match parity_mode {
+                        0 => 0,
+                        1 => 1 << 9,
+                        _ => (1 << 9) | (1 << 3),
+                    };
+                    let control = 0x7400
+                        | baud_code
+                        | if data_bits_8 { 1 << 7 } else { 0 }
+                        | parity_bits;
+                    gba.sysbus.store_16(0x0400_0128, control, MemoryAccess::NonSeq);
+                    gba.sysbus.store_16(0x0400_012a, 0x005a, MemoryAccess::NonSeq);
+
+                    let frame = gba.take_uart_transmit_frame()
+                        .expect("configured UART frame should be available");
+                    let baud = gba.uart_baud_rate().unwrap();
+                    let mut bit_clock = UartBitClock::new(16_777_216, baud).unwrap();
+                    let expected_cycles: usize = (0..frame.bit_count())
+                        .map(|_| bit_clock.next_bit_cycles() as usize)
+                        .sum();
+
+                    // The scheduler fallback must agree with the exact same
+                    // rational accumulator used by a host line adapter.
+                    gba.scheduler.update(expected_cycles.saturating_sub(256));
+                    assert!(!gba.handle_events());
+                    assert_ne!(
+                        gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0010,
+                        0,
+                        "UART must remain busy before the final bit: baud={baud}, bits={}",
+                        frame.bit_count()
+                    );
+
+                    gba.scheduler.update(512);
+                    assert!(!gba.handle_events());
+                    assert_eq!(
+                        gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0010,
+                        0,
+                        "UART must complete at the rational frame deadline: baud={baud}, bits={}",
+                        frame.bit_count()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn host_uart_completion_cancels_the_scheduled_fallback() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_0128, 0x7400, MemoryAccess::NonSeq);
