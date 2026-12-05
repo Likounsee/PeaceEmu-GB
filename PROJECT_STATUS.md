@@ -541,3 +541,12 @@ Code commit: [f7fb566](https://github.com/Likounsee/PeaceEmu-GB/commit/f7fb566b4
 Corrected OBJ tile-base calculation for 8bpp sprites: 2D mapping ignores tile-number bit 0 and aligns the base down to an even tile number, while 1D mapping preserves the supplied 32-byte tile index. Both normal and affine OBJ rendering use the shared calculation. Added a regression test that verifies the different address rules with distinct tile data.
 
 Code commits: [6ec3bc9](https://github.com/Likounsee/PeaceEmu-GB/commit/6ec3bc9c2640c35931dd676050ca8262e7d772df), [ae61128](https://github.com/Likounsee/PeaceEmu-GB/commit/ae6112880e11a2d1499b4e8215a3f65d0f8d9413). CI run [47529690099](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47529690099) is queued/pending. The earlier run [47529673673](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47529673673) was cancelled/superseded before completion, so validation is not claimed yet. Phase 1 remains active; Phase 2 has not started; overall estimate remains 15%.
+
+
+## Phase 1 checkpoint — OBJ scanline rendering budget — 2026-12-05
+
+Added hardware-based OBJ evaluation limits. Each visible scanline has a 1226-cycle OBJ budget normally and 954 cycles when DISPCNT bit 5 disables OBJ processing during H-Blank. Normal sprites cost their horizontal pixel width; affine sprites cost 10 plus twice their horizontal bounding-box width. Affine double-size sprites use the doubled bounding box. Vertically intersecting off-screen objects still consume budget, and once the next OAM entry cannot fit, later entries are not rendered. The calculation is performed in OAM order.
+
+Added regression tests for off-screen sprite budget consumption, both H-Blank modes, budget exhaustion, normal/affine 8bpp tile alignment, and cycle costs matching Nintendo's table. Hardware basis: Nintendo AGB Programming Manual v1.22, §6.3.1, pp.59–60: https://mutantstargoat.com/~nuclear/tmp/gba_prog_manual.pdf#page=59.
+
+Implementation commits: [76173be](https://github.com/Likounsee/PeaceEmu-GB/commit/76173bed98ef23281382e500951b18e72d74ffbb), [4001796](https://github.com/Likounsee/PeaceEmu-GB/commit/4001796887d68b36c6bf0fd2b244a35684800e21), [a7d5881](https://github.com/Likounsee/PeaceEmu-GB/commit/a7d58812e558f5c7fdff5e922e5c1d4597416f2e). CI validation of the combined source is pending. Phase 1 remains active; Phase 2 has not started; overall project estimate remains 15%.
