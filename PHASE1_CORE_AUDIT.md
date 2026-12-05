@@ -483,3 +483,14 @@ UART state-transition hardening — follow-up after the initial green CI:
 - Hardware basis: Nintendo AGB Programming Manual v1.22, UART SIOCNT behavior and send/receive enable restrictions (pp. 145–147): https://mutantstargoat.com/~nuclear/tmp/gba_prog_manual.pdf ; cross-check: https://mgba-emu.github.io/gbatek/ (SIO UART Mode).
 - Code commits: [bbf9554](https://github.com/Likounsee/PeaceEmu-GB/commit/bbf955436d111336a408b758fe732ea504189640), [702c937](https://github.com/Likounsee/PeaceEmu-GB/commit/702c93736546de09776f2f5f1e325e9378541f07), [0864ffb](https://github.com/Likounsee/PeaceEmu-GB/commit/0864ffb5759a7efe2a3499e632ac413b277200f3), [507ed13](https://github.com/Likounsee/PeaceEmu-GB/commit/507ed135bd6626fa6bab8a2fe214f0807a237a2f), [3cd284b](https://github.com/Likounsee/PeaceEmu-GB/commit/3cd284bcd13afeae0867098af33594af518e0d8e).
 - Validation: although the immediate run for commit `3cd284b` failed, the later full three-platform CI run [47443607551](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47443607551) passed on commit `3cc20f7`, which includes this UART follow-up and all intervening code changes. Ubuntu, Windows and macOS completed workspace check, full workspace tests and debugger-feature check successfully. The UART in-flight save-state and mode-transition tests are therefore covered by that later green run.
+
+
+## EEPROM test fixture cleanup — 2026-12-05
+
+The EEPROM tests now use a shared test-only path helper that combines the process ID with an atomic per-process counter and removes any stale path before use. This makes the three persistent-file EEPROM fixtures isolated across repeated and parallel test execution.
+
+The main EEPROM protocol test already used `BackupFile::new(size, None)`, which is an in-memory backing store. Its stale TODO incorrectly suggested that a filesystem-backed initialization API was still required. The fixture now states its actual in-memory behavior and no longer calls the no-op `flush()` method when no file is attached.
+
+Commit: [a08d264](https://github.com/Likounsee/PeaceEmu-GB/commit/a08d264aae02a8ec344373aa254dec24c55257dc). CI run [47527636322](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47527636322) passed workspace check, workspace tests, debugger-feature check and debugger-feature tests on Ubuntu, macOS and Windows; each platform passed 303 default core tests and 308 debugger-feature core tests.
+
+This is test-fixture hardening only. It does not change EEPROM protocol behavior or resolve the remaining hardware-accuracy work in Phase 1.
