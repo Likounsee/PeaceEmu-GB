@@ -1744,8 +1744,11 @@ mod dma_execution_tests {
         gba.sysbus.store_16(0x0400_0128, 0x7400, MemoryAccess::NonSeq);
         gba.sysbus.store_16(0x0400_012a, 0x005a, MemoryAccess::NonSeq);
         let first = gba.take_uart_transmit_frame().expect("first frame should start");
-        let frame_cycles = (first.bit_count() as u64 * 16_777_216)
-            / gba.uart_baud_rate().unwrap() as u64;
+        let mut frame_clock = UartBitClock::new(
+            crate::iodev::GBA_CPU_CLOCK_HZ,
+            gba.uart_baud_rate().unwrap(),
+        ).unwrap();
+        let frame_cycles = frame_clock.next_frame_cycles(first.bit_count() as u32);
         let first_deadline = gba.scheduler.timestamp() + frame_cycles as usize;
 
         gba.scheduler.update(frame_cycles as usize / 2);
@@ -1754,8 +1757,9 @@ mod dma_execution_tests {
 
         // A second frame starts before the first frame's original deadline.
         gba.sysbus.store_16(0x0400_012a, 0x00a5, MemoryAccess::NonSeq);
-        assert!(gba.take_uart_transmit_frame().is_some());
-        let second_deadline = gba.scheduler.timestamp() + frame_cycles as usize;
+        let second = gba.take_uart_transmit_frame().expect("second frame should start");
+        let second_frame_cycles = frame_clock.next_frame_cycles(second.bit_count() as u32);
+        let second_deadline = gba.scheduler.timestamp() + second_frame_cycles as usize;
 
         // The first frame's old deadline must not complete the second frame.
         let until_old_deadline = first_deadline.saturating_sub(gba.scheduler.timestamp());
