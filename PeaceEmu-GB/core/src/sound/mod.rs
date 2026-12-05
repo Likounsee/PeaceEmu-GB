@@ -1117,7 +1117,7 @@ impl SoundController {
             }
         }
 
-        if noise_envelope_edges != 0 {
+        if self.noise_active && noise_envelope_edges != 0 {
             self.noise_cur_vol = advance_envelope_volume(
                 self.noise_cur_vol,
                 self.noise_step_increase,
@@ -1150,7 +1150,7 @@ impl SoundController {
             }
         }
 
-        if sqr1_envelope_edges != 0 {
+        if self.sqr1_cur_vol <= 15 && sqr1_envelope_edges != 0 {
             self.sqr1_cur_vol = advance_envelope_volume(
                 self.sqr1_cur_vol,
                 self.sqr1_step_increase,
@@ -1166,7 +1166,7 @@ impl SoundController {
             }
         }
 
-        if sqr2_envelope_edges != 0 {
+        if self.sqr2_cur_vol <= 15 && sqr2_envelope_edges != 0 {
             self.sqr2_cur_vol = advance_envelope_volume(
                 self.sqr2_cur_vol,
                 self.sqr2_step_increase,
@@ -2498,20 +2498,42 @@ mod dma_fifo_trigger_tests {
         let mut batched = SoundController::new(&mut scheduler, 32_768.0);
         batched.mse = true;
         batched.sqr1_timed = true;
-        batched.sqr1_length = 4.0 / 256.0;
+        batched.sqr1_length = 5.0 / 256.0;
         batched.sqr1_cur_vol = 5;
         batched.sqr1_step_time = 1;
         batched.sqr1_step_increase = true;
 
         let mut stepped = batched.clone();
 
-        // Step 7's envelope edge (cycle 229,376) precedes the length
-        // expiration edge (cycle 262,144), even though both are crossed.
+        // Step 7's envelope edge (cycle 229,376) occurs in this interval,
+        // before the fifth length clock at cycle 327,680.
         batched.advance_channels_by(300_000);
         stepped.advance_channels_by(229_376);
         stepped.advance_channels_by(70_624);
 
         assert_eq!(batched.sqr1_cur_vol, 6);
+        assert_eq!(batched.sqr1_cur_vol, stepped.sqr1_cur_vol);
+        assert_eq!(batched.sqr1_length, 1.0 / 256.0);
+        assert_eq!(batched.sqr1_length, stepped.sqr1_length);
+    }
+
+    #[test]
+    fn envelope_cannot_reactivate_a_channel_after_length_expiration() {
+        let mut scheduler = Scheduler::new();
+        let mut batched = SoundController::new(&mut scheduler, 32_768.0);
+        batched.mse = true;
+        batched.sqr1_timed = true;
+        batched.sqr1_length = 4.0 / 256.0;
+        batched.sqr1_cur_vol = 5;
+        batched.sqr1_step_time = 1;
+        batched.sqr1_step_increase = true;
+
+        let mut stepped = batched.clone();
+        batched.advance_channels_by(300_000);
+        stepped.advance_channels_by(229_376);
+        stepped.advance_channels_by(70_624);
+
+        assert_eq!(batched.sqr1_cur_vol, 16);
         assert_eq!(batched.sqr1_cur_vol, stepped.sqr1_cur_vol);
         assert_eq!(batched.sqr1_length, 0.0);
         assert_eq!(batched.sqr1_length, stepped.sqr1_length);
