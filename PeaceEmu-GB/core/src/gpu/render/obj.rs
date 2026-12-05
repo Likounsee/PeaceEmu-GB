@@ -434,6 +434,41 @@ mod tests {
     }
 
     #[test]
+    fn affine_eight_bpp_obj_tile_number_alignment_depends_on_mapping_mode() {
+        let mut scheduler = Scheduler::new();
+        let mut gpu = Gpu::new(&mut scheduler, Rc::new(Cell::new(Default::default())));
+        gpu.dispcnt.enable_obj = true;
+
+        // Sprite 0: 8x8, affine 8bpp, tile number 1, identity matrix 0.
+        gpu.oam[0..6].copy_from_slice(&[0x00, 0x21, 0x00, 0x00, 0x01, 0x00]);
+        for sprite in 1..128 {
+            let offset = sprite * ATTRS_SIZE as usize;
+            gpu.oam[offset..offset + 2].copy_from_slice(&0x0200u16.to_le_bytes());
+        }
+        // PA, PB, PC and PD for affine matrix 0.
+        for (offset, value) in [(6usize, 0x0100u16), (14, 0), (22, 0), (30, 0x0100)] {
+            gpu.oam[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+        }
+
+        // Distinct colors at tile 0 and tile 1 addresses.
+        gpu.vram[0x1_0000] = 1;
+        gpu.vram[0x1_0020] = 2;
+        for (index, color) in [(1usize, 0x001f_u16), (2usize, 0x03e0_u16)] {
+            let offset = 0x200 + index * 2;
+            gpu.palette_ram[offset..offset + 2].copy_from_slice(&color.to_le_bytes());
+        }
+
+        gpu.dispcnt.obj_character_vram_mapping = false;
+        gpu.render_objs();
+        assert_eq!(gpu.obj_buffer_get(0, 0).color, Rgb15(0x001f));
+
+        gpu.obj_buffer_reset();
+        gpu.dispcnt.obj_character_vram_mapping = true;
+        gpu.render_objs();
+        assert_eq!(gpu.obj_buffer_get(0, 0).color, Rgb15(0x03e0));
+    }
+
+    #[test]
     fn normal_obj_mosaic_repeats_horizontal_and_vertical_source_pixels() {
         let mut scheduler = Scheduler::new();
         let mut gpu = Gpu::new(&mut scheduler, Rc::new(Cell::new(Default::default())));
