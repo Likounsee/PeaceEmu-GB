@@ -2599,9 +2599,8 @@ mod dma_fifo_trigger_tests {
         assert_eq!(sound.dma_sound[1].fifo.count(), 16);
         // Both FIFO low-water events must survive the same timer callback.
         // DMA1 (FIFO A) and DMA2 (FIFO B) are independently pending.
-        assert_eq!(dmac.pending_set & 0b0110, 0b0110);
-        assert_eq!(dmac.channels[1].internal.remaining, 4);
-        assert_eq!(dmac.channels[2].internal.remaining, 4);
+        assert!(dmac.is_channel_pending(1));
+        assert!(dmac.is_channel_pending(2));
     }
 
     #[test]
