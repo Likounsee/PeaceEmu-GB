@@ -27,6 +27,18 @@ fn elapsed_clock_edges(previous_cycles: usize, elapsed_cycles: usize, period: us
     whole_periods + (previous_cycles % period + partial_cycles) / period
 }
 
+/// Apply many envelope clocks in constant time. Envelope volume is bounded to
+/// four bits, so iterating once per elapsed hardware edge is unnecessary and
+/// can become pathological when restoring a malformed save state.
+#[inline]
+fn advance_envelope_volume(current: usize, increase: bool, steps: usize) -> usize {
+    if increase {
+        current.saturating_add(steps).min(15)
+    } else {
+        current.saturating_sub(steps)
+    }
+}
+
 fn default_inactive_volume() -> usize {
     16
 }
@@ -783,7 +795,7 @@ impl SoundController {
             self.sqr1_sweep_negate_used = true;
             frequency.saturating_sub(delta)
         } else {
-            frequency + delta
+            frequency.saturating_add(delta)
         };
 
         (next <= 2047).then_some(next)
@@ -857,19 +869,17 @@ impl SoundController {
             && self.noise_active
             && (!self.noise_timed || self.noise_length > 0.0)
         {
-            let envelope_period = self.noise_step_time * 262_144;
+            let envelope_period = self.noise_step_time.saturating_mul(262_144).max(1);
             let elapsed_steps = elapsed_clock_edges(
                 previous_cycles,
                 self.cycles_per_sample,
                 envelope_period,
             );
-            for _ in 0..elapsed_steps {
-                if self.noise_step_increase {
-                    self.noise_cur_vol = (self.noise_cur_vol + 1).min(15);
-                } else {
-                    self.noise_cur_vol = self.noise_cur_vol.saturating_sub(1);
-                }
-            }
+            self.noise_cur_vol = advance_envelope_volume(
+                self.noise_cur_vol,
+                self.noise_step_increase,
+                elapsed_steps,
+            );
         }
 
         if self.sqr1_sweep_enabled && self.sqr1_sweep_time != 0 && self.sqr1_cur_vol <= 15 {
@@ -883,7 +893,13 @@ impl SoundController {
                 + self.cycles_per_sample % sweep_period)
                 % sweep_period;
             for _ in 0..elapsed_steps {
+                let previous = (self.sqr1_sweep_shadow, self.sqr1_rate);
                 self.clock_square1_sweep();
+                if self.sqr1_cur_vol > 15
+                    || previous == (self.sqr1_sweep_shadow, self.sqr1_rate)
+                {
+                    break;
+                }
             }
         }
 
@@ -900,15 +916,17 @@ impl SoundController {
             && (!self.sqr1_timed || self.sqr1_length > 0.0)
         {
             // The envelope sequencer clocks at 64 Hz on the 16.78 MHz GBA clock.
-            let envelope_period = self.sqr1_step_time * 262_144;
-            let elapsed_steps = elapsed_clock_edges(previous_cycles, self.cycles_per_sample, envelope_period);
-            for _ in 0..elapsed_steps {
-                if self.sqr1_step_increase {
-                    self.sqr1_cur_vol = (self.sqr1_cur_vol + 1).min(15);
-                } else {
-                    self.sqr1_cur_vol = self.sqr1_cur_vol.saturating_sub(1);
-                }
-            }
+            let envelope_period = self.sqr1_step_time.saturating_mul(262_144).max(1);
+            let elapsed_steps = elapsed_clock_edges(
+                previous_cycles,
+                self.cycles_per_sample,
+                envelope_period,
+            );
+            self.sqr1_cur_vol = advance_envelope_volume(
+                self.sqr1_cur_vol,
+                self.sqr1_step_increase,
+                elapsed_steps,
+            );
         }
 
         if self.sqr2_timed && self.sqr2_cur_vol <= 15 {
@@ -923,15 +941,17 @@ impl SoundController {
             && self.sqr2_cur_vol <= 15
             && (!self.sqr2_timed || self.sqr2_length > 0.0)
         {
-            let envelope_period = self.sqr2_step_time * 262_144;
-            let elapsed_steps = elapsed_clock_edges(previous_cycles, self.cycles_per_sample, envelope_period);
-            for _ in 0..elapsed_steps {
-                if self.sqr2_step_increase {
-                    self.sqr2_cur_vol = (self.sqr2_cur_vol + 1).min(15);
-                } else {
-                    self.sqr2_cur_vol = self.sqr2_cur_vol.saturating_sub(1);
-                }
-            }
+            let envelope_period = self.sqr2_step_time.saturating_mul(262_144).max(1);
+            let elapsed_steps = elapsed_clock_edges(
+                previous_cycles,
+                self.cycles_per_sample,
+                envelope_period,
+            );
+            self.sqr2_cur_vol = advance_envelope_volume(
+                self.sqr2_cur_vol,
+                self.sqr2_step_increase,
+                elapsed_steps,
+            );
         }
     }
 
@@ -1436,6 +1456,27 @@ mod dma_fifo_trigger_tests {
         sound.sqr1_cur_vol = 0;
         sound.advance_channels();
         assert_eq!(sound.sqr1_cur_vol, 1);
+    }
+
+    #[test]
+    fn envelope_advance_is_bounded_for_extreme_elapsed_cycle_counts() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.cycles_per_sample = usize::MAX;
+
+        sound.sqr1_cur_vol = 0;
+        sound.sqr1_step_time = 1;
+        sound.sqr1_step_increase = true;
+
+        sound.sqr2_cur_vol = 15;
+        sound.sqr2_step_time = 1;
+        sound.sqr2_step_increase = false;
+
+        sound.advance_channels();
+
+        assert_eq!(sound.sqr1_cur_vol, 15);
+        assert_eq!(sound.sqr2_cur_vol, 0);
     }
 
     #[test]
