@@ -843,9 +843,10 @@ impl GameBoyAdvance {
             }
         };
 
-        // Include start, data, optional parity and stop bit periods. Integer
-        // truncation matches the cumulative floor used by UartBitClock.
-        let frame_cycles = (frame.bit_count() as u64 * crate::iodev::GBA_CPU_CLOCK_HZ as u64) / baud as u64;
+        // Carry the fractional CPU-cycle remainder across frames at the
+        // same baud rate, matching the host adapter's UartBitClock.
+        let frame_cycles = self.io_devs.serial
+            .uart_next_frame_cycles(frame.bit_count() as u32)?;
         self.scheduler.cancel_pending(EventType::UartTransmitComplete);
         self.scheduler.schedule((EventType::UartTransmitComplete, frame_cycles as usize));
         Some(frame)
