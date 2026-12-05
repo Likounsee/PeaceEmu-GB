@@ -1481,6 +1481,22 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn save_state_round_trip_preserves_fractional_uart_frame_phase() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x7400, MemoryAccess::NonSeq);
+        let baud = gba.uart_baud_rate().unwrap();
+        let first = gba.io_devs.serial.uart_next_frame_cycles(11).unwrap();
+
+        let bytes = gba.save_state().expect("state should encode");
+        gba.restore_state(&bytes).expect("state should restore");
+
+        let mut reference = UartBitClock::new(crate::iodev::GBA_CPU_CLOCK_HZ, baud).unwrap();
+        assert_eq!(first, reference.next_frame_cycles(11));
+        let expected_next = reference.next_frame_cycles(10);
+        assert_eq!(gba.io_devs.serial.uart_next_frame_cycles(10), Some(expected_next));
+    }
+
+    #[test]
     fn save_state_v11_migrates_with_default_uart_frame_clock() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_0128, 0x7400, MemoryAccess::NonSeq);
