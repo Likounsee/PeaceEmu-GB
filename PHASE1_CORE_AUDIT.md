@@ -47,8 +47,8 @@ The core remains an internal component developed for PeaceEmu. Its existing Rust
 ### Medium priority
 
 5. ~~Debugger keypad polling is incomplete.~~ **Resolved at the core polling boundary:** `GameBoyAdvance::key_poll` now samples the frontend-updated KEYINPUT state through the same rising-edge checker used by normal emulation, so debugger polling raises an enabled KEYCNT IRQ immediately and does not duplicate it on the next run slice. The frontend remains responsible for supplying key state. A debugger-feature regression test was added. The CI workflow now includes a dedicated `cargo test -p rustboyadvance-core --features debugger` step so this test is executed on all three platforms. CI run [47446990801](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47446990801) passed workspace check, default workspace tests, debugger-feature compilation and debugger-feature core tests on Ubuntu, macOS and Windows. The debugger-feature test run reports **308 core tests passed, 0 failed** on each platform; the new `debugger_key_poll_raises_keypad_irq_once_per_condition_edge` test is present in all three job logs.
-6. **CPU breakpoints are not serialized.** Breakpoint persistence across save-state restore needs a deliberate debugger-state policy.
-7. **EEPROM tests still contain a file-backed test shortcut.** The SPI read/write test initializes bytes by mutating the internal save buffer directly. A dedicated in-memory fixture would make this cleaner and avoid filesystem coupling.
+6. ~~CPU breakpoints are not serialized.~~ **Resolved by explicit policy and regression coverage:** hardware/GDB breakpoints are debugger-session configuration, not emulated machine state, so they are intentionally excluded from save states. Restoring a save state into an existing CPU preserves its current breakpoint configuration; constructing a fresh CPU from a save state starts with no breakpoints. The stale TODO implying that breakpoints should be serialized was removed. Test: `hardware_breakpoints_are_debugger_session_state_not_save_state`.
+7. ~~EEPROM test fixture cleanup.~~ **Resolved:** the EEPROM SPI protocol test seeds the existing in-memory `BackupFile::new(size, None)` backing store directly, with no filesystem dependency. The misleading TODO and no-op flush were removed. The three persistent-file fixtures use unique process/counter-based temporary paths. See the 2026-12-05 EEPROM checkpoint below.
 8. **Hardware-accuracy coverage is incomplete.** DMA, timers, interrupts, audio, PPU and bus behavior still need a broader set of documented hardware tests and legal homebrew/test-ROM fixtures.
 
 ## Validation policy
@@ -494,3 +494,12 @@ The main EEPROM protocol test already used `BackupFile::new(size, None)`, which 
 Commit: [a08d264](https://github.com/Likounsee/PeaceEmu-GB/commit/a08d264aae02a8ec344373aa254dec24c55257dc). CI run [47527636322](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47527636322) passed workspace check, workspace tests, debugger-feature check and debugger-feature tests on Ubuntu, macOS and Windows; each platform passed 303 default core tests and 308 debugger-feature core tests.
 
 This is test-fixture hardening only. It does not change EEPROM protocol behavior or resolve the remaining hardware-accuracy work in Phase 1.
+
+
+## CPU breakpoint save-state policy — 2026-12-05
+
+Hardware breakpoints (including the GDB breakpoint list) are debugger-session configuration, not emulated hardware state. They are intentionally excluded from `SavedCpuState`. The previous `TODO include breakpoints in saved state` was misleading and has been removed. The behavior is now explicit:
+- `restore_state` restores CPU registers/pipeline while retaining breakpoints already configured on the existing CPU/debugger session.
+- `from_saved_state` creates a fresh CPU and initializes its debugger-session breakpoint list as empty.
+
+Regression test: `hardware_breakpoints_are_debugger_session_state_not_save_state`. Code commit: [5e1e0d0](https://github.com/Likounsee/PeaceEmu-GB/commit/5e1e0d0d10f832c28240ed8c6b5fff6eec231b61). This does not serialize debugger presentation state or alter emulated CPU state.
