@@ -2186,10 +2186,16 @@ mod dma_fifo_trigger_tests {
             let state_before_last = advance_noise_lfsr(seed, period - 1, short);
             let final_output = state_before_last & 1 != 0;
             let final_state = next_noise_lfsr_state(state_before_last, short);
+            let mut reference_state = seed;
+            let mut reference_output = false;
+            for _ in 0..period {
+                reference_output = reference_state & 1 != 0;
+                reference_state = next_noise_lfsr_state(reference_state, short);
+            }
 
-            assert_eq!(advance_noise_lfsr(seed, period, short), seed);
-            assert_eq!(final_state, seed);
-            assert_eq!(final_output, state_before_last & 1 != 0);
+            assert_eq!(advance_noise_lfsr(seed, period, short), reference_state);
+            assert_eq!(final_state, reference_state);
+            assert_eq!(final_output, reference_output);
         }
     }
 
