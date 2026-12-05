@@ -34,6 +34,12 @@ fn cosine_interpolation(y1: f32, y2: f32, phase: f32) -> f32 {
 
 impl Resampler for CosineResampler {
     fn feed(&mut self, s: &StereoSample<f32>, output: &mut Vec<StereoSample<f32>>) {
+        // Save states are external input. Revalidate both rates here as well as
+        // in the constructor: a finite but extreme restored rate can otherwise
+        // leave phase outside its valid interval for an effectively unbounded
+        // number of input samples.
+        self.in_freq = sanitize_sample_rate(self.in_freq, 32_768.0);
+        self.out_freq = sanitize_sample_rate(self.out_freq, 44_100.0);
         let phase_step = self.in_freq / self.out_freq;
         // A malformed restored state or an invalid host rate must never turn
         // the resampling loop into a non-terminating loop.
@@ -43,7 +49,10 @@ impl Resampler for CosineResampler {
             return;
         }
 
-        if !self.phase.is_finite() || self.phase < 0.0 {
+        // After each input interval the residual phase is in [0, phase_step).
+        // Reject finite-but-corrupt values too; checking only NaN/negative
+        // values can suppress audio for an arbitrarily long time.
+        if !self.phase.is_finite() || self.phase < 0.0 || self.phase >= phase_step {
             self.phase = 0.0;
         }
         while self.phase < 1.0 {
@@ -117,5 +126,22 @@ mod tests {
         assert!(output.is_empty());
         assert_eq!(resampler.phase, 0.0);
         assert_eq!(resampler.last_in_sample, [1.0, -1.0]);
+    }
+
+    #[test]
+    fn finite_but_corrupt_resampler_state_is_recovered_before_audio_is_suppressed() {
+        let mut resampler = CosineResampler::new(32_768.0, 44_100.0);
+        resampler.in_freq = f32::MAX;
+        resampler.out_freq = 44_100.0;
+        resampler.phase = f32::MAX;
+        let mut output = Vec::new();
+
+        resampler.feed(&[0.5, -0.5], &mut output);
+
+        assert_eq!(resampler.in_freq, MAX_SAMPLE_RATE);
+        assert_eq!(resampler.out_freq, 44_100.0);
+        assert_eq!(resampler.phase, 0.0);
+        assert_eq!(resampler.last_in_sample, [0.5, -0.5]);
+        assert_eq!(output, vec![[0.0, 0.0]]);
     }
 }
