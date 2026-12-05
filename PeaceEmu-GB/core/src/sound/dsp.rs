@@ -135,7 +135,7 @@ mod tests {
         assert!(!resampler.set_output_rate(f32::NAN));
         assert_eq!(resampler.output_rate(), 48_000.0);
 
-        assert!(resampler.set_output_rate(f32::INFINITY));
+        assert!(!resampler.set_output_rate(f32::INFINITY));
         // Invalid changes retain the last known-good output rate.
         assert_eq!(resampler.output_rate(), 48_000.0);
     }
