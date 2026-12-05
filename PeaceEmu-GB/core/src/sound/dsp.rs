@@ -88,7 +88,7 @@ impl Resampler for CosineResampler {
             phase += phase_step;
         }
         self.phase = (phase - 1.0) as f32;
-        self.last_in_sample = *s;
+        self.last_in_sample = current_sample;
     }
 }
 
