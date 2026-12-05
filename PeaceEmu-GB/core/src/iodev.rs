@@ -2655,4 +2655,35 @@ mod uart_frame_clock_tests {
     }
 
 
+    #[test]
+    fn gpio_si_direction_changes_do_not_create_synthetic_falling_edges() {
+        let mut io = test_io_devices();
+        let irq_mask = 1 << Interrupt::SerialCommunication as u16;
+
+        // Start with SI as an input held high, then produce a real falling edge.
+        io.write_16(0x0134, 0x8100);
+        io.set_serial_gpio_inputs(0x0f);
+        io.set_serial_gpio_inputs(0x0b);
+        assert_ne!(io.intc.interrupt_flags.get().value() & irq_mask, 0);
+
+        io.intc.clear(irq_mask);
+        io.set_serial_gpio_inputs(0x0f);
+
+        // Drive SI high as an output. External low levels must not be seen as
+        // pin transitions while the GBA owns the line.
+        io.write_16(0x0134, 0x8144);
+        io.set_serial_gpio_inputs(0x0b);
+        assert_eq!(io.intc.interrupt_flags.get().value() & irq_mask, 0);
+
+        // Releasing SI while the external line is already low is not itself
+        // a falling edge. Only a subsequent high-to-low transition may IRQ.
+        io.write_16(0x0134, 0x8100);
+        assert_eq!(io.intc.interrupt_flags.get().value() & irq_mask, 0);
+        io.set_serial_gpio_inputs(0x0f);
+        assert_eq!(io.intc.interrupt_flags.get().value() & irq_mask, 0);
+        io.set_serial_gpio_inputs(0x0b);
+        assert_ne!(io.intc.interrupt_flags.get().value() & irq_mask, 0);
+    }
+
+
 }

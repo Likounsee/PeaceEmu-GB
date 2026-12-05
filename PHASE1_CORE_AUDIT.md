@@ -661,3 +661,10 @@ This does not implement core-owned UART electrical bit transitions or receive sa
 Added a regression confirming that CTS is treated as an externally driven line rather than persistent GBA state. The current UART line level is intentionally not serialized; restoring the preceding serial-controller save-state layout returns CTS to its disconnected/not-ready default, while the emulated UART configuration remains intact. This prevents a host adapter's transient line state from being silently persisted across save-state restoration.
 
 Regression test: `uart_cts_input_is_external_and_resets_after_save_state_migration` in `iodev.rs`.
+
+
+## Phase 1 follow-up — GPIO SI direction-transition edge regression — 2026-12-06
+
+Added an end-to-end GPIO regression for SI changing between input and output while the external line changes level. It confirms that externally driven transitions are ignored while SI is configured as an output, releasing SI while the external line is already low does not synthesize a falling edge, and a later genuine high-to-low transition raises the serial IRQ when enabled.
+
+Regression test: `gpio_si_direction_changes_do_not_create_synthetic_falling_edges` in `iodev.rs`.
