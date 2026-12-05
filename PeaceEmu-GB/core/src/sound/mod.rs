@@ -1432,14 +1432,14 @@ mod dma_fifo_trigger_tests {
         sound.sqr1_step_increase = true;
         sound.sqr1_sweep_time = 1;
         sound.sqr1_sweep_shift = 1;
-        sound.sqr1_sweep_shadow = 800;
+        sound.sqr1_sweep_shadow = 400;
         sound.sqr1_sweep_enabled = true;
 
         // Two 256 Hz length edges equal one 128 Hz sweep edge.
         sound.advance_channels();
         sound.advance_channels();
         assert_eq!(sound.sqr1_length, 1.0 - 2.0 / 256.0);
-        assert_eq!(sound.sqr1_sweep_shadow, 1_200);
+        assert_eq!(sound.sqr1_sweep_shadow, 600);
         assert_eq!(sound.sqr1_cur_vol, 0);
 
         // Two more length edges reach the first 64 Hz envelope edge.
