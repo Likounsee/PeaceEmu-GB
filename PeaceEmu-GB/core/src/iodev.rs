@@ -365,6 +365,31 @@ pub(crate) struct SerialControllerV10 {
     uart_rx_len: u8,
 }
 
+/// Serialized controller layout immediately before fractional UART frame timing.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct SerialControllerV11 {
+    data32: u32,
+    data8: u8,
+    multi_send: u16,
+    multi_data: [u16; 4],
+    control: u16,
+    rcnt: u16,
+    transfer_active: bool,
+    multiplayer_player_id: Option<u8>,
+    multiplayer_error: bool,
+    uart_tx_data: u8,
+    uart_rx_data: u8,
+    uart_tx_full: bool,
+    uart_tx_in_flight: bool,
+    uart_rx_ready: bool,
+    uart_error: bool,
+    uart_tx_fifo: [u8; 4],
+    uart_tx_len: u8,
+    uart_rx_fifo: [u8; 4],
+    uart_rx_len: u8,
+    joybus: JoyBusController,
+}
+
 impl Default for SerialController {
     fn default() -> Self {
         Self {
@@ -451,6 +476,62 @@ impl SerialController {
             uart_cts_ready: default_uart_cts_ready(),
             gpio_external_inputs: default_gpio_external_inputs(),
             joybus: JoyBusController::default(),
+        }
+    }
+
+    pub(crate) fn to_v11_state(&self) -> SerialControllerV11 {
+        SerialControllerV11 {
+            data32: self.data32,
+            data8: self.data8,
+            multi_send: self.multi_send,
+            multi_data: self.multi_data,
+            control: self.control,
+            rcnt: self.rcnt,
+            transfer_active: self.transfer_active,
+            multiplayer_player_id: self.multiplayer_player_id,
+            multiplayer_error: self.multiplayer_error,
+            uart_tx_data: self.uart_tx_data,
+            uart_rx_data: self.uart_rx_data,
+            uart_tx_full: self.uart_tx_full,
+            uart_tx_in_flight: self.uart_tx_in_flight,
+            uart_rx_ready: self.uart_rx_ready,
+            uart_error: self.uart_error,
+            uart_tx_fifo: self.uart_tx_fifo,
+            uart_tx_len: self.uart_tx_len,
+            uart_rx_fifo: self.uart_rx_fifo,
+            uart_rx_len: self.uart_rx_len,
+            joybus: self.joybus,
+        }
+    }
+
+    pub(crate) fn from_v11_state(previous: SerialControllerV11) -> Self {
+        Self {
+            data32: previous.data32,
+            data8: previous.data8,
+            multi_send: previous.multi_send,
+            multi_data: previous.multi_data,
+            control: previous.control,
+            rcnt: previous.rcnt,
+            transfer_active: previous.transfer_active,
+            multiplayer_si_terminal: default_multiplayer_si_terminal(),
+            multiplayer_sd_terminal: false,
+            multiplayer_player_id: previous.multiplayer_player_id,
+            multiplayer_error: previous.multiplayer_error,
+            uart_tx_data: previous.uart_tx_data,
+            uart_rx_data: previous.uart_rx_data,
+            uart_tx_full: previous.uart_tx_full,
+            uart_tx_in_flight: previous.uart_tx_in_flight,
+            uart_rx_ready: previous.uart_rx_ready,
+            uart_error: previous.uart_error,
+            uart_tx_fifo: previous.uart_tx_fifo,
+            uart_tx_len: previous.uart_tx_len,
+            uart_rx_fifo: previous.uart_rx_fifo,
+            uart_rx_len: previous.uart_rx_len,
+            uart_tx_clock_remainder: 0,
+            uart_tx_clock_baud: 0,
+            uart_cts_ready: default_uart_cts_ready(),
+            gpio_external_inputs: default_gpio_external_inputs(),
+            joybus: previous.joybus,
         }
     }
 
