@@ -513,8 +513,8 @@ mod tests {
         }
 
         // 14 offscreen 64-pixel sprites cost 896 cycles. With H-Blank
-        // reserved, only 954 - 6 = 948 cycles are available, so the next
-        // 64-cycle sprite cannot be evaluated.
+        // reserved, only 954 cycles are available, leaving 58 after those
+        // 14 sprites; the next 64-cycle sprite cannot be evaluated.
         let mut hblank_free_gpu = setup_gpu(14, true);
         hblank_free_gpu.render_objs();
         assert_eq!(
