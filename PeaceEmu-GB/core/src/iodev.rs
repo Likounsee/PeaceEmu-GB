@@ -2086,6 +2086,7 @@ mod haltcnt_tests {
     #[test]
     fn sound_bias_changes_preserve_elapsed_time_across_repeated_rate_changes() {
         let mut io = test_io_devices();
+        io.write_16(0x0084, 0x0080);
         io.scheduler.update(200);
 
         // 32,768 Hz -> 131,072 Hz: the 200 cycles elapsed in the old
