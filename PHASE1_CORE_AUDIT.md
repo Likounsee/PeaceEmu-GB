@@ -619,3 +619,10 @@ JOYCNT's reset-command IRQ enable is bit 6. Only the Device Reset command (0xFF)
 Regression coverage: JOYSTAT flag transitions, JOYCNT bit-6 readback/acknowledgement, reset-only IRQ behavior and ordinary data-command no-IRQ behavior. GitHub Actions run [47576452995](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47576452995) passed workspace and debugger-feature checks/tests on Ubuntu, macOS and Windows.
 
 This remains a decoded host-command interface. JOYBUS electrical line behavior, open-drain signaling, MSB-first bit framing and cycle-accurate command timing are not implemented by this change.
+
+
+## Phase 1 follow-up — UART FIFO save-state hardening — 2026-12-05
+
+UART TX/RX FIFO lengths are now clamped to the physical four-byte FIFO capacity before every UART register read/write and before host TX/RX byte operations. This prevents malformed serialized lengths from becoming out-of-bounds indices or invalid FIFO status. Regression test: `malformed_uart_fifo_lengths_are_clamped_before_access`, including receive-overrun/error and subsequent TX FIFO access. Implementation: [d2dc782](https://github.com/Likounsee/PeaceEmu-GB/commit/d2dc782919303ce3f4a8dd5c370c89e76364da09). GitHub Actions run [47577967563](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47577967563) passed workspace and debugger-feature checks/tests on Ubuntu, macOS and Windows.
+
+This is corrupted-state hardening only. UART bit generation/sampling, multiplayer clock synchronization and JOYBUS electrical timing remain incomplete; host adapters still own line-level transitions and RX sampling.
