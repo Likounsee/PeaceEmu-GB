@@ -329,6 +329,9 @@ pub struct SerialController {
     uart_tx_len: u8,
     uart_rx_fifo: [u8; 4],
     uart_rx_len: u8,
+    // Fractional CPU-cycle remainder carried between scheduled UART frames.
+    uart_tx_clock_remainder: u32,
+    uart_tx_clock_baud: u32,
     #[serde(skip, default = "default_uart_cts_ready")]
     uart_cts_ready: bool,
     // External pin levels are supplied by the host/link endpoint, not hardware state.
@@ -386,6 +389,8 @@ impl Default for SerialController {
             uart_tx_len: 0,
             uart_rx_fifo: [0; 4],
             uart_rx_len: 0,
+            uart_tx_clock_remainder: 0,
+            uart_tx_clock_baud: 0,
             uart_cts_ready: default_uart_cts_ready(),
             gpio_external_inputs: default_gpio_external_inputs(),
             joybus: JoyBusController::default(),
@@ -441,6 +446,8 @@ impl SerialController {
             uart_tx_len: previous.uart_tx_len,
             uart_rx_fifo: previous.uart_rx_fifo,
             uart_rx_len: previous.uart_rx_len,
+            uart_tx_clock_remainder: 0,
+            uart_tx_clock_baud: 0,
             uart_cts_ready: default_uart_cts_ready(),
             gpio_external_inputs: default_gpio_external_inputs(),
             joybus: JoyBusController::default(),
@@ -797,6 +804,22 @@ impl SerialController {
         Some(match self.control & 3 { 0 => 9_600, 1 => 38_400, 2 => 57_600, _ => 115_200 })
     }
 
+    /// Compute the next whole-frame deadline while carrying fractional CPU
+    /// cycles across frames at the same baud rate. This keeps the core's
+    /// scheduler aligned with the host adapter's `UartBitClock`.
+    pub(crate) fn uart_next_frame_cycles(&mut self, bit_count: u32) -> Option<u64> {
+        let baud = self.uart_baud_rate()?;
+        if self.uart_tx_clock_baud != baud {
+            self.uart_tx_clock_baud = baud;
+            self.uart_tx_clock_remainder = 0;
+        }
+        let accumulated = self.uart_tx_clock_remainder as u128
+            + GBA_CPU_CLOCK_HZ as u128 * bit_count as u128;
+        let cycles = accumulated / baud as u128;
+        self.uart_tx_clock_remainder = (accumulated % baud as u128) as u32;
+        Some(cycles as u64)
+    }
+
     pub(crate) fn uart_data_bits(&self) -> Option<u8> {
         (self.normal_mode() == 0x3000).then_some(if self.control & 0x0080 != 0 { 8 } else { 7 })
     }
@@ -952,6 +975,8 @@ impl SerialController {
             uart_tx_len: 0,
             uart_rx_fifo: [0; 4],
             uart_rx_len: 0,
+            uart_tx_clock_remainder: 0,
+            uart_tx_clock_baud: 0,
             uart_cts_ready: default_uart_cts_ready(),
             gpio_external_inputs: default_gpio_external_inputs(),
             joybus: JoyBusController::default(),
@@ -990,6 +1015,8 @@ impl SerialController {
             uart_tx_len: 0,
             uart_rx_fifo: [0; 4],
             uart_rx_len: 0,
+            uart_tx_clock_remainder: 0,
+            uart_tx_clock_baud: 0,
             uart_cts_ready: default_uart_cts_ready(),
             gpio_external_inputs: default_gpio_external_inputs(),
             joybus: JoyBusController::default(),
@@ -2422,5 +2449,47 @@ mod uart_fifo_state_tests {
         // TX FIFO length is normalized before the fixed-size FIFO is read.
         assert_eq!(serial.uart_take_transmit_byte(), Some(0));
         assert_eq!(serial.uart_tx_len, 3);
+    }
+}
+
+
+#[cfg(test)]
+mod uart_frame_clock_tests {
+    use super::{SerialController, UartBitClock, GBA_CPU_CLOCK_HZ};
+
+    #[test]
+    fn scheduled_uart_frame_cycles_preserve_fractional_phase_across_frames() {
+        for baud_code in 0..4u16 {
+            let baud = [9_600, 38_400, 57_600, 115_200][baud_code as usize];
+            let mut serial = SerialController::default();
+            serial.control = 0x3000 | baud_code;
+            let mut reference = UartBitClock::new(GBA_CPU_CLOCK_HZ, baud).unwrap();
+
+            for frame_index in 0..10_000 {
+                let bit_count = if frame_index % 3 == 0 { 10 } else { 11 };
+                let expected = reference.next_frame_cycles(bit_count);
+                assert_eq!(
+                    serial.uart_next_frame_cycles(bit_count),
+                    Some(expected),
+                    "baud={baud}, frame={frame_index}, bits={bit_count}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn scheduled_uart_frame_clock_resets_fraction_when_baud_changes() {
+        let mut serial = SerialController::default();
+        serial.control = 0x3000;
+        let first = serial.uart_next_frame_cycles(10).unwrap();
+        let mut reference = UartBitClock::new(GBA_CPU_CLOCK_HZ, 9_600).unwrap();
+        assert_eq!(first, reference.next_frame_cycles(10));
+
+        serial.control = 0x3001;
+        let changed = serial.uart_next_frame_cycles(10).unwrap();
+        let fresh = UartBitClock::new(GBA_CPU_CLOCK_HZ, 38_400)
+            .unwrap()
+            .next_frame_cycles(10);
+        assert_eq!(changed, fresh);
     }
 }
