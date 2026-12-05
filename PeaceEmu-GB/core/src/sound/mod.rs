@@ -142,6 +142,67 @@ fn advance_phase(previous_phase: usize, elapsed_cycles: usize, period: usize) ->
     }
 }
 
+/// Advance the GBA noise-channel LFSR by one hardware clock.
+#[inline]
+fn next_noise_lfsr_state(state: u16, short: bool) -> u16 {
+    let mut next = state >> 1;
+    if state & 1 != 0 {
+        next ^= if short { 0x0060 } else { 0x6000 };
+    }
+    next
+}
+
+/// Apply a linear LFSR transform represented by the transformed basis vectors.
+#[inline]
+fn apply_noise_lfsr_transform(transform: &[u16; 15], mut state: u16, width: usize) -> u16 {
+    let mut result = 0;
+    while state != 0 {
+        let bit = state.trailing_zeros() as usize;
+        if bit < width {
+            result ^= transform[bit];
+        }
+        state &= state - 1;
+    }
+    result
+}
+
+/// Advance the noise LFSR in O(log clocks) using exponentiation over GF(2).
+///
+/// Large restored cycle deltas can cross millions of noise clocks. Iterating
+/// every edge is unnecessary because the LFSR transition is linear and its
+/// state width is at most 15 bits.
+fn advance_noise_lfsr(mut state: u16, mut clocks: usize, short: bool) -> u16 {
+    let width = if short { 7 } else { 15 };
+    let mask = if short { 0x007f } else { 0x7fff };
+    state &= mask;
+    if state == 0 {
+        state = if short { 0x0040 } else { 0x4000 };
+    }
+
+    let mut power = [0u16; 15];
+    for (bit, value) in power.iter_mut().enumerate().take(width) {
+        *value = next_noise_lfsr_state(1 << bit, short);
+    }
+
+    while clocks != 0 {
+        if clocks & 1 != 0 {
+            state = apply_noise_lfsr_transform(&power, state, width);
+        }
+        clocks >>= 1;
+        if clocks == 0 {
+            break;
+        }
+
+        let mut squared = [0u16; 15];
+        for (bit, value) in squared.iter_mut().enumerate().take(width) {
+            *value = apply_noise_lfsr_transform(&power, power[bit], width);
+        }
+        power = squared;
+    }
+
+    state & mask
+}
+
 /// Apply many envelope clocks in constant time. Envelope volume is bounded to
 /// four bits, so iterating once per elapsed hardware edge is unnecessary and
 /// can become pathological when restoring a malformed save state.
@@ -883,13 +944,8 @@ impl SoundController {
 
     fn clock_noise(&mut self) {
         self.normalize_noise_lfsr();
-
-        let carry = self.noise_lfsr & 1 != 0;
-        self.noise_output_high = carry;
-        self.noise_lfsr >>= 1;
-        if carry {
-            self.noise_lfsr ^= if self.noise_short { 0x0060 } else { 0x6000 };
-        }
+        self.noise_output_high = self.noise_lfsr & 1 != 0;
+        self.noise_lfsr = next_noise_lfsr_state(self.noise_lfsr, self.noise_short);
     }
 
     fn noise_sample(&self) -> i16 {
@@ -1113,7 +1169,16 @@ impl SoundController {
             // Reducing the number of clocks first keeps malformed restored
             // phase values from turning one audio sample into unbounded work.
             let lfsr_period = if self.noise_short { 127 } else { 32_767 };
-            for _ in 0..(elapsed_steps % lfsr_period) {
+            let lfsr_steps = elapsed_steps % lfsr_period;
+            if lfsr_steps != 0 {
+                // Preserve the output bit from the final transition while
+                // jumping over all preceding transitions logarithmically.
+                let state_before_last = advance_noise_lfsr(
+                    self.noise_lfsr,
+                    lfsr_steps - 1,
+                    self.noise_short,
+                );
+                self.noise_lfsr = state_before_last;
                 self.clock_noise();
             }
 
@@ -2076,6 +2141,34 @@ mod dma_fifo_trigger_tests {
 
         assert_eq!(sound.noise_phase_cycles, 0);
         assert_eq!(sound.noise_lfsr, 0x2000);
+    }
+
+    #[test]
+    fn noise_lfsr_jump_matches_iterative_clocks_for_both_register_widths() {
+        for short in [false, true] {
+            let width = if short { 7 } else { 15 };
+            let mask = if short { 0x007f } else { 0x7fff };
+            let seed = if short { 0x0040 } else { 0x4000 };
+            let mut states = vec![seed, 1, 2, mask];
+            for bit in 0..width {
+                states.push(1 << bit);
+            }
+
+            for initial in states {
+                for clocks in [0, 1, 2, 7, 31, 127, 128, 255, 1024, 16_383, 32_766, 32_767, 1_000_000] {
+                    let mut expected = initial & mask;
+                    if expected == 0 { expected = seed; }
+                    for _ in 0..clocks {
+                        expected = next_noise_lfsr_state(expected, short);
+                    }
+                    assert_eq!(
+                        advance_noise_lfsr(initial, clocks, short),
+                        expected,
+                        "short={short}, initial={initial:#06x}, clocks={clocks}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
