@@ -1572,7 +1572,8 @@ mod dma_fifo_trigger_tests {
         sound.noise_short = true;
         sound.noise_phase_cycles = sound.noise_period() - 1;
         sound.cycles_per_sample = 1;
-        sound.noise_lfsr = 0xffff;
+        // Upper corrupt bits are discarded; the valid 7-bit register is zero.
+        sound.noise_lfsr = 0xff80;
 
         sound.advance_channels();
 
