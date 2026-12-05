@@ -1427,6 +1427,24 @@ mod dma_fifo_trigger_tests {
     }
 
     #[test]
+    fn square1_sweep_disables_corrupt_shadow_frequency_without_overflow() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.sqr1_cur_vol = 15;
+        sound.sqr1_rate = 1_800;
+        sound.sqr1_sweep_shadow = usize::MAX;
+        sound.sqr1_sweep_time = 1;
+        sound.sqr1_sweep_shift = 1;
+        sound.sqr1_sweep_enabled = true;
+        sound.cycles_per_sample = 131_072;
+
+        sound.advance_channels();
+
+        assert_eq!(sound.sqr1_cur_vol, 16);
+    }
+
+    #[test]
     fn clearing_a_used_negative_sweep_disables_square1() {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);
