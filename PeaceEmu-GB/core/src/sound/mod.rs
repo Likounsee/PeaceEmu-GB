@@ -2532,13 +2532,20 @@ mod dma_fifo_trigger_tests {
         batched.noise_step_time = 1;
         batched.noise_step_increase = true;
 
+        let mut stepped = batched.clone();
+
         // The envelope edge at cycle 229,376 precedes the fifth length
-        // clock at cycle 327,680, even though both occur in this batch.
+        // clock at cycle 327,680, even though both occur in the large batch.
         batched.advance_channels_by(400_000);
+        stepped.advance_channels_by(229_376);
+        stepped.advance_channels_by(170_624);
 
         assert_eq!(batched.noise_cur_vol, 6);
+        assert_eq!(batched.noise_cur_vol, stepped.noise_cur_vol);
         assert_eq!(batched.noise_length, 0.0);
+        assert_eq!(batched.noise_length, stepped.noise_length);
         assert!(!batched.noise_active);
+        assert!(!stepped.noise_active);
     }
 
     #[test]
