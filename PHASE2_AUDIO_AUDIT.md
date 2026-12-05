@@ -81,3 +81,20 @@ Phase 2 is **in progress**. Direct Sound FIFO/timer/DMA foundations and the exis
 - Phase 2's latest automated validation is GitHub Actions run [47549005811](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47549005811), green on Ubuntu, macOS and Windows at commit `f52de4f`. Note that this run includes the noise fix and the preceding audio/SIO changes, but does not include subsequent documentation-only edits.
 
 Phase 2 remains **in progress**. In particular, PSG length clocks still need a hardware-sequencer-focused audit, and FIFO/DMA simultaneous-request arbitration, timer edge ordering, mixer/bias/clipping and resampler conformance still require deeper coverage. Unit-test success must not be presented as cycle-accurate hardware validation.
+
+
+## Phase 2 follow-up — delayed Direct Sound timer overflows — 2026-12-05
+
+Direct Sound FIFO consumption now accounts for the number of timer overflows delivered in one scheduler callback instead of silently consuming exactly one byte. When sound master is disabled or the overflow count is zero, the FIFO is left untouched and no DMA request is issued. For delayed callbacks, the implementation consumes at most the number of queued samples; if the callback represents more overflows than the FIFO contains, the output is forced to silence for the underflowed interval. The FIFO low-water DMA request is evaluated after consumption.
+
+Regression tests: `zero_timer_overflows_do_not_consume_fifo_or_request_dma`, `delayed_timer_overflows_consume_all_available_fifo_samples`, `delayed_timer_overflow_fifo_underflow_outputs_silence`, and `disabled_sound_master_does_not_consume_direct_sound_fifo_or_request_dma`. The existing timer-selection and simultaneous A/B request tests remain complementary coverage; they do not establish cycle-accurate DMA bus arbitration by themselves.
+
+## Phase 2 follow-up — restored PSG noise-state normalization — 2026-12-05
+
+The noise LFSR is now normalized before processing an active sample, not only when the next LFSR edge occurs. Invalid restored states are masked to the selected 7-bit or 15-bit width, and the all-zero state is reseeded to the corresponding non-zero hardware sequence seed. This prevents a corrupt save state from leaving the channel permanently locked at zero while waiting for an oscillator edge.
+
+Regression tests: `noise_phase_counts_only_newly_elapsed_cycles`, `noise_phase_catch_up_is_bounded_for_corrupt_restored_state`, `recover_invalid_noise_lfsr_states` coverage for long/short mode, and `zero_noise_lfsr_is_recovered_without_waiting_for_a_clock_edge`. The same batch also bounds envelope catch-up and protects sweep/phase arithmetic against malformed restored values.
+
+GitHub Actions run [47553154685](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47553154685) passed workspace check, workspace tests, debugger-feature check and debugger-feature tests on Ubuntu, macOS and Windows, covering commits [6653b02](https://github.com/Likounsee/PeaceEmu-GB/commit/6653b0294bd9d1eaa2c41b1e573447de69a45e89), [ed42d4a](https://github.com/Likounsee/PeaceEmu-GB/commit/ed42d4a25faaeb33e674a326aea25c8fe574649c) and [dae31e0](https://github.com/Likounsee/PeaceEmu-GB/commit/dae31e083ece3172c4c083df93d451eb20b22617).
+
+Phase 2 remains **in progress**. PSG length counters still use sample-time floating-point countdown rather than an explicitly modeled 256 Hz frame-sequencer clock; timer event ordering, DMA arbitration, mixer/bias/clipping and resampler conformance still require deeper hardware-oriented work. Automated CI success is not a hardware-accuracy claim.
