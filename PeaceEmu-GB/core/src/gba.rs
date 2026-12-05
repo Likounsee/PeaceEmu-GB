@@ -1933,6 +1933,49 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn uart_start_and_stop_bit_errors_set_error_without_injecting_data() {
+        for (bit_index, expected_error) in [
+            (0, UartFrameError::StartBitHigh),
+            (9, UartFrameError::StopBitLow),
+        ] {
+            let mut gba = test_gba();
+            // UART RX enabled, 8 data bits, no parity.
+            gba.sysbus.store_16(0x0400_0128, 0x7c00 | 0x0800 | 0x0080, MemoryAccess::NonSeq);
+            let frame = UartFrame::encode(0xa5, 8, None).unwrap();
+            let mut bits = frame.bits().to_vec();
+            bits[bit_index] = !bits[bit_index];
+
+            assert_eq!(gba.receive_uart_frame(&bits), Err(expected_error));
+            assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0);
+            assert_ne!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0040, 0);
+            assert_ne!(
+                gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16),
+                0,
+                "start/stop framing errors must follow the configured serial IRQ path",
+            );
+        }
+    }
+
+    #[test]
+    fn uart_framing_errors_are_ignored_when_receive_is_disabled() {
+        let mut gba = test_gba();
+        // UART mode, 8 data bits, RX disabled.
+        gba.sysbus.store_16(0x0400_0128, 0x7c00 | 0x0080, MemoryAccess::NonSeq);
+        let frame = UartFrame::encode(0xa5, 8, None).unwrap();
+        let mut bits = frame.bits().to_vec();
+        bits[0] = true;
+
+        assert_eq!(gba.receive_uart_frame(&bits), Err(UartFrameError::StartBitHigh));
+        assert_eq!(gba.sysbus.load_16(0x0400_012a, MemoryAccess::NonSeq), 0);
+        assert_eq!(gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0040, 0);
+        assert_eq!(
+            gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16),
+            0,
+            "disabled RX must not latch an error or request an IRQ",
+        );
+    }
+
+    #[test]
     fn uart_frame_parity_error_does_not_inject_a_receive_byte() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_0128, 0x7c00 | 0x0200 | 0x0080, MemoryAccess::NonSeq);

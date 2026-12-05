@@ -1818,6 +1818,28 @@ mod dma_fifo_trigger_tests {
     }
 
     #[test]
+    fn psg_length_counter_clocks_on_even_frame_sequencer_steps_only() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.wave_active = true;
+        sound.wave_timed = true;
+        sound.wave_length = 10.0 / 256.0;
+
+        // The current phase begins at step 0. Advancing one 32,768-cycle
+        // step reaches step 1 (no length clock); the next reaches step 2.
+        for step in 1..=8 {
+            sound.advance_channels_by(PSG_FRAME_SEQUENCER_STEP_CYCLES);
+            let expected_clocks = step / 2;
+            assert_eq!(
+                sound.wave_length,
+                (10 - expected_clocks) as f32 / 256.0,
+                "length counter after frame sequencer step {step}",
+            );
+        }
+    }
+
+    #[test]
     fn psg_length_clock_survives_global_cycle_counter_wraparound() {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);
