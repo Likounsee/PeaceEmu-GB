@@ -1485,7 +1485,7 @@ mod dma_execution_tests {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_0128, 0x7400, MemoryAccess::NonSeq);
         let baud = gba.uart_baud_rate().unwrap();
-        let _ = gba.io_devs.serial.uart_next_frame_cycles(10).unwrap();
+        let _ = gba.io_devs.serial.uart_next_frame_cycles(11).unwrap();
 
         let current = gba.save_state().expect("current state should encode");
         let decoded = decode_save_state(&current).expect("current state should decode");
@@ -1514,7 +1514,7 @@ mod dma_execution_tests {
         let mut fresh_clock = UartBitClock::new(crate::iodev::GBA_CPU_CLOCK_HZ, baud).unwrap();
         let expected = fresh_clock.next_frame_cycles(10);
         let mut continued_clock = UartBitClock::new(crate::iodev::GBA_CPU_CLOCK_HZ, baud).unwrap();
-        let _ = continued_clock.next_frame_cycles(10);
+        let _ = continued_clock.next_frame_cycles(11);
         assert_ne!(continued_clock.next_frame_cycles(10), expected);
         assert_eq!(gba.io_devs.serial.uart_next_frame_cycles(10), Some(expected));
     }
