@@ -1481,6 +1481,45 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn save_state_v11_migrates_with_default_uart_frame_clock() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0128, 0x7400, MemoryAccess::NonSeq);
+        let baud = gba.uart_baud_rate().unwrap();
+        let _ = gba.io_devs.serial.uart_next_frame_cycles(10).unwrap();
+
+        let current = gba.save_state().expect("current state should encode");
+        let decoded = decode_save_state(&current).expect("current state should decode");
+        let previous = SaveStateV11 {
+            scheduler: decoded.scheduler.clone(),
+            io_devs: decoded.io_devs.clone(),
+            cartridge: decoded.cartridge.clone(),
+            ewram: decoded.ewram.clone(),
+            iwram: decoded.iwram.clone(),
+            interrupt_flags: decoded.interrupt_flags,
+            cpu_state: decoded.cpu_state.clone(),
+            backup_save_snapshot: decoded.backup_save_snapshot.clone(),
+            cpu_open_bus_latch: decoded.cpu_open_bus_latch,
+            iwram_open_bus: decoded.iwram_open_bus,
+            dma_bus_values: decoded.dma_bus_values,
+            dma_shared_bus_value: decoded.dma_shared_bus_value,
+            dma_start_pc: decoded.dma_start_pc,
+            extended_waitcnt: decoded.extended_waitcnt,
+            green_swap: decoded.green_swap,
+            serial: decoded.serial.to_v11_state(),
+        };
+        let bytes = bincode::serde::encode_to_vec(&previous, CONFIG)
+            .expect("V11 state should encode");
+        gba.restore_state(&bytes).expect("V11 state should migrate");
+
+        let mut fresh_clock = UartBitClock::new(crate::iodev::GBA_CPU_CLOCK_HZ, baud).unwrap();
+        let expected = fresh_clock.next_frame_cycles(10);
+        let mut continued_clock = UartBitClock::new(crate::iodev::GBA_CPU_CLOCK_HZ, baud).unwrap();
+        let _ = continued_clock.next_frame_cycles(10);
+        assert_ne!(continued_clock.next_frame_cycles(10), expected);
+        assert_eq!(gba.io_devs.serial.uart_next_frame_cycles(10), Some(expected));
+    }
+
+    #[test]
     fn save_state_v10_migrates_with_default_joybus_registers() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_0134, 0xc000, MemoryAccess::NonSeq);
