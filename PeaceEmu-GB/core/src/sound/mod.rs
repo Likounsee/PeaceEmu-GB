@@ -588,7 +588,8 @@ impl SoundController {
                 if value.bit(15) {
                     self.sqr1_phase_cycles = 0;
                     self.sqr1_sweep_shadow = self.sqr1_rate;
-                    self.sqr1_sweep_cycles = 0;
+                    let sweep_period = self.sqr1_sweep_time.saturating_mul(131_072).max(1);
+                    self.sqr1_sweep_cycles = self.cycles % sweep_period;
                     self.sqr1_sweep_negate_used = false;
                     self.sqr1_sweep_enabled = self.sqr1_sweep_time != 0;
                     self.sqr1_cur_vol = self.sqr1_initial_vol;
@@ -939,13 +940,12 @@ impl SoundController {
 
         if self.sqr1_sweep_enabled && self.sqr1_sweep_time != 0 && self.sqr1_cur_vol <= 15 {
             let sweep_period = self.sqr1_sweep_time.saturating_mul(131_072).max(1);
-            let elapsed_steps = elapsed_clock_edges(
-                self.sqr1_sweep_cycles,
-                self.cycles_per_sample,
-                sweep_period,
-            );
+            // Sweep is one divider of the shared APU frame-sequencer clock.
+            // It must not restart its phase when channel 1 is triggered.
+            let elapsed_steps =
+                elapsed_clock_edges(previous_cycles, self.cycles_per_sample, sweep_period);
             self.sqr1_sweep_cycles =
-                advance_phase(self.sqr1_sweep_cycles, self.cycles_per_sample, sweep_period);
+                advance_phase(previous_cycles, self.cycles_per_sample, sweep_period);
             for _ in 0..elapsed_steps {
                 let previous = (self.sqr1_sweep_shadow, self.sqr1_rate);
                 self.clock_square1_sweep();
@@ -1550,6 +1550,32 @@ mod dma_fifo_trigger_tests {
         sound.advance_channels();
         assert_eq!(sound.sqr1_rate, 500);
         assert!(sound.sqr1_sweep_negate_used);
+    }
+
+
+    #[test]
+    fn square1_sweep_uses_shared_sequencer_phase_after_channel_trigger() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.cycles = 131_072 - 50;
+        sound.cycles_per_sample = 100;
+        sound.sqr1_cur_vol = 15;
+        sound.sqr1_initial_vol = 15;
+        sound.sqr1_rate = 800;
+        sound.sqr1_sweep_time = 1;
+        sound.sqr1_sweep_shift = 1;
+        sound.sqr1_sweep_enabled = true;
+
+        // Triggering 50 cycles before the shared sweep edge must not restart
+        // the sequencer: the next 100-cycle sample crosses that edge.
+        sound.handle_write(REG_SOUND1CNT_X, 800 | (1 << 15));
+
+        sound.advance_channels();
+
+        assert_eq!(sound.sqr1_sweep_shadow, 1_200);
+        assert_eq!(sound.sqr1_rate, 1_200);
+        assert_eq!(sound.sqr1_sweep_cycles, 50);
     }
 
     #[test]
