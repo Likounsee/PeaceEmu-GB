@@ -169,3 +169,10 @@ Regression test: `extra_length_clock_disables_channels_when_it_expires_the_count
 GitHub Actions run [47576452995](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47576452995) passed workspace and debugger-feature checks/tests on Ubuntu, macOS and Windows.
 
 This closes one extra-length-clock expiry case, not the full trigger/length ordering matrix. The PSG still derives clocks from elapsed global cycles rather than an explicit serialized eight-step sequencer state. FIFO/DMA arbitration, timer edge ordering, mixer/routing conformance and hardware-ROM validation remain open.
+
+
+## Phase 2 follow-up — logarithmic noise LFSR catch-up — 2026-12-05
+
+Noise oscillator catch-up now advances the 7-bit or 15-bit LFSR with exponentiation of its linear GF(2) transition transform, reducing a large delayed update from O(n) transitions to O(log n) transform steps. The implementation preserves the output bit produced by the final transition even when elapsed clocks cover an exact full LFSR period (the register state itself returns to its starting value).
+
+Regression coverage compares the jump-ahead state with an iterative reference for both register widths and large clock counts, and separately verifies the final output bit across a complete period. Implementation: [96ad8c4](https://github.com/Likounsee/PeaceEmu-GB/commit/96ad8c49b1aca0ff3b0b998821f3a530034d5647), with full-period correction [2a8b4a4](https://github.com/Likounsee/PeaceEmu-GB/commit/2a8b4a44139f276a93c1e40ef20c9566208ad7d2) and regression strengthening [c690686](https://github.com/Likounsee/PeaceEmu-GB/commit/c6906861982545b3264cd73038a66a4139ee8d48). GitHub Actions run [47577634041](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47577634041) passed workspace and debugger-feature checks/tests on Ubuntu, macOS and Windows. No benchmark was run; the complexity reduction is established by the algorithm and reference tests, not by a measured speedup.
