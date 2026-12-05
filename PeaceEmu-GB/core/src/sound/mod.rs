@@ -18,6 +18,20 @@ const DMA_TIMERS: [usize; 2] = [0, 1];
 const DUTY_RATIOS: [f32; 4] = [0.125, 0.25, 0.5, 0.75];
 const PSG_LENGTH_CLOCK_PERIOD: usize = 65_536; // 16,777,216 Hz / 256 Hz
 
+/// Whether the next 32,768-cycle frame-sequencer step clocks length.
+/// Length is clocked on steps 0, 2, 4 and 6; enabling length or triggering
+/// from zero on an intervening step performs the hardware's extra clock.
+#[inline]
+fn length_enable_needs_extra_clock(cycles: usize) -> bool {
+    let next_step = (cycles / 32_768 + 1) & 7;
+    next_step & 1 != 0
+}
+
+#[inline]
+fn clock_length_once(length: &mut f32) {
+    advance_length_counter(length, 1);
+}
+
 #[inline]
 fn advance_length_counter(length: &mut f32, clock_edges: usize) {
     if clock_edges == 0 {
@@ -606,6 +620,7 @@ impl SoundController {
 
             REG_SOUND1CNT_X => {
                 self.sqr1_rate = value.bit_range(0..11) as usize;
+                let length_enable_edge = !self.sqr1_timed && value.bit(14);
                 self.sqr1_timed = value.bit(14);
                 if value.bit(15) {
                     self.sqr1_phase_cycles = 0;
@@ -626,6 +641,14 @@ impl SoundController {
                             (64 - self.sqr1_length_reg) as f32 / 256.0;
                     }
                 }
+                if self.sqr1_timed
+                    && (length_enable_edge || (value.bit(15) && self.sqr1_length > 0.0
+                        && self.sqr1_length <= (64 - self.sqr1_length_reg) as f32 / 256.0
+                        && length_enable_needs_extra_clock(self.cycles)))
+                    && length_enable_needs_extra_clock(self.cycles)
+                {
+                    clock_length_once(&mut self.sqr1_length);
+                }
             }
 
             REG_SOUND2CNT_L => {
@@ -639,6 +662,7 @@ impl SoundController {
 
             REG_SOUND2CNT_H => {
                 self.sqr2_rate = value.bit_range(0..11) as usize;
+                let length_enable_edge = !self.sqr2_timed && value.bit(14);
                 self.sqr2_timed = value.bit(14);
                 if value.bit(15) {
                     self.sqr2_phase_cycles = 0;
@@ -647,6 +671,12 @@ impl SoundController {
                         self.sqr2_length =
                             (64 - self.sqr2_length_reg) as f32 / 256.0;
                     }
+                }
+                if self.sqr2_timed && length_enable_needs_extra_clock(self.cycles)
+                    && (length_enable_edge || (value.bit(15) && self.sqr2_length > 0.0
+                        && self.sqr2_length <= (64 - self.sqr2_length_reg) as f32 / 256.0))
+                {
+                    clock_length_once(&mut self.sqr2_length);
                 }
             }
 
@@ -669,6 +699,7 @@ impl SoundController {
 
             REG_SOUND3CNT_X => {
                 self.wave_rate = value.bit_range(0..11) as usize;
+                let length_enable_edge = !self.wave_timed && value.bit(14);
                 self.wave_timed = value.bit(14);
                 if value.bit(15) {
                     self.wave_phase_cycles = 0;
@@ -677,6 +708,12 @@ impl SoundController {
                         self.wave_length =
                             (256 - self.wave_length_reg) as f32 / 256.0;
                     }
+                }
+                if self.wave_timed && length_enable_needs_extra_clock(self.cycles)
+                    && (length_enable_edge || (value.bit(15) && self.wave_length > 0.0
+                        && self.wave_length <= (256 - self.wave_length_reg) as f32 / 256.0))
+                {
+                    clock_length_once(&mut self.wave_length);
                 }
             }
 
@@ -692,6 +729,7 @@ impl SoundController {
                 self.noise_divisor = value.bit_range(0..3) as usize;
                 self.noise_short = value.bit(3);
                 self.noise_shift = value.bit_range(4..8) as usize;
+                let length_enable_edge = !self.noise_timed && value.bit(14);
                 self.noise_timed = value.bit(14);
                 if value.bit(15) {
                     self.noise_phase_cycles = 0;
@@ -703,6 +741,12 @@ impl SoundController {
                         self.noise_length =
                             (64 - self.noise_length_reg) as f32 / 256.0;
                     }
+                }
+                if self.noise_timed && length_enable_needs_extra_clock(self.cycles)
+                    && (length_enable_edge || (value.bit(15) && self.noise_length > 0.0
+                        && self.noise_length <= (64 - self.noise_length_reg) as f32 / 256.0))
+                {
+                    clock_length_once(&mut self.noise_length);
                 }
             }
 
@@ -1509,6 +1553,14 @@ mod dma_fifo_trigger_tests {
         sound.advance_channels();
         assert_eq!(sound.sqr1_cur_vol, 5);
         assert_eq!(sound.sqr2_cur_vol, 8);
+    }
+
+    #[test]
+    fn length_enable_extra_clock_depends_on_next_frame_sequencer_step() {
+        assert!(length_enable_needs_extra_clock(0)); // next step 1
+        assert!(!length_enable_needs_extra_clock(32_768)); // next step 2
+        assert!(length_enable_needs_extra_clock(65_536)); // next step 3
+        assert!(!length_enable_needs_extra_clock(7 * 32_768)); // wraps to step 0
     }
 
     #[test]
