@@ -1602,6 +1602,52 @@ mod haltcnt_tests {
     }
 
     #[test]
+    fn uart_configuration_reports_baud_width_and_parity() {
+        let mut io = test_io_devices();
+        io.serial.control = 0x3000 | 0x0080 | 0x0200 | 0x0008 | 0x0003;
+
+        assert_eq!(io.serial.uart_baud_rate(), Some(115_200));
+        assert_eq!(io.serial.uart_data_bits(), Some(8));
+        assert_eq!(io.serial.uart_parity(), Some(Some(true)));
+
+        io.serial.control = 0x3000 | 0x0001;
+        assert_eq!(io.serial.uart_baud_rate(), Some(38_400));
+        assert_eq!(io.serial.uart_data_bits(), Some(7));
+        assert_eq!(io.serial.uart_parity(), Some(None));
+    }
+
+    #[test]
+    fn uart_fifo_transmit_requires_completion_before_next_byte() {
+        let mut io = test_io_devices();
+        io.serial.control = 0x3000 | 0x0100 | 0x0400;
+        io.serial.uart_tx_fifo[..2].copy_from_slice(&[0x12, 0x34]);
+        io.serial.uart_tx_len = 2;
+
+        assert_eq!(io.serial.uart_take_transmit_byte(), Some(0x12));
+        assert_eq!(io.serial.uart_take_transmit_byte(), None);
+        assert!(!io.serial.uart_transmit_completed() && io.serial.uart_tx_in_flight == false);
+        assert_eq!(io.serial.uart_take_transmit_byte(), Some(0x34));
+        assert!(io.serial.uart_transmit_completed());
+        assert_eq!(io.serial.uart_tx_len, 0);
+    }
+
+    #[test]
+    fn uart_receive_fifo_reports_overflow_and_preserves_queued_bytes() {
+        let mut io = test_io_devices();
+        io.serial.control = 0x3000 | 0x0100 | 0x0800;
+        for value in 0..4 {
+            io.serial.uart_receive_byte(value, false);
+        }
+
+        assert_eq!(io.serial.uart_rx_len, 4);
+        assert!(!io.serial.uart_receive_byte(0xaa, false));
+        assert!(io.serial.uart_error);
+        assert_eq!(io.serial.read_register(REG_SIODATA8), 0);
+        assert_eq!(io.serial.uart_rx_len, 3);
+        assert_eq!(io.serial.read_register(REG_SIODATA8), 1);
+    }
+
+    #[test]
     fn normal_serial_internal_clock_uses_hardware_transfer_cycles() {
         let mut io = test_io_devices();
         io.write_16(0x0128, 0x4081);
