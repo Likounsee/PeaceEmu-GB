@@ -5118,4 +5118,33 @@ mod dma_execution_tests {
         assert!(!gba.complete_uart_transmit_byte());
     }
 
+    #[test]
+    fn uart_cts_backpressure_preserves_fifo_and_only_gates_new_frames() {
+        let mut gba = test_gba();
+        // Enter UART mode, enable TX and CTS, then enable the four-byte FIFO.
+        gba.sysbus.store_16(0x0400_0128, 0x7404, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7504, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x0011, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x0022, MemoryAccess::NonSeq);
+
+        let irq_mask = 1 << Interrupt::SerialCommunication as u16;
+        assert_eq!(gba.take_uart_transmit_byte(), None, "inactive CTS must hold the FIFO");
+        assert_eq!(gba.interrupt_flags.get().value() & irq_mask, 0);
+
+        gba.set_uart_cts_ready(true);
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0x11));
+
+        // CTS changing during a frame must not cancel the in-flight byte.
+        gba.set_uart_cts_ready(false);
+        assert!(!gba.complete_uart_transmit_byte());
+
+        // The second byte remains queued until CTS is asserted again.
+        assert_eq!(gba.take_uart_transmit_byte(), None);
+        assert_eq!(gba.interrupt_flags.get().value() & irq_mask, 0);
+        gba.set_uart_cts_ready(true);
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0x22));
+        assert_ne!(gba.interrupt_flags.get().value() & irq_mask, 0);
+        assert!(!gba.complete_uart_transmit_byte());
+    }
+
 }
