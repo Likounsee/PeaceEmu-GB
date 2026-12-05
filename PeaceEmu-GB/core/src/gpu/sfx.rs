@@ -252,13 +252,13 @@ impl Gpu {
 
     #[inline]
     fn do_brighten(&self, c: Rgb15) -> Rgb15 {
-        let evy = self.bldy;
+        let evy = self.bldy.min(16);
         c.blend_with(Rgb15::WHITE, 16 - evy, evy)
     }
 
     #[inline]
     fn do_darken(&self, c: Rgb15) -> Rgb15 {
-        let evy = self.bldy;
+        let evy = self.bldy.min(16);
         c.blend_with(Rgb15::BLACK, 16 - evy, evy)
     }
 }
@@ -289,6 +289,25 @@ mod tests {
         gpu.bldalpha.evb = 31;
         let result = gpu.do_alpha(Rgb15::BLACK, Rgb15::from_rgb(0, 16, 0));
         assert_eq!(result, Rgb15::from_rgb(0, 16, 0));
+    }
+
+    #[test]
+    fn brightness_coefficients_above_sixteen_are_clamped_for_both_effects() {
+        let mut scheduler = Scheduler::new();
+        let mut gpu = Gpu::new(&mut scheduler, Rc::new(Cell::new(Default::default())));
+        let source = Rgb15::from_rgb(7, 15, 23);
+
+        gpu.bldy = 16;
+        let full_brighten = gpu.do_brighten(source);
+        let full_darken = gpu.do_darken(source);
+        assert_eq!(full_brighten, Rgb15::WHITE);
+        assert_eq!(full_darken, Rgb15::BLACK);
+
+        for evy in 17..=31 {
+            gpu.bldy = evy;
+            assert_eq!(gpu.do_brighten(source), full_brighten, "EVY={evy}");
+            assert_eq!(gpu.do_darken(source), full_darken, "EVY={evy}");
+        }
     }
 
     #[test]
