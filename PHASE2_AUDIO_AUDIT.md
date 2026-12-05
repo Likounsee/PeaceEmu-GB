@@ -202,3 +202,10 @@ A combined eight-step regression now exercises the shared PSG timing schedule ra
 Regression test: `psg_shared_frame_sequencer_orders_length_sweep_and_envelope_edges` in `sound/mod.rs`.
 
 This strengthens coverage of the existing elapsed-cycle/phase-offset model; it does not introduce a dedicated serialized eight-step sequencer state machine. Save-state compatibility remains a constraint on that future architectural change.
+
+
+## Phase 2 follow-up — trigger/length-enable edge coverage across all PSG channels — 2026-12-06
+
+Added paired regressions for square 1, square 2, wave and noise channels. The first verifies that triggering with length enabled while the next sequencer step is not a length step applies exactly one extra decrement to every channel. The second verifies that the same writes do not apply that extra decrement when the next sequencer step itself clocks length. This closes a channel-coverage gap in the previous square-1-only trigger edge test; it does not claim full hardware-ROM conformance.
+
+Regression tests: `all_psg_channels_apply_trigger_length_extra_clock_consistently` and `all_psg_channels_skip_extra_length_clock_before_length_step` in `sound/mod.rs`.

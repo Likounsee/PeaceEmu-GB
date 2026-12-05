@@ -3009,4 +3009,62 @@ mod dma_fifo_trigger_tests {
         );
     }
 
+    #[test]
+    fn all_psg_channels_apply_trigger_length_extra_clock_consistently() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+
+        // At cycle zero, the next frame-sequencer step is step 1, which
+        // does not clock length. Triggering with length enabled therefore
+        // applies exactly one immediate extra length clock.
+        sound.handle_write(REG_SOUND1CNT_H, 44);
+        sound.handle_write(REG_SOUND1CNT_X, (1 << 14) | (1 << 15));
+
+        sound.handle_write(REG_SOUND2CNT_L, 44);
+        sound.handle_write(REG_SOUND2CNT_H, (1 << 14) | (1 << 15));
+
+        sound.handle_write(REG_SOUND3CNT_L, 1 << 7);
+        sound.handle_write(REG_SOUND3CNT_H, 236);
+        sound.handle_write(REG_SOUND3CNT_X, (1 << 14) | (1 << 15));
+
+        sound.handle_write(REG_SOUND4CNT_L, 44);
+        sound.handle_write(REG_SOUND4CNT_H, (1 << 14) | (1 << 15));
+
+        let expected = 19.0 / 256.0;
+        assert_eq!(sound.sqr1_length, expected, "square 1");
+        assert_eq!(sound.sqr2_length, expected, "square 2");
+        assert_eq!(sound.wave_length, expected, "wave");
+        assert_eq!(sound.noise_length, expected, "noise");
+        assert!(sound.wave_active);
+        assert!(sound.noise_active);
+    }
+
+    #[test]
+    fn all_psg_channels_skip_extra_length_clock_before_length_step() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+        sound.cycles = PSG_FRAME_SEQUENCER_STEP_CYCLES;
+
+        sound.handle_write(REG_SOUND1CNT_H, 44);
+        sound.handle_write(REG_SOUND1CNT_X, (1 << 14) | (1 << 15));
+
+        sound.handle_write(REG_SOUND2CNT_L, 44);
+        sound.handle_write(REG_SOUND2CNT_H, (1 << 14) | (1 << 15));
+
+        sound.handle_write(REG_SOUND3CNT_L, 1 << 7);
+        sound.handle_write(REG_SOUND3CNT_H, 236);
+        sound.handle_write(REG_SOUND3CNT_X, (1 << 14) | (1 << 15));
+
+        sound.handle_write(REG_SOUND4CNT_L, 44);
+        sound.handle_write(REG_SOUND4CNT_H, (1 << 14) | (1 << 15));
+
+        let expected = 20.0 / 256.0;
+        assert_eq!(sound.sqr1_length, expected, "square 1");
+        assert_eq!(sound.sqr2_length, expected, "square 2");
+        assert_eq!(sound.wave_length, expected, "wave");
+        assert_eq!(sound.noise_length, expected, "noise");
+    }
+
 }
