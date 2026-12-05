@@ -351,7 +351,8 @@ impl Gpu {
     pub(in super::super) fn render_objs(&mut self) {
         // Nintendo's AGB programming manual specifies 308 horizontal dots of
         // OBJ processing time normally, reduced to 240 when DISPCNT bit 5
-        // reserves H-Blank. Six cycles are consumed before OBJ evaluation.
+        // disables OBJ evaluation during H-Blank. Six cycles are consumed
+        // before OBJ evaluation.
         let mut remaining_cycles = if self.dispcnt.hblank_interval_free {
             240 * 4 - 6
         } else {
@@ -475,6 +476,24 @@ mod tests {
         gpu.dispcnt.obj_character_vram_mapping = true;
         gpu.render_objs();
         assert_eq!(gpu.obj_buffer_get(0, 0).color, Rgb15(0x03e0));
+    }
+
+    #[test]
+    fn obj_rendering_cycles_match_nintendo_hardware_cost_table() {
+        let make_attrs = |attr0: u16, size: u16| {
+            ObjAttrs(
+                Attribute0(attr0),
+                Attribute1(size << 14),
+                Attribute2(0),
+            )
+        };
+
+        assert_eq!(make_attrs(0, 0).rendering_cycles(), Some(8));
+        assert_eq!(make_attrs(0x0100, 0).rendering_cycles(), Some(26));
+        assert_eq!(make_attrs(0, 3).rendering_cycles(), Some(64));
+        assert_eq!(make_attrs(0x0100, 3).rendering_cycles(), Some(138));
+        assert_eq!(make_attrs(0x0300, 3).rendering_cycles(), Some(266));
+        assert_eq!(make_attrs(0x0200, 3).rendering_cycles(), None);
     }
 
     #[test]
