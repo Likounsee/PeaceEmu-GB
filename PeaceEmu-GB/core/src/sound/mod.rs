@@ -848,14 +848,9 @@ impl SoundController {
         }
 
         if self.noise_active {
-            self.noise_phase_cycles =
-                self.noise_phase_cycles.wrapping_add(self.cycles_per_sample);
             let period = self.noise_period().max(1);
-            let elapsed_steps = elapsed_clock_edges(
-                self.noise_phase_cycles,
-                self.cycles_per_sample,
-                period,
-            );
+            let elapsed_steps =
+                elapsed_clock_edges(self.noise_phase_cycles, self.cycles_per_sample, period);
             self.noise_phase_cycles = (self.noise_phase_cycles % period
                 + self.cycles_per_sample % period)
                 % period;
@@ -1486,6 +1481,25 @@ mod dma_fifo_trigger_tests {
         sound.sqr1_cur_vol = 0;
         sound.advance_channels();
         assert_eq!(sound.sqr1_cur_vol, 1);
+    }
+
+    #[test]
+    fn noise_phase_counts_only_newly_elapsed_cycles() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.noise_active = true;
+        sound.noise_short = false;
+        sound.noise_divisor = 0;
+        sound.noise_shift = 0;
+        sound.noise_phase_cycles = 31;
+        sound.cycles_per_sample = 1;
+        sound.noise_lfsr = 0x4000;
+
+        sound.advance_channels();
+
+        assert_eq!(sound.noise_phase_cycles, 0);
+        assert_eq!(sound.noise_lfsr, 0x6000);
     }
 
     #[test]
