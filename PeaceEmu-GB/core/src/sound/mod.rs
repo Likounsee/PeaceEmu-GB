@@ -999,10 +999,11 @@ impl SoundController {
         {
             // The envelope sequencer clocks at 64 Hz on the 16.78 MHz GBA clock.
             let envelope_period = self.sqr1_step_time.saturating_mul(262_144).max(1);
-            let elapsed_steps = elapsed_clock_edges(
+            let elapsed_steps = elapsed_clock_edges_at_offset(
                 previous_cycles,
                 self.cycles_per_sample,
                 envelope_period,
+                7 * 32_768,
             );
             self.sqr1_cur_vol = advance_envelope_volume(
                 self.sqr1_cur_vol,
@@ -1024,10 +1025,11 @@ impl SoundController {
             && (!self.sqr2_timed || self.sqr2_length > 0.0)
         {
             let envelope_period = self.sqr2_step_time.saturating_mul(262_144).max(1);
-            let elapsed_steps = elapsed_clock_edges(
+            let elapsed_steps = elapsed_clock_edges_at_offset(
                 previous_cycles,
                 self.cycles_per_sample,
                 envelope_period,
+                7 * 32_768,
             );
             self.sqr2_cur_vol = advance_envelope_volume(
                 self.sqr2_cur_vol,
@@ -1480,6 +1482,33 @@ mod dma_fifo_trigger_tests {
         sound.advance_channels();
         assert_eq!(sound.sqr1_length, 1.0 - 4.0 / 256.0);
         assert_eq!(sound.sqr1_cur_vol, 1);
+    }
+
+    #[test]
+    fn square_channel_envelopes_clock_on_frame_sequencer_step_seven() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.cycles = 7 * 32_768 - 1;
+        sound.cycles_per_sample = 1;
+
+        sound.sqr1_cur_vol = 4;
+        sound.sqr1_step_time = 1;
+        sound.sqr1_step_increase = true;
+        sound.sqr2_cur_vol = 9;
+        sound.sqr2_step_time = 1;
+        sound.sqr2_step_increase = false;
+
+        // The envelope must not clock one cycle before sequencer step 7.
+        sound.advance_channels();
+        assert_eq!(sound.sqr1_cur_vol, 4);
+        assert_eq!(sound.sqr2_cur_vol, 9);
+
+        // Both square channels clock at the shared step-7 edge.
+        sound.cycles_per_sample = 1;
+        sound.advance_channels();
+        assert_eq!(sound.sqr1_cur_vol, 5);
+        assert_eq!(sound.sqr2_cur_vol, 8);
     }
 
     #[test]
