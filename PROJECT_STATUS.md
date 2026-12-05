@@ -534,3 +534,10 @@ Completed the debugger register-name TODO: all ARM registers now accept their nu
 Fixed a PPU arithmetic edge case in both brightness increase and decrease: BLDY's 5-bit EVY field is clamped to the hardware maximum of 16 before interpolation, preventing values 17..=31 from underflowing the complementary coefficient. Added a regression test covering every out-of-range value for both effects.
 
 Code commit: [f7fb566](https://github.com/Likounsee/PeaceEmu-GB/commit/f7fb566b43dee5fcb6c60c868c8f696f9f125645). CI run [47529265541](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47529265541) passed workspace check, full workspace tests, debugger-feature check and debugger-feature tests on Ubuntu, Windows and macOS. Phase 1 remains active; Phase 2 has not started. The overall estimate remains 15% because this is one targeted PPU correction, not broad ROM compatibility evidence.
+
+
+## Phase 1 checkpoint — OBJ 8bpp tile-number alignment — 2026-12-05
+
+Corrected OBJ tile-base calculation for 8bpp sprites: 2D mapping ignores tile-number bit 0 and aligns the base down to an even tile number, while 1D mapping preserves the supplied 32-byte tile index. Both normal and affine OBJ rendering use the shared calculation. Added a regression test that verifies the different address rules with distinct tile data.
+
+Code commits: [6ec3bc9](https://github.com/Likounsee/PeaceEmu-GB/commit/6ec3bc9c2640c35931dd676050ca8262e7d772df), [ae61128](https://github.com/Likounsee/PeaceEmu-GB/commit/ae6112880e11a2d1499b4e8215a3f65d0f8d9413). CI run [47529690099](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47529690099) is queued/pending. The earlier run [47529673673](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47529673673) was cancelled/superseded before completion, so validation is not claimed yet. Phase 1 remains active; Phase 2 has not started; overall estimate remains 15%.
