@@ -127,3 +127,14 @@ The audio callback now observes `AudioInterface::get_sample_rate()` at each outp
 Regression test: `output_rate_changes_are_sanitized_and_reset_only_the_old_phase`. Implementation: [0b84660](https://github.com/Likounsee/PeaceEmu-GB/commit/0b846603afc0a06bfeaa4f781b0dff64010be3af), with corrected invalid-rate expectation in [041c5b5](https://github.com/Likounsee/PeaceEmu-GB/commit/041c5b5e47b1358a1eea24bba771ca161f12b636). GitHub Actions run [47565849556](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47565849556) passed workspace check/tests and debugger-feature check/tests on Ubuntu, macOS and Windows, including scheduler hardening commit [619aa62](https://github.com/Likounsee/PeaceEmu-GB/commit/619aa620394eee9fe433defd520fcdb62f2da0e5).
 
 Runtime rate changes are now handled; full resampler conformance, filter quality, routing/bias accuracy and hardware-ROM validation remain open. This CI result is not a claim of cycle-accurate audio.
+
+
+## Phase 2 follow-up — SOUNDBIAS phase preservation and channel expiry ordering — 2026-12-05
+
+Changing SOUNDBIAS resolution now commits the portion of the current sample interval that elapsed at the previous sample period before rescheduling the next APU sample. Repeated rate changes within one interval advance only the cycles elapsed since the previous change; no new serialized runtime field is introduced. Regression coverage: `sound_bias_changes_preserve_elapsed_time_across_repeated_rate_changes` and `sound_bias_write_reschedules_the_next_audio_sample`.
+
+PSG envelope and sweep edge counts are now limited to edges that occur before a length-enabled channel expires. This prevents a large batched sample interval from discarding an envelope edge that happened before the expiration edge. Envelope processing also cannot overwrite the inactive-volume sentinel after a length clock has stopped the channel. Regression coverage: `envelope_edges_before_length_expiration_are_preserved_in_large_batches` and `envelope_cannot_reactivate_a_channel_after_length_expiration`.
+
+Implementation commits: [e38603f](https://github.com/Likounsee/PeaceEmu-GB/commit/e38603fe0a2292d47d1b8dbff0c1bc50fb4ac880), [e46b90d](https://github.com/Likounsee/PeaceEmu-GB/commit/e46b90d57536b9c48fda010c7dfd4da32d308aa1), and [5de70ae](https://github.com/Likounsee/PeaceEmu-GB/commit/5de70ae96ee303be3d457d12fc213584fd62d53d). The first regression-test attempt exposed an inactive-channel volume overwrite; the follow-up fix is included in [run 47569754795](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47569754795), which passed workspace and debugger-feature checks/tests on Ubuntu, macOS and Windows.
+
+These are timing corrections around the existing elapsed-cycle model, not a complete explicit eight-step PSG sequencer. Trigger/length ordering at all simultaneous frame-sequencer edges, full FIFO/DMA arbitration, timer conformance, routing/bias accuracy and hardware-ROM validation remain open.

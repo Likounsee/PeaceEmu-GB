@@ -591,3 +591,14 @@ Scheduler-relative deadlines, cycle advancement and fast-forward now use saturat
 GitHub Actions run [47565849556](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47565849556) passed workspace check/tests and debugger-feature check/tests on Ubuntu, macOS and Windows at commit [619aa62](https://github.com/Likounsee/PeaceEmu-GB/commit/619aa620394eee9fe433defd520fcdb62f2da0e5).
 
 This is defensive scheduler hardening, not a resolution of the remaining SIO electrical timing or hardware-backed open-bus findings. UART still delegates line transitions and RX sampling to the host adapter.
+
+
+## Phase 1 follow-up — UART fractional timing coverage — 2026-12-05
+
+The host-facing UART frame path now exposes the exact CPU-cycle/baud ratio and a drift-free `UartBitClock` with restorable fractional remainder. Core-side transmit completion is scheduled for the full start/data/parity/stop frame duration, with early host completion cancelling the fallback deadline. The regression matrix covers every supported baud rate, 7/8-bit data widths and parity/frame modes, plus save-state restoration of an in-flight completion deadline.
+
+Regression coverage: `uart_bit_clock_distributes_fractional_cycles_without_long_term_drift`, `uart_bit_clock_restores_fractional_phase_exactly`, `uart_frame_deadlines_match_fractional_clock_for_all_baud_and_frame_modes`, and `uart_frame_completion_deadline_survives_save_state_restore`.
+
+GitHub Actions run [47568496707](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47568496707) passed workspace and debugger-feature checks/tests on Ubuntu, macOS and Windows. The later audio regression run [47569754795](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47569754795) also passed all three platforms.
+
+This remains a framed host-adapter boundary, not a complete core-owned UART line engine: bit transitions and RX sampling are still supplied by the host. Multiplayer clock synchronization, JOYBUS electrical timing and hardware-backed open-bus corner cases remain open.
