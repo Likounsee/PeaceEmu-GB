@@ -1765,6 +1765,60 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn multiplayer_four_console_transfer_populates_all_player_slots() {
+        let mut consoles = [test_gba(), test_gba(), test_gba(), test_gba()];
+        let sent = [0x1111, 0x2222, 0x3333, 0x4444];
+
+        for (index, console) in consoles.iter_mut().enumerate() {
+            console.set_multiplayer_link_status(index != 0, true, None);
+            console.sysbus.store_16(0x0400_0128, 0x6000, MemoryAccess::NonSeq);
+            console.sysbus.store_16(
+                0x0400_012a,
+                sent[index],
+                MemoryAccess::NonSeq,
+            );
+        }
+
+        consoles[0]
+            .sysbus
+            .store_16(0x0400_0128, 0x6080, MemoryAccess::NonSeq);
+        assert!(consoles[0].multiplayer_transfer_active());
+        for console in consoles.iter_mut().skip(1) {
+            assert!(console.begin_multiplayer_transfer_from_link());
+            assert!(console.multiplayer_transfer_active());
+        }
+
+        for (player_id, console) in consoles.iter_mut().enumerate() {
+            let mut received = [u16::MAX; 4];
+            for (slot, value) in received.iter_mut().enumerate() {
+                if slot != player_id {
+                    *value = sent[slot];
+                }
+            }
+            assert!(console.complete_multiplayer_transfer(
+                received,
+                player_id as u8,
+                false,
+            ));
+        }
+
+        for console in &mut consoles {
+            for (slot, expected) in sent.iter().copied().enumerate() {
+                let address = 0x0400_0120 + slot as u32 * 2;
+                assert_eq!(
+                    console.sysbus.load_16(address, MemoryAccess::NonSeq),
+                    expected
+                );
+            }
+            assert_ne!(
+                console.interrupt_flags.get().value()
+                    & (1 << Interrupt::SerialCommunication as u16),
+                0
+            );
+        }
+    }
+
+    #[test]
     fn multiplayer_link_endpoint_completes_transfer_and_raises_irq() {
         let mut gba = test_gba();
         gba.set_multiplayer_link_status(false, true, None);
