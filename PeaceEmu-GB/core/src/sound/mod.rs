@@ -1416,6 +1416,39 @@ mod dma_fifo_trigger_tests {
         assert!(!sound.noise_active);
     }
 
+
+    #[test]
+    fn psg_length_sweep_and_envelope_clocks_share_one_sequencer_epoch() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.cycles_per_sample = PSG_LENGTH_CLOCK_PERIOD;
+
+        sound.sqr1_timed = true;
+        sound.sqr1_length = 1.0;
+        sound.sqr1_cur_vol = 0;
+        sound.sqr1_initial_vol = 0;
+        sound.sqr1_step_time = 1;
+        sound.sqr1_step_increase = true;
+        sound.sqr1_sweep_time = 1;
+        sound.sqr1_sweep_shift = 1;
+        sound.sqr1_sweep_shadow = 800;
+        sound.sqr1_sweep_enabled = true;
+
+        // Two 256 Hz length edges equal one 128 Hz sweep edge.
+        sound.advance_channels();
+        sound.advance_channels();
+        assert_eq!(sound.sqr1_length, 1.0 - 2.0 / 256.0);
+        assert_eq!(sound.sqr1_sweep_shadow, 1_200);
+        assert_eq!(sound.sqr1_cur_vol, 0);
+
+        // Two more length edges reach the first 64 Hz envelope edge.
+        sound.advance_channels();
+        sound.advance_channels();
+        assert_eq!(sound.sqr1_length, 1.0 - 4.0 / 256.0);
+        assert_eq!(sound.sqr1_cur_vol, 1);
+    }
+
     #[test]
     fn psg_length_clock_survives_global_cycle_counter_wraparound() {
         let mut scheduler = Scheduler::new();
