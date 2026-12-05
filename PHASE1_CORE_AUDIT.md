@@ -519,3 +519,14 @@ The OBJ renderer used the raw 10-bit tile number as a 32-byte VRAM offset in bot
 Hardware references: [GBATEK — OBJ Tile Number and Character Mapping](https://mgba-emu.github.io/gbatek/#lcd-obj-vram-character-tile-mapping), [Tonc — Sprite tile numbering](https://www.coranac.com/files/tonc.pdf#page=68). The Tonc note is important here: odd 8bpp indices can be meaningful in 1D mapping because the base is still addressed in 32-byte units; the even alignment rule is specific to 2D mapping.
 
 Code commits: [6ec3bc9](https://github.com/Likounsee/PeaceEmu-GB/commit/6ec3bc9c2640c35931dd676050ca8262e7d772df), [ae61128](https://github.com/Likounsee/PeaceEmu-GB/commit/ae6112880e11a2d1499b4e8215a3f65d0f8d9413). CI run [47529690099](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47529690099) is queued/pending; this change is not yet considered validated. The earlier run [47529673673](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47529673673) was superseded/cancelled before completing the matrix.
+
+
+## OBJ scanline rendering cycle budget — 2026-12-05
+
+The OBJ renderer previously attempted to draw every vertically intersecting OAM entry, without modeling the GBA's finite per-scanline OBJ rendering budget. It now evaluates eligible objects in OAM order and stops when the remaining budget cannot cover the next object. The budget is `308 * 4 - 6 = 1226` cycles normally, or `240 * 4 - 6 = 954` when DISPCNT bit 5 disables OBJ processing during H-Blank. Normal OBJ cost is its horizontal size in pixels; affine OBJ cost is `10 + 2 * horizontal_size`, using the doubled bounding-box width for affine double-size objects. Objects that intersect the scanline vertically consume budget even when fully outside the horizontal display area, matching Nintendo's warning about non-displayed off-screen OBJs. Hidden OBJ entries do not consume budget.
+
+The bounding-box calculation is shared with affine rendering. Regression coverage verifies off-screen OBJ budget consumption, both DISPCNT bit-5 configurations, exhaustion at the 64-pixel normal-OBJ threshold, 8bpp tile alignment in normal and affine sprites, and the Nintendo cost table values (8, 26, 64, 138, 266 cycles).
+
+Hardware source: Nintendo AGB Programming Manual v1.22, §6.3.1, pp.59–60. It specifies the `(H dots * 4 - 6) / rendering cycles` formula, 308 versus 240 dots depending on DISPCNT[d05], and the normal/affine cycle table. [Manual PDF](https://mutantstargoat.com/~nuclear/tmp/gba_prog_manual.pdf#page=59).
+
+Implementation commits: [76173be](https://github.com/Likounsee/PeaceEmu-GB/commit/76173bed98ef23281382e500951b18e72d74ffbb), [4001796](https://github.com/Likounsee/PeaceEmu-GB/commit/4001796887d68b36c6bf0fd2b244a35684800e21), [a7d5881](https://github.com/Likounsee/PeaceEmu-GB/commit/a7d58812e558f5c7fdff5e922e5c1d4597416f2e). CI for the complete source change is pending; do not treat it as fully validated until Ubuntu, macOS and Windows finish.
