@@ -1632,7 +1632,6 @@ mod dma_fifo_trigger_tests {
     }
 
     #[test]
-    #[test]
     fn corrupted_noise_volume_is_silenced_before_i16_scaling() {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);
@@ -1646,6 +1645,7 @@ mod dma_fifo_trigger_tests {
         assert_eq!(sound.noise_sample(), 0);
     }
 
+    #[test]
     fn corrupted_wave_bank_is_constrained_before_wave_ram_access() {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);
