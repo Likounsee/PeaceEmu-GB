@@ -286,7 +286,9 @@ impl DmaController {
     }
 
     pub fn is_active(&self) -> bool {
-        self.pending_set != 0
+        // Only DMA0-DMA3 have request bits. A corrupted/restored upper bit
+        // must not make the scheduler believe DMA work is permanently active.
+        self.pending_set & 0x0f != 0
     }
 
     /// Whether a specific DMA channel currently has a queued transfer request.
@@ -490,6 +492,19 @@ mod tests {
         assert!(has_valid_pending_transfer_length(&fifo_channel));
         fifo_channel.internal.remaining = 5;
         assert!(!has_valid_pending_transfer_length(&fifo_channel));
+    }
+
+    #[test]
+    fn invalid_restored_pending_bits_do_not_keep_dma_active() {
+        let mut dmac = DmaController::new(interrupt_flags());
+
+        dmac.pending_set = 0xf0;
+        assert!(!dmac.is_active());
+        assert_eq!(dmac.highest_priority_pending_channel(), None);
+
+        dmac.pending_set = 0xf5;
+        assert!(dmac.is_active());
+        assert_eq!(dmac.highest_priority_pending_channel(), Some(0));
     }
 
     #[test]
