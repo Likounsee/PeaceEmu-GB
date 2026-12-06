@@ -1,4 +1,5 @@
 use std::cmp;
+use std::sync::Mutex;
 
 use arm7tdmi::memory::{Addr, BusIO, DebugRead};
 
@@ -26,6 +27,23 @@ const DEFAULT_EXTENDED_WAITCNT: u32 = 0x0d00_0020;
 fn default_gpio_external_inputs() -> u8 { 0x0f }
 fn default_multiplayer_si_terminal() -> bool { true }
 fn default_uart_cts_ready() -> bool { false }
+
+/// Process-wide callback identity allocator. UART callback tokens are deliberately
+/// not serialized: a callback queued before a save-state restore must never acquire
+/// the same identity as a frame started after that restore.
+static UART_TX_GENERATION_COUNTER: Mutex<u64> = Mutex::new(0);
+
+fn next_uart_tx_generation() -> u64 {
+    let mut generation = UART_TX_GENERATION_COUNTER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *generation = generation.wrapping_add(1);
+    if *generation == 0 {
+        *generation = 1;
+    }
+    *generation
+}
+
 /// A UART frame represented as electrical line levels, least-significant data bit first.
 /// The host link adapter clocks these levels using the rational CPU-cycle period
 /// returned by `GameBoyAdvance::uart_bit_period_cpu_cycles`.
@@ -844,8 +862,7 @@ impl SerialController {
         } else { None };
         if byte.is_some() {
             self.uart_tx_in_flight = true;
-            self.uart_tx_generation = self.uart_tx_generation.wrapping_add(1);
-            if self.uart_tx_generation == 0 { self.uart_tx_generation = 1; }
+            self.uart_tx_generation = next_uart_tx_generation();
         }
         byte
     }
@@ -2832,4 +2849,37 @@ mod uart_frame_clock_tests {
 
 
 
+}
+
+
+#[cfg(test)]
+mod uart_callback_generation_tests {
+    use super::*;
+
+    #[test]
+    fn uart_callback_generation_remains_unique_across_save_state_restore() {
+        let mut controller = SerialController::default();
+        controller.control = 0x3400; // UART mode with TX enabled.
+        controller.uart_tx_full = true;
+
+        assert_eq!(controller.uart_take_transmit_byte(), Some(0));
+        let stale_generation = controller.uart_transmit_generation().unwrap();
+
+        let encoded = bincode::serde::encode_to_vec(&controller, bincode::config::legacy())
+            .expect("serialize active UART frame");
+        let (mut restored, _): (SerialController, usize) =
+            bincode::serde::decode_from_slice(&encoded, bincode::config::legacy())
+                .expect("restore active UART frame");
+
+        assert_eq!(restored.uart_tx_generation, 0, "runtime token is not serialized");
+        assert!(restored.uart_transmit_completed());
+        restored.uart_tx_full = true;
+
+        assert_eq!(restored.uart_take_transmit_byte(), Some(0));
+        let new_generation = restored.uart_transmit_generation().unwrap();
+        assert_ne!(
+            stale_generation, new_generation,
+            "a pre-restore host callback must not complete a post-restore frame"
+        );
+    }
 }
