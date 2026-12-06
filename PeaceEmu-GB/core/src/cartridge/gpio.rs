@@ -91,7 +91,7 @@ impl Gpio {
                 }
             }
             GPIO_PORT_CONTROL => {
-                self.control = if value != 0 {
+                self.control = if value.bit(0) {
                     GpioPortControl::ReadWrite
                 } else {
                     GpioPortControl::WriteOnly
@@ -99,5 +99,36 @@ impl Gpio {
             }
             _ => unreachable!(),
         }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gpio_control_uses_only_the_read_write_enable_bit() {
+        let mut gpio = Gpio::new_none();
+
+        // Reserved control bits must not enable GPIO readback.
+        for value in [0x0002, 0x0004, 0x7ffe, 0xfffe] {
+            gpio.write(GPIO_PORT_CONTROL, value);
+            assert!(!gpio.is_readable(), "value {value:#06x} must remain write-only");
+            assert_eq!(gpio.read(GPIO_PORT_CONTROL), 0);
+        }
+
+        gpio.write(GPIO_PORT_CONTROL, 0x0001);
+        assert!(gpio.is_readable());
+        assert_eq!(gpio.read(GPIO_PORT_CONTROL), 1);
+
+        // The enable bit remains authoritative when reserved bits are set.
+        gpio.write(GPIO_PORT_CONTROL, 0xffff);
+        assert!(gpio.is_readable());
+        assert_eq!(gpio.read(GPIO_PORT_CONTROL), 1);
+
+        gpio.write(GPIO_PORT_CONTROL, 0xfffe);
+        assert!(!gpio.is_readable());
+        assert_eq!(gpio.read(GPIO_PORT_CONTROL), 0);
     }
 }
