@@ -124,7 +124,18 @@ pub struct Timers {
 
 impl InterruptConnect for Timers {
     fn connect_irq(&mut self, interrupt_flags: SharedInterruptFlags) {
-        for timer in &mut self.timers {
+        for (timer_id, timer) in self.timers.iter_mut().enumerate() {
+            if timer.timer_id != timer_id || timer.irq != Interrupt::from_usize(timer_id + 3).unwrap() {
+                warn!(
+                    "normalizing restored timer identity (slot={}, serialized={})",
+                    timer_id, timer.timer_id
+                );
+                // The array slot is the hardware timer identity. Restore the
+                // matching IRQ line instead of trusting redundant save-state data.
+                timer.timer_id = timer_id;
+                timer.irq = Interrupt::from_usize(timer_id + 3)
+                    .expect("timer interrupt index is valid");
+            }
             timer.interrupt_flags = interrupt_flags.clone();
         }
     }
@@ -457,6 +468,21 @@ mod tests {
     }
 
  
+
+    #[test]
+    fn reconnecting_timers_repairs_restored_identity_and_irq_line() {
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
+        let mut timers = Timers::new(flags.clone());
+
+        timers.timers[1].timer_id = 0;
+        timers.timers[1].irq = Interrupt::Timer0_Overflow;
+
+        timers.connect_irq(flags);
+
+        assert_eq!(timers.timers[1].timer_id, 1);
+        assert_eq!(timers.timers[1].irq, Interrupt::Timer1_Overflow);
+    }
+
     #[test]
     fn delayed_timer_access_coalesces_overflows_through_cascade_chain() {
         let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
