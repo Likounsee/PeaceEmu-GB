@@ -286,3 +286,10 @@ Regression test: `envelope_and_sweep_edges_stop_at_the_exact_length_expiration_b
 Added a deterministic 50,000-operation mixed read/write regression for the 32-byte Direct Sound ring FIFO. The optimized ring buffer is compared after every operation against a simple `VecDeque` reference, including full-FIFO dropped writes, empty reads, signed sample values, repeated wraparound and occupancy tracking. The final drain also verifies ordering and empty-state behavior.
 
 Regression test: `fifo_matches_reference_queue_under_long_mixed_read_write_sequences` in `sound/fifo.rs`. This validates FIFO storage semantics independently from timer-triggered DMA arbitration.
+
+
+## Phase 2 follow-up — exact Direct Sound FIFO underflow boundary — 2026-12-06
+
+Added an exact-boundary regression for delayed timer batches that consume the final queued sample. When the batch contains exactly as many timer overflows as available FIFO bytes, the DAC retains the final sample value for that tick; silence is selected only on the next timer overflow. This distinguishes an exactly-emptying batch from a true underflow batch, where additional overflows occur after the FIFO has emptied.
+
+Regression test: `fifo_outputs_last_sample_until_the_first_overflow_after_emptying` in `sound/mod.rs`.

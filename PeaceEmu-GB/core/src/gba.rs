@@ -1591,6 +1591,37 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn uart_cts_blocks_new_frames_without_aborting_an_in_flight_frame() {
+        let mut gba = test_gba();
+        // Enter UART mode, enable TX/RX and FIFO, and require asserted CTS.
+        gba.set_uart_cts_ready(false);
+        gba.sysbus.store_16(0x0400_0128, 0x7c84, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7d84, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x12, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x34, MemoryAccess::NonSeq);
+
+        assert!(gba.take_uart_transmit_frame().is_none(), "deasserted CTS must block a new frame");
+
+        gba.set_uart_cts_ready(true);
+        let first = gba.take_uart_transmit_frame().expect("asserted CTS should release the first byte");
+        assert_eq!(UartFrame::decode(first.bits(), 8, None), Ok(0x12));
+
+        // CTS gates frame starts, not a frame already being shifted out.
+        gba.set_uart_cts_ready(false);
+        assert!(gba.take_uart_transmit_frame().is_none(), "an in-flight frame must not be dequeued twice");
+        gba.complete_uart_transmit_byte();
+        assert!(
+            gba.take_uart_transmit_frame().is_none(),
+            "deasserted CTS must block the next queued frame after completion",
+        );
+
+        gba.set_uart_cts_ready(true);
+        let second = gba.take_uart_transmit_frame().expect("reasserted CTS should resume transmission");
+        assert_eq!(UartFrame::decode(second.bits(), 8, None), Ok(0x34));
+        gba.complete_uart_transmit_byte();
+    }
+
+    #[test]
     fn uart_fifo_holds_four_bytes_and_preserves_order() {
         let mut gba = test_gba();
         // UART mode, 8-bit data, FIFO enabled, transmitter and receiver enabled, IRQ enabled.

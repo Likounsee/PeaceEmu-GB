@@ -701,3 +701,10 @@ Regression test: `gpio_pin_mux_matches_every_direction_latch_and_external_input_
 Added an end-to-end GBA regression for untrusted multiplayer completion metadata. A host completion with player ID 4 must be rejected without clearing Start/Busy, publishing any receive words, or raising the serial IRQ. The same in-flight transfer is then completed with valid player ID 3 and a communication error, verifying local SIOMLT_SEND insertion, all four receive slots, player/error status bits, and the configured serial IRQ.
 
 Regression test: `multiplayer_invalid_player_id_does_not_consume_transfer_or_raise_irq` in `gba.rs`. This hardens the host/core multiplayer boundary; physical link clock generation and true cable timing remain outside this test.
+
+
+## Phase 1 follow-up — UART CTS frame-boundary behavior — 2026-12-06
+
+Added a GBA-level regression for the external active-low CTS gate. A deasserted CTS prevents a queued byte from entering the transmitter; asserting CTS allows the first frame; deasserting CTS during that frame does not abort it but blocks the next queued frame after completion; reasserting CTS resumes transmission in FIFO order.
+
+Regression test: `uart_cts_blocks_new_frames_without_aborting_an_in_flight_frame` in `gba.rs`. This validates frame-boundary flow control at the public core API; physical UART bit timing remains host-adapter driven.

@@ -2839,6 +2839,25 @@ mod dma_fifo_trigger_tests {
     }
 
     #[test]
+    fn fifo_outputs_last_sample_until_the_first_overflow_after_emptying() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        let mut dmac = make_dmac();
+        sound.mse = true;
+        sound.dma_sound[0].fifo.write(0x35);
+        sound.dma_sound[0].fifo.write(0x46);
+
+        // The second tick consumes the final available sample. Silence begins
+        // on the following tick, not on the tick that empties the queue.
+        sound.handle_timer_overflow(&mut dmac, 0, 2);
+        assert_eq!(sound.dma_sound[0].fifo.count(), 0);
+        assert_eq!(sound.dma_sound[0].value, 0x46);
+
+        sound.handle_timer_overflow(&mut dmac, 0, 1);
+        assert_eq!(sound.dma_sound[0].value, 0);
+    }
+
+    #[test]
     fn delayed_timer_overflow_fifo_underflow_outputs_silence() {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);
