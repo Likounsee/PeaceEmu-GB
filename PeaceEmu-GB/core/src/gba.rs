@@ -1449,11 +1449,14 @@ mod dma_execution_tests {
     #[test]
     fn invalid_restored_dma_and_timer_event_indices_are_discarded() {
         let mut gba = test_gba();
+        let pending_before = gba.scheduler.num_pending_events();
         gba.scheduler.schedule_at(EventType::DmaActivateChannel(usize::MAX), 0);
         gba.scheduler.schedule_at(EventType::TimerOverflow(usize::MAX), 0);
 
         assert!(!gba.handle_events());
-        assert_eq!(gba.scheduler.num_pending_events(), 0);
+        // The GBA constructor has legitimate future GPU/APU events queued. The
+        // malformed events must be consumed without disturbing those deadlines.
+        assert_eq!(gba.scheduler.num_pending_events(), pending_before);
     }
 
     #[test]
