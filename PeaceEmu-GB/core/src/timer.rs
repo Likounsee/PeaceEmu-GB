@@ -483,7 +483,7 @@ mod tests {
         let mut apu = SoundController::new(&mut sched, 44_100.0);
 
         timers.handle_write(REG_TM0CNT_L, 0xfffe, &mut sched);
-        timers.timers[0].ctl = TimerCtl((1 << 7) | 1);
+        timers.timers[0].ctl = TimerCtl((1 << 7) | (1 << 6) | 1);
         timers.timers[0].prescalar_shift = usize::MAX;
         timers.timers[0].is_scheduled = true;
         timers.timers[0].start_time = 0;
