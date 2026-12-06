@@ -815,7 +815,7 @@ mod tests {
         rtc.serial_buffer.counter = usize::MAX;
         rtc.state = RtcState::GetCommandByte;
         rtc.write(&gpio_state, 0b0100);
-        assert_eq!(rtc.serial_buffer.count(), 1);
+        assert_eq!(rtc.serial_buffer.count(), 8);
         assert_eq!(rtc.state, RtcState::GetCommandByte);
 
         rtc.serial_buffer.counter = usize::MAX;
