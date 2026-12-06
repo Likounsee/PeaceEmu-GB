@@ -311,6 +311,44 @@ impl InterruptConnect for DmaController {
                 channel.irq = expected_irq;
             }
 
+            // Restore hardware-width constraints before a queued transfer can
+            // reach the bus. Save states may contain arbitrary serialized
+            // register and latched-address values.
+            let source_mask = dma_source_address_mask(channel_id);
+            let destination_mask = dma_destination_address_mask(channel_id);
+            let count_mask = if channel_id == 3 { 0xffff } else { 0x3fff };
+            channel.src &= source_mask;
+            channel.dst &= destination_mask;
+            channel.wc &= count_mask;
+            channel.ctrl.0 &= dma_control_mask(channel_id);
+            channel.internal.src_addr &= source_mask;
+            channel.internal.dst_addr &= destination_mask;
+            channel.internal.count &= count_mask;
+
+            let expected_fifo_mode = channel.ctrl.is_enabled()
+                && channel.ctrl.timing() == 3
+                && channel.ctrl.repeat()
+                && (channel_id == 1 || channel_id == 2)
+                && (channel.internal.dst_addr & !3 == REG_FIFO_A
+                    || channel.internal.dst_addr & !3 == REG_FIFO_B);
+            if channel.fifo_mode && !expected_fifo_mode {
+                warn!(
+                    "discarding invalid restored FIFO DMA state (channel={}, destination={:#010x})",
+                    channel_id, channel.internal.dst_addr
+                );
+                channel.fifo_mode = false;
+                channel.ctrl.set_enabled(false);
+                channel.running = false;
+                channel.internal.remaining = 0;
+                channel.internal.sequential = false;
+                self.pending_set &= !(1 << channel_id);
+            } else {
+                // fifo_mode is derivable from the latched destination and
+                // control bits. Recover it if the redundant serialized flag
+                // was lost, rather than silently using the wrong transfer width.
+                channel.fifo_mode = expected_fifo_mode;
+            }
+
             channel.interrupt_flags = interrupt_flags.clone();
         }
     }
@@ -570,6 +608,78 @@ mod tests {
         assert_eq!(channel.internal.remaining, 7);
         assert!(channel.internal.sequential);
         assert_eq!(dmac.pending_set & (1 << 3), 1 << 3);
+    }
+
+    #[test]
+    fn reconnecting_dma_channels_masks_restored_register_and_bus_addresses() {
+        let flags = interrupt_flags();
+        let mut dmac = DmaController::new(flags.clone());
+
+        let channel = &mut dmac.channels[0];
+        channel.src = u32::MAX;
+        channel.dst = u32::MAX;
+        channel.wc = u32::MAX;
+        channel.ctrl.0 = u16::MAX;
+        channel.internal.src_addr = u32::MAX;
+        channel.internal.dst_addr = u32::MAX;
+        channel.internal.count = u32::MAX;
+
+        dmac.connect_irq(flags);
+
+        let channel = &dmac.channels[0];
+        assert_eq!(channel.src, dma_source_address_mask(0));
+        assert_eq!(channel.dst, dma_destination_address_mask(0));
+        assert_eq!(channel.wc, 0x3fff);
+        assert_eq!(channel.ctrl.0, dma_control_mask(0));
+        assert_eq!(channel.internal.src_addr, dma_source_address_mask(0));
+        assert_eq!(channel.internal.dst_addr, dma_destination_address_mask(0));
+        assert_eq!(channel.internal.count, 0x3fff);
+    }
+
+    #[test]
+    fn reconnecting_dma_channels_rejects_impossible_fifo_mode_state() {
+        let flags = interrupt_flags();
+        let mut dmac = DmaController::new(flags.clone());
+
+        let channel = &mut dmac.channels[0];
+        channel.ctrl = DmaChannelCtrl((1 << 15) | (1 << 9) | (3 << 12));
+        channel.running = true;
+        channel.fifo_mode = true;
+        channel.internal.dst_addr = REG_FIFO_A;
+        channel.internal.remaining = 4;
+        dmac.pending_set = 1;
+
+        dmac.connect_irq(flags);
+
+        let channel = &dmac.channels[0];
+        assert!(!channel.ctrl.is_enabled());
+        assert!(!channel.running);
+        assert!(!channel.fifo_mode);
+        assert_eq!(channel.internal.remaining, 0);
+        assert_eq!(dmac.pending_set & 1, 0);
+    }
+
+    #[test]
+    fn reconnecting_dma_channels_rebuilds_fifo_mode_from_latched_hardware_state() {
+        let flags = interrupt_flags();
+        let mut dmac = DmaController::new(flags.clone());
+
+        let channel = &mut dmac.channels[1];
+        channel.ctrl = DmaChannelCtrl((1 << 15) | (1 << 9) | (3 << 12));
+        channel.running = true;
+        channel.fifo_mode = false;
+        channel.internal.dst_addr = REG_FIFO_A;
+        channel.internal.remaining = 2;
+        dmac.pending_set = 1 << 1;
+
+        dmac.connect_irq(flags);
+
+        let channel = &dmac.channels[1];
+        assert!(channel.ctrl.is_enabled());
+        assert!(channel.running);
+        assert!(channel.fifo_mode);
+        assert_eq!(channel.internal.remaining, 2);
+        assert_eq!(dmac.pending_set & (1 << 1), 1 << 1);
     }
 
     #[test]
