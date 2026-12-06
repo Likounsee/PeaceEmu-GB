@@ -267,3 +267,9 @@ Regression test: `noise_lfsr_fast_forward_matches_single_clock_transitions` in `
 Added a channel-level differential regression that advances the noise channel through 2,000,003 CPU cycles in one synchronization batch and compares it with 2,000 batches plus a final three-cycle update. Both 7-bit and 15-bit LFSR modes are exercised with nontrivial initial states and a phase positioned immediately before a clock edge. The test compares the final LFSR, emitted output polarity, divider phase, channel activity and global APU cycle count. This checks that the logarithmic fast-forward path preserves externally relevant noise state regardless of audio synchronization granularity.
 
 Regression test: `noise_channel_large_sync_batches_match_fragmented_clocking` in `sound/mod.rs`.
+
+## Phase 2 follow-up — frame-sequencer phase-offset arithmetic differential test — 2026-12-06
+
+Added a reference-model regression for the constant-time PSG divider edge counter used by sweep, envelope and other phase-offset clocks. It compares the optimized edge-count calculation against a cycle-by-cycle reference across zero/short/large elapsed intervals, multiple periods and offsets, and global cycle values near `usize::MAX`. This validates the phase arithmetic primitive independently of channel behavior; it does not introduce a dedicated sequencer state machine or claim hardware-ROM conformance.
+
+Regression test: `offset_sequencer_edge_count_matches_cycle_by_cycle_reference` in `sound/mod.rs`.
