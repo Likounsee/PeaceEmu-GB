@@ -551,8 +551,8 @@ impl SoundController {
                 u16::from_le_bytes([self.wave_ram[start], self.wave_ram[start + 1]])
             },
             REG_SOUNDCNT_L => {
-                self.left_volume as u16
-                    | (self.right_volume as u16) << 4
+                (self.left_volume & 7) as u16
+                    | ((self.right_volume & 7) as u16) << 4
                     | cbit(8, self.left_sqr1)
                     | cbit(9, self.left_sqr2)
                     | cbit(10, self.left_wave)
@@ -1520,6 +1520,8 @@ mod dma_fifo_trigger_tests {
         sound.sqr1_cur_vol = 15;
         sound.sqr1_rate = 0;
         sound.sqr1_duty = 0.75;
+
+        assert_eq!(sound.handle_read(REG_SOUNDCNT_L), 0x0077);
 
         let captured = Rc::new(std::cell::RefCell::new(Vec::new()));
         let mut audio: DynAudioInterface = Box::new(CapturingAudio {
