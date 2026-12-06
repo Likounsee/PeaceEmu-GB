@@ -688,3 +688,9 @@ Regression test: `uart_fifo_frame_error_preserves_already_received_bytes` in `io
 Added a register-level regression for all four GPIO pins (SC, SD, SI and SO). The test verifies that RCNT direction bits select between the GBA output latch and externally driven input levels, that the exposed output-state API reports only pins configured as outputs, and that changing the output latch does not disturb external input readings. It also checks the high-level input state used for disconnected pull-ups.
 
 Regression test: `gpio_pin_reads_mux_external_inputs_and_gba_outputs_by_direction` in `iodev.rs`. This expands GPIO pin-state coverage; electrical edge timing and peripheral-specific line behavior remain open.
+
+## Phase 1 follow-up — exhaustive GPIO pin multiplexing — 2026-12-06
+
+Added a complete combinatorial regression for the four RCNT GPIO pins. It iterates all 16 direction masks, 16 output-latch values and 16 external-input patterns (4,096 combinations), checking both the host-facing GBA output-enable/output-high masks and the CPU-visible RCNT pin readback. This validates the current pin-multiplexing truth table; it does not cover electrical propagation delay or peripheral-specific serial protocols.
+
+Regression test: `gpio_pin_mux_matches_every_direction_latch_and_external_input_combination` in `iodev.rs`.
