@@ -16,6 +16,20 @@ use dsp::{CosineResampler, Resampler};
 const DMG_RATIOS: [f32; 4] = [0.25, 0.5, 1.0, 0.0];
 const DMA_TIMERS: [usize; 2] = [0, 1];
 const DUTY_RATIOS: [f32; 4] = [0.125, 0.25, 0.5, 0.75];
+
+#[inline]
+fn square_duty_steps(duty: f32) -> usize {
+    // Save states can contain arbitrary floats, but the hardware exposes only
+    // four duty patterns. Fall back to the reset pattern instead of allowing
+    // NaN, infinity, or an out-of-range value to create a non-hardware waveform.
+    match duty {
+        0.125 => 1,
+        0.25 => 2,
+        0.5 => 4,
+        0.75 => 6,
+        _ => 1,
+    }
+}
 const PSG_FRAME_SEQUENCER_STEP_CYCLES: usize = 32_768;
 const PSG_FRAME_SEQUENCER_STEPS: usize = 8;
 const PSG_LENGTH_CLOCK_PERIOD: usize = PSG_FRAME_SEQUENCER_STEP_CYCLES * 2;
@@ -912,7 +926,7 @@ impl SoundController {
 
         let step_period = (2048 - self.sqr1_rate) * 16;
         let phase = (self.sqr1_phase_cycles / step_period) % 8;
-        let duty_steps = (self.sqr1_duty * 8.0) as usize;
+        let duty_steps = square_duty_steps(self.sqr1_duty);
         let amplitude = self.sqr1_cur_vol as i16 * 16;
 
         if phase < duty_steps {
@@ -1009,7 +1023,7 @@ impl SoundController {
 
         let step_period = (2048 - self.sqr2_rate) * 16;
         let phase = (self.sqr2_phase_cycles / step_period) % 8;
-        let duty_steps = (self.sqr2_duty * 8.0) as usize;
+        let duty_steps = square_duty_steps(self.sqr2_duty);
         let amplitude = self.sqr2_cur_vol as i16 * 16;
 
         if phase < duty_steps {
@@ -2745,6 +2759,36 @@ mod dma_fifo_trigger_tests {
         assert_eq!(sound.sqr1_cur_vol, 1);
         assert_eq!(sound.sqr2_cur_vol, 1);
         assert_eq!(sound.noise_cur_vol, 1);
+    }
+
+    #[test]
+    fn corrupted_square_duty_values_fall_back_to_reset_hardware_pattern() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.sqr1_rate = 2047;
+        sound.sqr2_rate = 2047;
+        sound.sqr1_cur_vol = 8;
+        sound.sqr2_cur_vol = 8;
+        sound.sqr1_duty = f32::NAN;
+        sound.sqr2_duty = f32::INFINITY;
+
+        // Invalid restored duty values use the 1/8 reset pattern: one
+        // positive phase followed by seven negative phases.
+        assert_eq!(sound.square1_sample(), 128);
+        assert_eq!(sound.square2_sample(), 128);
+        sound.sqr1_phase_cycles = 16;
+        sound.sqr2_phase_cycles = 16;
+        assert_eq!(sound.square1_sample(), -128);
+        assert_eq!(sound.square2_sample(), -128);
+
+        assert_eq!(square_duty_steps(0.125), 1);
+        assert_eq!(square_duty_steps(0.25), 2);
+        assert_eq!(square_duty_steps(0.5), 4);
+        assert_eq!(square_duty_steps(0.75), 6);
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0, 2.0] {
+            assert_eq!(square_duty_steps(invalid), 1);
+        }
     }
 
     #[test]
