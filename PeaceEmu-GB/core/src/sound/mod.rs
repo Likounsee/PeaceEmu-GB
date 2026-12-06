@@ -567,7 +567,7 @@ impl SoundController {
                 DMG_RATIOS
                     .iter()
                     .position(|&f| f == self.dmg_volume_ratio)
-                    .expect("bad dmg_volume_ratio!") as u16
+                    .unwrap_or(0) as u16
                     | cbit(2, self.dma_sound[0].volume_shift == 1)
                     | cbit(3, self.dma_sound[1].volume_shift == 1)
                     | cbit(8, self.dma_sound[0].enable_right)
@@ -1320,6 +1320,16 @@ impl SoundController {
         self.resampler
             .set_output_rate(audio_device.get_sample_rate() as f32);
 
+        // These fields are normally constrained by SOUNDCNT_H writes, but
+        // save states are external input. Recover invalid restored mixer
+        // controls before they can panic on a shift or poison PSG samples.
+        if !DMG_RATIOS.contains(&self.dmg_volume_ratio) {
+            self.dmg_volume_ratio = DMG_RATIOS[0];
+        }
+        for dma in &mut self.dma_sound {
+            dma.volume_shift = dma.volume_shift.clamp(0, 1);
+        }
+
         let mut sample = [0f32, 0f32];
 
         for (channel, out_sample) in sample.iter_mut().enumerate() {
@@ -1538,6 +1548,38 @@ mod dma_fifo_trigger_tests {
         assert_eq!(scale_output_sample(-1_023.0), i16::MIN);
         assert_eq!(scale_output_sample(f32::NAN), 0);
         assert_eq!(scale_output_sample(f32::INFINITY), 0);
+    }
+
+    #[test]
+    fn malformed_restored_mixer_controls_are_sanitized_before_sampling() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.dmg_volume_ratio = f32::NAN;
+        sound.left_volume = 7;
+        sound.left_sqr1 = true;
+        sound.sqr1_cur_vol = 15;
+        sound.sqr1_rate = 0;
+        sound.sqr1_duty = 0.75;
+        sound.dma_sound[0].value = 127;
+        sound.dma_sound[0].volume_shift = i16::MAX;
+        sound.dma_sound[0].enable_left = true;
+        sound.sound_bias = 0x0200;
+
+        // Register readback must recover rather than panic on a corrupted
+        // restored ratio, and the next sample must normalize both controls.
+        assert_eq!(sound.handle_read(REG_SOUNDCNT_H) & 0x0003, 0);
+
+        let captured = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut audio: DynAudioInterface = Box::new(CapturingAudio {
+            samples: captured.clone(),
+        });
+        sound.on_sample(&mut audio);
+        sound.on_sample(&mut audio);
+
+        assert_eq!(sound.dmg_volume_ratio, DMG_RATIOS[0]);
+        assert_eq!(sound.dma_sound[0].volume_shift, 1);
+        assert_eq!(captured.borrow().last(), Some(&[32_193, 0]));
     }
 
     #[test]
