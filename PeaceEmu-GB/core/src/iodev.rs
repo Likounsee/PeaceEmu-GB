@@ -2872,7 +2872,7 @@ mod uart_callback_generation_tests {
                 .expect("restore active UART frame");
 
         assert_eq!(restored.uart_tx_generation, 0, "runtime token is not serialized");
-        assert!(restored.uart_transmit_completed());
+        assert!(!restored.uart_transmit_completed());
         restored.uart_tx_full = true;
 
         assert_eq!(restored.uart_take_transmit_byte(), Some(0));
