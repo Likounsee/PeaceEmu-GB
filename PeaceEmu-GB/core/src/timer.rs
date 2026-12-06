@@ -441,6 +441,16 @@ mod tests {
         let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
         let mut timer = Timer::new(0, flags);
         timer.prescalar_shift = prescalar_shift;
+        // Keep the synthetic test timer's hardware control register consistent
+        // with its requested prescaler; production timers derive the divider
+        // from this register after state restoration.
+        timer.ctl = TimerCtl(match prescalar_shift {
+            0 => 0,
+            6 => 1,
+            8 => 2,
+            10 => 3,
+            _ => 0,
+        });
         timer.start_time = start_time;
         timer.data = data;
         timer
@@ -483,15 +493,13 @@ mod tests {
         let mut apu = SoundController::new(&mut sched, 44_100.0);
 
         timers.handle_write(REG_TM0CNT_L, 0xfffe, &mut sched);
-        timers.timers[0].ctl = TimerCtl((1 << 7) | (1 << 6) | 1);
+        // Select /64 with IRQ and enable through the real MMIO control path.
+        timers.write_timer_ctl(0, (1 << 7) | (1 << 6) | 1, &mut sched);
         timers.timers[0].prescalar_shift = usize::MAX;
-        timers.timers[0].is_scheduled = true;
-        timers.timers[0].start_time = 0;
 
         // The control register selects /64. The corrupted cached shift must
         // neither panic nor alter the two-tick overflow deadline.
-        let (_, cycles) = timers.prepare_next_overflow_event(0, 0);
-        assert_eq!(cycles, 128);
+        assert_eq!(sched.get_cycles_to_next_event(), 128);
         sched.update(128);
 
         timers.sync_timer_for_access(0, 128, &mut apu, &mut dmac, &mut sched);
