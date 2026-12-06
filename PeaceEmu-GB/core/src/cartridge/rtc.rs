@@ -388,6 +388,28 @@ impl Rtc {
 
 impl GpioDevice for Rtc {
     fn write(&mut self, gpio_state: &GpioState, data: u16) {
+        // RTC protocol state is serialized. Clamp the bit counter and reject
+        // impossible byte cursors before they can index the fixed 8-byte buffer.
+        self.serial_buffer.counter = self.serial_buffer.counter.min(8);
+        let invalid_state = match self.state {
+            RtcState::RxFromMaster { byte_count, byte_index, .. } => {
+                byte_count == 0
+                    || byte_count as usize > self.internal_buffer.len()
+                    || byte_index >= byte_count
+            }
+            RtcState::TxToMaster { byte_count, byte_index } => {
+                byte_count == 0
+                    || byte_count as usize > self.internal_buffer.len()
+                    || byte_index > byte_count
+            }
+            _ => false,
+        };
+        if invalid_state {
+            self.serial_buffer.reset();
+            self.state = RtcState::Idle;
+            return;
+        }
+
         if gpio_state[Port::Sck.index()] != GpioDirection::Out
             || gpio_state[Port::Cs.index()] != GpioDirection::Out
         {
@@ -784,6 +806,43 @@ mod tests {
                 GpioDirection::In,  /* dont-care */
             ];
         };
+    }
+
+    #[test]
+    fn corrupted_serialized_rtc_cursors_are_rejected_before_buffer_access() {
+        setup_rtc!(rtc, gpio_state);
+
+        rtc.serial_buffer.counter = usize::MAX;
+        rtc.state = RtcState::GetCommandByte;
+        rtc.write(&gpio_state, 0b0100);
+        assert_eq!(rtc.serial_buffer.count(), 1);
+        assert_eq!(rtc.state, RtcState::GetCommandByte);
+
+        rtc.serial_buffer.counter = usize::MAX;
+        rtc.state = RtcState::TxToMaster {
+            byte_count: u8::MAX,
+            byte_index: u8::MAX,
+        };
+        rtc.write(&gpio_state, 0b0100);
+        assert_eq!(rtc.state, RtcState::Idle);
+        assert!(rtc.serial_buffer.is_empty());
+
+        rtc.state = RtcState::RxFromMaster {
+            reg: RegisterKind::DateTime,
+            byte_count: 7,
+            byte_index: 7,
+        };
+        rtc.write(&gpio_state, 0b0100);
+        assert_eq!(rtc.state, RtcState::Idle);
+        assert!(rtc.serial_buffer.is_empty());
+
+        rtc.state = RtcState::TxToMaster {
+            byte_count: 7,
+            byte_index: 8,
+        };
+        rtc.write(&gpio_state, 0b0100);
+        assert_eq!(rtc.state, RtcState::Idle);
+        assert!(rtc.serial_buffer.is_empty());
     }
 
     #[test]
