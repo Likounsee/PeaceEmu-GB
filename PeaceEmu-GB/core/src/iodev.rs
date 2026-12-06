@@ -225,7 +225,8 @@ impl Default for JoyBusController {
 }
 
 impl JoyBusController {
-    const IRQ_ENABLE: u16 = 1 << 6;
+    // Nintendo's AGB Programming Manual specifies JOYCNT bit 5 as the JOYBUS IRQ enable.
+    const IRQ_ENABLE: u16 = 1 << 5;
     const COMPLETION_FLAGS: u16 = 0x0007;
     const STATUS_WRITABLE: u16 = 0x0030;
 
@@ -283,14 +284,14 @@ impl JoyBusController {
                 self.control |= 1 << 1;
                 self.status |= 1 << 3;
                 response[0] = self.status as u8;
-                (1, false)
+                (1, self.control & Self::IRQ_ENABLE != 0)
             }
             0x14 => {
                 response[..4].copy_from_slice(&self.transmit.to_le_bytes());
                 response[4] = self.status as u8;
                 self.status &= !(1 << 1);
                 self.control |= 1 << 2;
-                (5, false)
+                (5, self.control & Self::IRQ_ENABLE != 0)
             }
             _ => return None,
         };
@@ -2193,7 +2194,7 @@ mod haltcnt_tests {
 
         io.write_16(0x0134, 0xc000);
         io.write_16(0x0140, 0xffff);
-        assert_eq!(io.read_16(0x0140), 0x0040);
+        assert_eq!(io.read_16(0x0140), 0x0020);
         io.joybus_execute_host_command(0xff, [0; 4]).unwrap();
         io.joybus_execute_host_command(0x15, [0; 4]).unwrap();
         io.joybus_execute_host_command(0x14, [0; 4]).unwrap();
@@ -2301,23 +2302,30 @@ mod haltcnt_tests {
     }
 
     #[test]
-    fn joybus_host_commands_update_registers_and_gate_reset_irq_with_control_bit_six() {
+    fn joybus_host_commands_gate_all_documented_irqs_with_control_bit_five() {
         let mut io = test_io_devices();
         io.write_16(0x0134, 0xc000);
-        io.write_16(0x0140, 0x0040);
 
+        // Bit 6 is not the documented IRQ enable and must not request an IRQ.
+        io.write_16(0x0140, 0x0040);
+        let (_, _, bit_six_irq) = io.joybus_execute_host_command(0xff, [0; 4]).unwrap();
+        assert!(!bit_six_irq);
+        assert_eq!(io.read_16(0x0140), 0x0041);
+
+        // Bit 5 gates Device Reset, Data Write and Data Read IRQ requests.
+        io.write_16(0x0140, 0x0020);
         let (reset_response, reset_len, reset_irq) = io.joybus_execute_host_command(0xff, [0; 4]).unwrap();
         assert_eq!(reset_len, 3);
         assert_eq!(&reset_response[..3], &[0x00, 0x04, 0x00]);
         assert!(reset_irq);
-        assert_eq!(io.read_16(0x0140), 0x0041);
+        assert_eq!(io.read_16(0x0140), 0x0021);
 
         let (write_response, write_len, write_irq) = io.joybus_execute_host_command(0x15, [0x78, 0x56, 0x34, 0x12]).unwrap();
         assert_eq!(write_len, 1);
         assert_eq!(write_response[0], 0x08);
-        assert!(!write_irq);
+        assert!(write_irq);
         assert_eq!(io.serial.joybus.receive, 0x1234_5678);
-        assert_eq!(io.read_16(0x0140), 0x0043);
+        assert_eq!(io.read_16(0x0140), 0x0023);
         assert_eq!(io.read_16(0x0158), 0x0008);
 
         // The manual's transfer table sends JOY_TRANS_L low byte, JOY_TRANS_L
@@ -2326,10 +2334,10 @@ mod haltcnt_tests {
         assert!(io.joybus_write_transmit_word(0x1234_5678));
         let (read_response, read_len, read_irq) = io.joybus_execute_host_command(0x14, [0; 4]).unwrap();
         assert_eq!(read_len, 5);
-        assert!(!read_irq);
+        assert!(read_irq);
         assert_eq!(&read_response[..4], &[0x78, 0x56, 0x34, 0x12]);
         assert_eq!(read_response[4], 0x000a);
-        assert_eq!(io.read_16(0x0140), 0x0047);
+        assert_eq!(io.read_16(0x0140), 0x0027);
         assert_eq!(io.read_16(0x0158), 0x0008);
         assert_eq!(io.joybus_read_receive_word(), Some(0x1234_5678));
         assert_eq!(io.read_16(0x0158), 0x0000);

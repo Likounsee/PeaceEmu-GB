@@ -89,3 +89,10 @@ JOYBUS has moved from audited-only to **partially implemented**. It is not compl
 The host-facing command entry point is guarded by `RCNT & 0xC000 == 0xC000`. A regression test now verifies that a Device Reset command is rejected while the serial port is in its default mode and that JOYCNT remains unchanged. This protects the external adapter boundary from mutating JOYBUS state when the hardware port is configured for another serial mode.
 
 Code commit: [1fa5dc4](https://github.com/Likounsee/PeaceEmu-GB/commit/1fa5dc4ef59f16fb58133ce202c162c4518cd03b). CI run [47446070259](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47446070259) passed workspace check, all workspace tests and debugger-feature check on Ubuntu, Windows and macOS.
+
+
+## Phase 1 correction — JOYBUS interrupt enable and command IRQs — 2026-12-06
+
+Corrected the JOYCNT interrupt-enable mask to bit 5, as specified by both Nintendo AGB Programming Manual revisions cited in the hardware audit. The previous implementation incorrectly used bit 6, despite the audit documenting bit 5. Device Reset (0xFF), AGB Data Write (0x15), and AGB Data Read (0x14) now all return the IRQ request condition when bit 5 is enabled; Type/Status Request (0x00) remains non-interrupting.
+
+Regression test: `joybus_host_commands_gate_all_documented_irqs_with_control_bit_five` proves bit 6 alone does not request an IRQ and bit 5 gates all three documented commands. This corrects an implementation/documentation mismatch; JOYBUS physical line timing and host-peer integration remain open.
