@@ -1118,6 +1118,7 @@ impl SerialController {
             uart_rx_data: 0,
             uart_tx_full: false,
             uart_tx_in_flight: false,
+            uart_tx_generation: 0,
             uart_rx_ready: false,
             uart_error: false,
             uart_tx_fifo: [0; 4],
