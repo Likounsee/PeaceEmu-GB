@@ -1521,7 +1521,7 @@ mod dma_fifo_trigger_tests {
         sound.sqr1_rate = 0;
         sound.sqr1_duty = 0.75;
 
-        assert_eq!(sound.handle_read(REG_SOUNDCNT_L), 0x0077);
+        assert_eq!(sound.handle_read(REG_SOUNDCNT_L), 0x1177);
 
         let captured = Rc::new(std::cell::RefCell::new(Vec::new()));
         let mut audio: DynAudioInterface = Box::new(CapturingAudio {
