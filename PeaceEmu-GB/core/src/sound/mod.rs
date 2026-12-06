@@ -22,12 +22,16 @@ fn square_duty_steps(duty: f32) -> usize {
     // Save states can contain arbitrary floats, but the hardware exposes only
     // four duty patterns. Fall back to the reset pattern instead of allowing
     // NaN, infinity, or an out-of-range value to create a non-hardware waveform.
-    match duty {
-        0.125 => 1,
-        0.25 => 2,
-        0.5 => 4,
-        0.75 => 6,
-        _ => 1,
+    if duty == 0.125 {
+        1
+    } else if duty == 0.25 {
+        2
+    } else if duty == 0.5 {
+        4
+    } else if duty == 0.75 {
+        6
+    } else {
+        1
     }
 }
 const PSG_FRAME_SEQUENCER_STEP_CYCLES: usize = 32_768;
