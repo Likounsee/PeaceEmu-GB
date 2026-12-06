@@ -353,6 +353,22 @@ impl InterruptConnect for DmaController {
             }
 
             channel.interrupt_flags = interrupt_flags.clone();
+
+            // A queued bit without a runnable channel would otherwise make
+            // the restored machine spend a DMA bus slot just to discard it
+            // in perform_work(). Reconcile the request set during restore.
+            if self.pending_set & (1 << channel_id) != 0
+                && !has_valid_pending_request(channel, channel_id)
+            {
+                warn!(
+                    "discarding inconsistent restored DMA{} request (enabled={}, running={}, remaining={})",
+                    channel_id,
+                    channel.ctrl.is_enabled(),
+                    channel.running,
+                    channel.internal.remaining
+                );
+                self.pending_set &= !(1 << channel_id);
+            }
         }
     }
 }
@@ -565,6 +581,31 @@ mod tests {
         let flags = interrupt_flags();
         let mut dmac = DmaController::new(flags.clone());
         dmac.pending_set = 0xf0 | (1 << 2);
+
+        dmac.connect_irq(flags);
+
+        assert_eq!(dmac.pending_set, 1 << 2);
+        assert!(dmac.is_active());
+        assert_eq!(dmac.highest_priority_pending_channel(), Some(2));
+    }
+
+    #[test]
+    fn reconnecting_dma_controller_discards_pending_bits_without_runnable_channels() {
+        let flags = interrupt_flags();
+        let mut dmac = DmaController::new(flags.clone());
+
+        // DMA0 has a stale request with no remaining work. DMA2 is a valid
+        // in-flight request and must survive the same reconnection.
+        let invalid = &mut dmac.channels[0];
+        invalid.ctrl.set_enabled(true);
+        invalid.running = true;
+        invalid.internal.remaining = 0;
+
+        let valid = &mut dmac.channels[2];
+        valid.ctrl.set_enabled(true);
+        valid.running = true;
+        valid.internal.remaining = 3;
+        dmac.pending_set = (1 << 0) | (1 << 2);
 
         dmac.connect_irq(flags);
 
