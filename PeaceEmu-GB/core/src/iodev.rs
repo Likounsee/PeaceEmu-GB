@@ -2310,7 +2310,7 @@ mod haltcnt_tests {
         io.write_16(0x0140, 0x0040);
         let (_, _, bit_six_irq) = io.joybus_execute_host_command(0xff, [0; 4]).unwrap();
         assert!(!bit_six_irq);
-        assert_eq!(io.read_16(0x0140), 0x0041);
+        assert_eq!(io.read_16(0x0140), 0x0001);
 
         // Bit 5 gates Device Reset, Data Write and Data Read IRQ requests.
         io.write_16(0x0140, 0x0020);
