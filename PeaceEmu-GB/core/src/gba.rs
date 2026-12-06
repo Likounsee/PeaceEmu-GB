@@ -1283,14 +1283,27 @@ impl GameBoyAdvance {
                     return true;
                 }
                 EventType::DmaActivateChannel(channel_id) => {
-                    io.dmac.activate_channel(channel_id);
+                    if channel_id < io.dmac.channels.len() {
+                        io.dmac.activate_channel(channel_id);
+                    } else {
+                        // Scheduler events are serialized with save states. Reject
+                        // malformed channel indices instead of indexing past DMA0-DMA3.
+                        warn!("discarding invalid restored DMA activation event for channel {channel_id}");
+                    }
                     None
                 }
                 EventType::TimerOverflow(channel_id) => {
-                    let timers = &mut io.timers;
-                    let dmac = &mut io.dmac;
-                    let apu = &mut io.sound;
-                    Some(timers.handle_overflow_event(channel_id, event_time, apu, dmac))
+                    if channel_id < 4 {
+                        let timers = &mut io.timers;
+                        let dmac = &mut io.dmac;
+                        let apu = &mut io.sound;
+                        Some(timers.handle_overflow_event(channel_id, event_time, apu, dmac))
+                    } else {
+                        // Timer indices are part of serialized scheduler events;
+                        // invalid values must not panic or be rescheduled forever.
+                        warn!("discarding invalid restored timer overflow event for timer {channel_id}");
+                        None
+                    }
                 }
                 EventType::Gpu(gpu_event) => Some(io.gpu.on_event(gpu_event, &mut *self.sysbus)),
                 EventType::Apu(event) => io.sound.on_event(event, &mut self.audio_interface),
@@ -1431,6 +1444,16 @@ mod dma_execution_tests {
             .expect("minimal test ROM should load");
 
         GameBoyAdvance::new(vec![0; 0x4000].into_boxed_slice(), cartridge, NullAudio::new())
+    }
+
+    #[test]
+    fn invalid_restored_dma_and_timer_event_indices_are_discarded() {
+        let mut gba = test_gba();
+        gba.scheduler.schedule_at(EventType::DmaActivateChannel(usize::MAX), 0);
+        gba.scheduler.schedule_at(EventType::TimerOverflow(usize::MAX), 0);
+
+        assert!(!gba.handle_events());
+        assert_eq!(gba.scheduler.num_pending_events(), 0);
     }
 
     #[test]
