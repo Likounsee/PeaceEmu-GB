@@ -300,3 +300,10 @@ Regression test: `fifo_outputs_last_sample_until_the_first_overflow_after_emptyi
 Added a deterministic 20,000-case differential regression comparing the O(1) timer counter/overflow calculation with a per-tick reference model. Cases vary the live counter, reload value and elapsed tick batch, including large batches that cross multiple reload boundaries.
 
 Regression test: `counter_advance_matches_cycle_by_cycle_reference_across_reload_boundaries` in `timer.rs`. This validates timer arithmetic independently of scheduler/IRQ/cascade dispatch.
+
+
+## Phase 2 follow-up — timer/FIFO batch and sequencer architecture audit — 2026-12-06
+
+Re-audited `Timers::dispatch_timer_overflows`, `SoundController::handle_timer_overflow`, `advance_channels_by` and the Direct Sound FIFO DMA notification path. Cascaded timers propagate the full overflow count arithmetically; IRQ status is latched, while Direct Sound consumes the exact number of FIFO samples represented by the timer batch and requests FIFO DMA at the 16-byte threshold. Existing integration coverage exercises two cascaded timers, both FIFO timer selections, both DMA channels and simultaneous pending requests. No additional defect was established in this pass.
+
+The main remaining architectural limitation is unchanged: PSG sweep, envelope and length behavior is derived from elapsed-cycle/phase-offset arithmetic rather than a dedicated serialized eight-step sequencer. The next meaningful work is an event-ordered reference model for mixed length/sweep/envelope edges (including sweep overflow and trigger writes), followed by an implementation only if the model exposes a behavioral divergence. Keep FIFO/timer DMA arbitration tests separate from PSG sequencer tests so failures identify the responsible subsystem. No code change or new hardware-ROM conformance claim is made by this audit.
