@@ -1889,6 +1889,30 @@ mod haltcnt_tests {
     }
 
     #[test]
+    fn direct_sound_fifos_accept_byte_halfword_and_word_mmio_writes() {
+        let mut io = test_io_devices();
+        io.write_16(0x0084, 1 << 7); // Enable master sound.
+
+        io.write_8(0x00a0, 0x11);
+        io.write_16(0x00a2, 0x3322);
+        io.write_32(0x00a4, 0x7766_5544);
+
+        assert_eq!(io.sound.fifo_sample_count(0), 3);
+        assert_eq!(io.sound.fifo_sample_count(1), 4);
+
+        // Powering down clears both FIFOs and subsequent writes are ignored.
+        io.write_16(0x0084, 0);
+        assert_eq!(io.sound.fifo_sample_count(0), 0);
+        assert_eq!(io.sound.fifo_sample_count(1), 0);
+
+        io.write_8(0x00a0, 0x99);
+        io.write_16(0x00a4, 0xbbaa);
+        io.write_32(0x00a0, 0xddcc_bbaa);
+        assert_eq!(io.sound.fifo_sample_count(0), 0);
+        assert_eq!(io.sound.fifo_sample_count(1), 0);
+    }
+
+    #[test]
     fn normal_serial_registers_select_8_and_32_bit_data_windows() {
         let mut io = test_io_devices();
         io.write_16(0x0120, 0x5678);
