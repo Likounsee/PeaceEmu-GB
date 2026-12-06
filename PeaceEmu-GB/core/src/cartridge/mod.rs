@@ -166,8 +166,10 @@ impl BusIO for Cartridge {
         if is_gpio_access(addr)
             && let Some(gpio) = &self.gpio
         {
-            if !(gpio.is_readable()) {
-                warn!("trying to read GPIO when reads are not allowed");
+            if !gpio.is_readable() {
+                // In write-only mode the cartridge keeps driving the ROM data
+                // bus at these addresses; expose the ROM bytes, not GPIO state.
+                return self.default_read_16(addr);
             }
             return gpio.read(addr & 0x1ff_ffff);
         }
@@ -218,5 +220,62 @@ impl DebugRead for Cartridge {
         } else {
             self.bytes[offset]
         }
+    }
+}
+
+
+#[cfg(test)]
+mod gpio_bus_tests {
+    use super::*;
+
+    fn cartridge_with_rtc_gpio() -> Cartridge {
+        let mut bytes = vec![0u8; 0x200].into_boxed_slice();
+        bytes[GPIO_PORT_DATA as usize..GPIO_PORT_DATA as usize + 2]
+            .copy_from_slice(&0x1234u16.to_le_bytes());
+        bytes[GPIO_PORT_DIRECTION as usize..GPIO_PORT_DIRECTION as usize + 2]
+            .copy_from_slice(&0x5678u16.to_le_bytes());
+        bytes[GPIO_PORT_CONTROL as usize..GPIO_PORT_CONTROL as usize + 2]
+            .copy_from_slice(&0x9abcu16.to_le_bytes());
+
+        Cartridge {
+            header: CartridgeHeader {
+                game_title: "GPIO TEST   ".to_string(),
+                game_code: "TGPE".to_string(),
+                maker_code: "01".to_string(),
+                software_version: 0,
+                checksum: 0,
+            },
+            size: bytes.len(),
+            bytes,
+            gpio: Some(Gpio::new_rtc()),
+            symbols: None,
+            backup: BackupMedia::Undetected,
+        }
+    }
+
+    #[test]
+    fn write_only_gpio_addresses_read_back_rom_data_until_enabled() {
+        let mut cartridge = cartridge_with_rtc_gpio();
+
+        assert_eq!(cartridge.read_16(0x0800_00c4), 0x1234);
+        assert_eq!(cartridge.read_16(0x0800_00c6), 0x5678);
+        assert_eq!(cartridge.read_16(0x0800_00c8), 0x9abc);
+
+        cartridge.write_16(0x0800_00c8, 1);
+
+        // Once enabled, the GPIO control register itself is read back from
+        // the device rather than from the underlying ROM image.
+        assert_eq!(cartridge.read_16(0x0800_00c8), 1);
+        assert_eq!(cartridge.read_16(0x0800_00c6), 0x000f);
+    }
+
+    #[test]
+    fn gpio_rom_fallback_is_preserved_when_no_gpio_device_exists() {
+        let mut cartridge = cartridge_with_rtc_gpio();
+        cartridge.gpio = None;
+
+        assert_eq!(cartridge.read_16(0x0800_00c4), 0x1234);
+        assert_eq!(cartridge.read_16(0x0800_00c6), 0x5678);
+        assert_eq!(cartridge.read_16(0x0800_00c8), 0x9abc);
     }
 }
