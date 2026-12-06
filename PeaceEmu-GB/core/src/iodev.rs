@@ -840,6 +840,12 @@ impl SerialController {
         byte
     }
 
+    /// Whether a UART frame is currently owned by the transmitter.
+    #[inline]
+    pub(crate) fn uart_transmit_in_flight(&self) -> bool {
+        self.normal_mode() == 0x3000 && self.uart_tx_in_flight
+    }
+
     /// Notify the core that a UART frame has finished leaving the TX pin.
     pub(crate) fn uart_transmit_completed(&mut self) -> bool {
         if self.normal_mode() != 0x3000 || !self.uart_tx_in_flight { return false; }
