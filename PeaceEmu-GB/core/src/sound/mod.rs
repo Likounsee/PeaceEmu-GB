@@ -1337,8 +1337,22 @@ impl SoundController {
         }
     }
 
+    /// Rebuild the APU sample clock from SOUNDBIAS instead of trusting redundant
+    /// timing fields restored from a save state. A zero period would otherwise
+    /// reschedule samples forever at the same scheduler timestamp.
+    #[inline]
+    fn normalize_sample_timing(&mut self) {
+        self.sound_bias &= 0xc3fe;
+        let resolution = self.sound_bias.bit_range(14..16) as u32;
+        self.sample_rate = (32_768u32 << resolution) as f32;
+        self.cycles_per_sample = 512usize >> resolution;
+        self.resampler.in_freq = self.sample_rate;
+    }
+
     #[inline]
     fn on_sample(&mut self, audio_device: &mut DynAudioInterface) -> FutureEvent {
+        self.normalize_sample_timing();
+
         // Audio backends may be reconfigured while the emulator is running.
         // Observe their current output rate at a sample boundary so the
         // resampler does not keep producing at the device's previous rate.
@@ -1522,6 +1536,27 @@ mod dma_fifo_trigger_tests {
 
         fn push_sample(&mut self, sample: &StereoSample<i16>) {
             self.samples.borrow_mut().push(*sample);
+        }
+    }
+
+    #[test]
+    fn restored_sample_clock_is_rebuilt_from_sound_bias() {
+        for (resolution, expected_cycles) in [(0u16, 512usize), (1, 256), (2, 128), (3, 64)] {
+            let mut scheduler = Scheduler::new();
+            let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+            sound.sound_bias = (resolution << 14) | 0x3fff; // Reserved bits are deliberately set.
+            sound.cycles_per_sample = 0;
+            sound.sample_rate = f32::NAN;
+            sound.resampler.in_freq = 0.0;
+
+            let mut audio: DynAudioInterface = NullAudio::new();
+            let next_event = sound.on_sample(&mut audio);
+
+            assert_eq!(next_event.1, expected_cycles, "resolution {resolution}");
+            assert_eq!(sound.cycles_per_sample, expected_cycles);
+            assert_eq!(sound.sample_rate, (32_768usize << resolution) as f32);
+            assert_eq!(sound.resampler.in_freq, sound.sample_rate);
+            assert_eq!(sound.sound_bias, ((resolution << 14) | 0x03fe));
         }
     }
 
