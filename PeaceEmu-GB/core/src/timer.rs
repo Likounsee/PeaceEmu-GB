@@ -54,6 +54,14 @@ impl Timer {
     }
 
     #[inline]
+    fn clock_shift(&self) -> usize {
+        // `prescalar_shift` is serialized for save-state compatibility, but it is
+        // redundant with TMxCNT_H. Never trust it after deserialization: a
+        // malformed value could make a shift panic or overflow scheduling math.
+        SHIFT_LUT[self.ctl.prescalar() as usize]
+    }
+
+    #[inline]
     fn ticks_to_overflow(&self) -> u32 {
         0x1_0000 - (self.data as u32)
     }
@@ -63,8 +71,9 @@ impl Timer {
         // Account only for complete prescaler periods. Advance the reference time
         // by those periods so repeated reads cannot count the same cycles twice.
         let elapsed_cycles = timestamp.saturating_sub(self.start_time);
-        let ticks_passed = elapsed_cycles >> self.prescalar_shift;
-        let accounted_cycles = ticks_passed << self.prescalar_shift;
+        let clock_shift = self.clock_shift();
+        let ticks_passed = elapsed_cycles >> clock_shift;
+        let accounted_cycles = ticks_passed << clock_shift;
 
         // A scheduler event may be serviced a few cycles after its exact
         // deadline. Keep the readable counter correct across one or more
@@ -154,7 +163,7 @@ impl Timers {
         let timer = &mut self.timers[id];
         timer.is_scheduled = true;
         timer.start_time = start_time;
-        let cycles = (timer.ticks_to_overflow() as usize) << timer.prescalar_shift;
+        let cycles = (timer.ticks_to_overflow() as usize) << timer.clock_shift();
         (EventType::TimerOverflow(id), cycles)
     }
 
@@ -309,7 +318,7 @@ impl Timers {
         }
 
         let start_time = timer.start_time;
-        let prescalar_shift = timer.prescalar_shift;
+        let prescalar_shift = timer.clock_shift();
         let elapsed_cycles = timestamp.saturating_sub(start_time);
         let ticks_passed = elapsed_cycles >> prescalar_shift;
         if ticks_passed == 0 {
@@ -463,6 +472,37 @@ mod tests {
         assert_eq!(timers[1].data, 0xfffe);
         assert_eq!(timers[2].data, 0xffff);
         assert!(timers[0].is_scheduled);
+    }
+
+    #[test]
+    fn corrupted_serialized_prescaler_shift_is_ignored_in_favor_of_control_register() {
+        let flags = Rc::new(Cell::new(crate::interrupt::IrqBitmask::default()));
+        let mut timers = Timers::new(flags.clone());
+        let mut dmac = DmaController::new(flags.clone());
+        let mut sched = Scheduler::new();
+        let mut apu = SoundController::new(&mut sched, 44_100.0);
+
+        timers.handle_write(REG_TM0CNT_L, 0xfffe, &mut sched);
+        timers.timers[0].ctl = TimerCtl((1 << 7) | 1);
+        timers.timers[0].prescalar_shift = usize::MAX;
+        timers.timers[0].is_scheduled = true;
+        timers.timers[0].start_time = 0;
+
+        // The control register selects /64. The corrupted cached shift must
+        // neither panic nor alter the two-tick overflow deadline.
+        let (_, cycles) = timers.prepare_next_overflow_event(0, 0);
+        assert_eq!(cycles, 128);
+
+        timers.sync_timer_for_access(0, 128, &mut apu, &mut dmac, &mut sched);
+
+        assert_eq!(timers[0].data, 0xfffe);
+        assert_eq!(timers[0].start_time, 128);
+        assert_eq!(sched.peek_next(), Some(EventType::TimerOverflow(0)));
+        assert_eq!(sched.get_cycles_to_next_event(), 128);
+        assert_ne!(
+            flags.get().value() & (1 << Interrupt::Timer0_Overflow as usize),
+            0
+        );
     }
 
     #[test]
