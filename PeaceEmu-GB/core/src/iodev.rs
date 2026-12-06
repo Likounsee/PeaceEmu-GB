@@ -2682,9 +2682,10 @@ mod uart_fifo_state_tests {
         assert_eq!(io.serial_gpio_output_state(), Some((0b0001, 0)));
         assert_eq!(io.read_16(0x0134) & 0x000f, 0b1010);
 
-        // A disconnected input uses the pull-up default on all four pins.
+        // A disconnected input uses the pull-up default on input pins;
+        // SC remains actively driven low because its direction is unchanged.
         io.set_serial_gpio_inputs(0x0f);
-        assert_eq!(io.read_16(0x0134) & 0x000f, 0b1111);
+        assert_eq!(io.read_16(0x0134) & 0x000f, 0b1110);
     }
 
 }
