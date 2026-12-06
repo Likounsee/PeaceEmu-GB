@@ -219,6 +219,13 @@ fn has_valid_pending_transfer_length(channel: &DmaChannel) -> bool {
     (1..=maximum).contains(&channel.internal.remaining)
 }
 
+/// A queued transfer is only executable while its channel remains enabled
+/// and active. Reject inconsistent serialized request bits before touching the bus.
+#[inline]
+fn has_valid_pending_request(channel: &DmaChannel) -> bool {
+    channel.ctrl.is_enabled() && channel.running && has_valid_pending_transfer_length(channel)
+}
+
 /// DMA0 source addresses and DMA0-2 destinations use the 27-bit internal bus.
 #[inline]
 fn dma_source_address_mask(channel_id: usize) -> u32 {
@@ -312,10 +319,12 @@ impl DmaController {
             return;
         };
 
-        if !has_valid_pending_transfer_length(&self.channels[id]) {
+        if !has_valid_pending_request(&self.channels[id]) {
             log::warn!(
-                "discarding invalid restored DMA{} transfer length {}",
+                "discarding invalid restored DMA{} request (enabled={}, running={}, remaining={})",
                 id,
+                self.channels[id].ctrl.is_enabled(),
+                self.channels[id].running,
                 self.channels[id].internal.remaining
             );
             self.pending_set &= !(1 << id);
@@ -492,6 +501,27 @@ mod tests {
         assert!(has_valid_pending_transfer_length(&fifo_channel));
         fifo_channel.internal.remaining = 5;
         assert!(!has_valid_pending_transfer_length(&fifo_channel));
+    }
+
+    #[test]
+    fn restored_dma_requests_require_an_enabled_running_channel() {
+        let flags = interrupt_flags();
+        let mut channel = DmaChannel::new(1, flags.clone());
+        channel.internal.remaining = 1;
+        assert!(!has_valid_pending_request(&channel));
+
+        channel.ctrl = DmaChannelCtrl(1 << 15);
+        assert!(!has_valid_pending_request(&channel));
+
+        channel.running = true;
+        assert!(has_valid_pending_request(&channel));
+
+        channel.ctrl.set_enabled(false);
+        assert!(!has_valid_pending_request(&channel));
+
+        channel.ctrl.set_enabled(true);
+        channel.internal.remaining = 0;
+        assert!(!has_valid_pending_request(&channel));
     }
 
     #[test]
