@@ -492,6 +492,7 @@ mod tests {
         // neither panic nor alter the two-tick overflow deadline.
         let (_, cycles) = timers.prepare_next_overflow_event(0, 0);
         assert_eq!(cycles, 128);
+        sched.update(128);
 
         timers.sync_timer_for_access(0, 128, &mut apu, &mut dmac, &mut sched);
 
