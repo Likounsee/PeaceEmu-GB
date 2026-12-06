@@ -3288,3 +3288,50 @@ mod dma_fifo_trigger_tests {
 
 
 }
+
+#[cfg(test)]
+mod psg_frame_sequencer_math_tests {
+    use super::elapsed_clock_edges_at_offset;
+
+    #[test]
+    fn offset_sequencer_edge_count_matches_cycle_by_cycle_reference() {
+        // Sweep, envelope and length dividers use different phase offsets but
+        // share the same absolute APU cycle timeline. Compare the O(1) edge
+        // counter with a deliberately simple per-cycle reference.
+        let periods = [1usize, 2, 3, 7, 32_768, 65_536];
+        for period in periods {
+            let offsets = [0, period / 3, period / 2, period.saturating_sub(1)];
+            let previous_values = [
+                0usize,
+                1,
+                period.saturating_sub(1),
+                period,
+                period.saturating_mul(3).saturating_add(5),
+                usize::MAX - 17,
+                usize::MAX,
+            ];
+            let elapsed_values = [0usize, 1, period.saturating_sub(1), period, period + 1, period * 3 + 11];
+
+            for offset in offsets {
+                for previous in previous_values {
+                    for elapsed in elapsed_values {
+                        let actual = elapsed_clock_edges_at_offset(
+                            previous, elapsed, period, offset,
+                        );
+                        let mut expected = 0;
+                        for delta in 1..=elapsed {
+                            let phase = ((previous % period) + (delta % period)) % period;
+                            if phase == offset % period {
+                                expected += 1;
+                            }
+                        }
+                        assert_eq!(
+                            actual, expected,
+                            "period={period}, offset={offset}, previous={previous}, elapsed={elapsed}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
