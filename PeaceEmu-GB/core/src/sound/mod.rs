@@ -1017,7 +1017,10 @@ impl SoundController {
     }
 
     fn calculate_sweep_frequency(&mut self, frequency: usize) -> Option<usize> {
-        let delta = frequency >> self.sqr1_sweep_shift;
+        // NR10 exposes a three-bit shift field. Save states are untrusted input:
+        // shifting by a corrupted usize value can panic on supported targets.
+        let shift = self.sqr1_sweep_shift.min(7);
+        let delta = frequency >> shift;
         let next = if self.sqr1_sweep_negate {
             self.sqr1_sweep_negate_used = true;
             frequency.saturating_sub(delta)
@@ -2414,6 +2417,27 @@ mod dma_fifo_trigger_tests {
         sound.advance_channels();
 
         assert_eq!(sound.sqr1_cur_vol, 16);
+    }
+
+    #[test]
+    fn square1_sweep_clamps_corrupt_shift_to_hardware_width() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.sqr1_cur_vol = 15;
+        sound.sqr1_rate = 1_024;
+        sound.sqr1_sweep_shadow = 1_024;
+        sound.sqr1_sweep_time = 1;
+        sound.sqr1_sweep_shift = usize::MAX;
+        sound.sqr1_sweep_enabled = true;
+        sound.cycles_per_sample = 65_536;
+
+        sound.advance_channels();
+
+        // A corrupt shift is constrained to NR10's maximum value (7).
+        assert_eq!(sound.sqr1_rate, 1_032);
+        assert_eq!(sound.sqr1_sweep_shadow, 1_032);
+        assert_eq!(sound.sqr1_cur_vol, 15);
     }
 
     #[test]
