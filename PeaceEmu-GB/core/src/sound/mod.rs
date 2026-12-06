@@ -1573,6 +1573,44 @@ mod dma_fifo_trigger_tests {
     }
 
     #[test]
+    fn noise_lfsr_fast_forward_matches_single_clock_transitions() {
+        for short in [true, false] {
+            let mask = if short { 0x007f } else { 0x7fff };
+            let period = if short { 127usize } else { 32_767usize };
+            let seeds = [1u16, 0x002a, 0x0040, 0x1234, 0x4000, mask];
+
+            for seed in seeds {
+                let seed = seed & mask;
+                if seed == 0 {
+                    continue;
+                }
+
+                for clocks in [
+                    0usize, 1, 2, 6, 7, 126, 127, 128, 255, 1_024, 32_766, 32_767,
+                    32_768, 100_003,
+                ] {
+                    let expected = (0..clocks)
+                        .fold(seed, |state, _| next_noise_lfsr_state(state, short));
+                    assert_eq!(
+                        advance_noise_lfsr(seed, clocks, short),
+                        expected,
+                        "seed={seed:#06x}, clocks={clocks}, short={short}",
+                    );
+                }
+
+                // Both hardware polynomial widths have maximal non-zero periods.
+                assert_eq!(advance_noise_lfsr(seed, period, short), seed);
+            }
+
+            // Invalid all-zero restored state is repaired to the hardware seed.
+            assert_eq!(
+                advance_noise_lfsr(0, 0, short),
+                if short { 0x0040 } else { 0x4000 },
+            );
+        }
+    }
+
+    #[test]
     fn noise_channel_trigger_sets_status_and_generates_signed_output() {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);

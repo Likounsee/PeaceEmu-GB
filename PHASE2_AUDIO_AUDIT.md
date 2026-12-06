@@ -253,3 +253,10 @@ Regression test: `sound_bias_masks_reserved_bits_and_selects_all_pwm_rates` in `
 Hardened `CosineResampler::set_output_rate`: an invalid host rate no longer uses a potentially corrupted restored `out_freq` as its fallback. The setter first validates the previous rate and falls back to 44.1 kHz if necessary, then applies the host rate and resets interpolation phase when recovery or reconfiguration changes the effective rate.
 
 Regression test: `invalid_host_rate_recovers_corrupted_restored_output_rate` injects a NaN output rate and an infinite host rate, verifies recovery to 44.1 kHz and phase reset, then confirms finite output resumes.
+
+
+## Phase 2 follow-up — noise LFSR fast-forward equivalence — 2026-12-06
+
+Added a differential test for the logarithmic GF(2) LFSR jump used when audio synchronization batches span many noise clocks. For both 7-bit and 15-bit hardware modes, several non-zero seeds are advanced across short transitions, boundary counts, complete polynomial periods, and a large irregular count; every result is compared with the reference one-clock transition loop. The test also verifies recovery from an all-zero restored state. This validates the optimized jump-ahead primitive against the simple transition definition; it does not replace hardware-ROM audio conformance testing.
+
+Regression test: `noise_lfsr_fast_forward_matches_single_clock_transitions` in `sound/mod.rs`.
