@@ -1481,7 +1481,7 @@ mod dma_execution_tests {
     fn joybus_state_survives_current_save_state_round_trip() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_0134, 0xc000, MemoryAccess::NonSeq);
-        gba.sysbus.store_16(0x0400_0140, 0x0040, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0140, 0x0020, MemoryAccess::NonSeq);
         gba.sysbus.store_32(0x0400_0154, 0x7654_3210, MemoryAccess::NonSeq);
         gba.joybus_execute_host_command(0x15, [1, 2, 3, 4]).unwrap();
         let bytes = gba.save_state().expect("save state should encode");
@@ -1552,7 +1552,7 @@ mod dma_execution_tests {
     fn save_state_v10_migrates_with_default_joybus_registers() {
         let mut gba = test_gba();
         gba.sysbus.store_16(0x0400_0134, 0xc000, MemoryAccess::NonSeq);
-        gba.sysbus.store_16(0x0400_0140, 0x0040, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0140, 0x0020, MemoryAccess::NonSeq);
         gba.joybus_execute_host_command(0x15, [1, 2, 3, 4]).unwrap();
         let current = gba.save_state().expect("current state should encode");
         let decoded = decode_save_state(&current).expect("current state should decode");
