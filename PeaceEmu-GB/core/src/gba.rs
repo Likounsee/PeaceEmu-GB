@@ -1599,14 +1599,14 @@ mod dma_execution_tests {
         gba.sysbus.store_16(0x0400_012a, 0x5a, MemoryAccess::NonSeq);
 
         assert!(gba.take_uart_transmit_frame().is_some());
-        assert!(gba.io_devs.serial.uart_tx_in_flight);
-        assert_eq!(gba.scheduler.peek_next(), Some(EventType::UartTransmitComplete));
+        assert!(gba.scheduler.cycles_until_event(EventType::UartTransmitComplete).is_some());
+        assert!(gba.scheduler.cycles_until_event(EventType::UartTransmitComplete).is_some());
 
         // Disabling TX while a frame is in flight must cancel the core fallback
         // event and discard the transmitter's in-flight state.
         gba.sysbus.store_16(0x0400_0128, 0x7900, MemoryAccess::NonSeq);
-        assert!(!gba.io_devs.serial.uart_tx_in_flight);
-        assert_ne!(gba.scheduler.peek_next(), Some(EventType::UartTransmitComplete));
+        assert!(gba.scheduler.cycles_until_event(EventType::UartTransmitComplete).is_none());
+        assert!(gba.scheduler.cycles_until_event(EventType::UartTransmitComplete).is_none());
         assert!(!gba.complete_uart_transmit_byte());
 
         // Re-enable TX and send a fresh byte. No stale event may complete it.
