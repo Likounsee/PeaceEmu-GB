@@ -2659,6 +2659,34 @@ mod uart_fifo_state_tests {
         assert_ne!(io.intc.interrupt_flags.get().value() & irq_mask, 0);
     }
 
+
+    #[test]
+    fn gpio_pin_reads_mux_external_inputs_and_gba_outputs_by_direction() {
+        let mut io = test_io_devices();
+
+        // GPIO mode: SC (bit 0) and SI (bit 2) are outputs; SD and SO
+        // remain externally-driven inputs. The direction mask is RCNT[7:4].
+        io.write_16(0x0134, 0x8055);
+        io.set_serial_gpio_inputs(0b1010);
+
+        assert_eq!(io.serial_gpio_output_state(), Some((0b0101, 0b0101)));
+        assert_eq!(
+            io.read_16(0x0134) & 0x000f,
+            0b1111,
+            "output pins must read their driven levels while input pins read external levels"
+        );
+
+        // Change only the output latch. External input levels must remain
+        // visible on the two pins configured as inputs.
+        io.write_16(0x0134, 0x8010);
+        assert_eq!(io.serial_gpio_output_state(), Some((0b0001, 0)));
+        assert_eq!(io.read_16(0x0134) & 0x000f, 0b1010);
+
+        // A disconnected input uses the pull-up default on all four pins.
+        io.set_serial_gpio_inputs(0x0f);
+        assert_eq!(io.read_16(0x0134) & 0x000f, 0b1111);
+    }
+
 }
 
 
