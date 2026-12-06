@@ -2604,8 +2604,8 @@ mod uart_fifo_state_tests {
         let mut io = test_io_devices();
         io.serial.control = 0x3000 | 0x0100 | 0x0800 | 0x4000;
 
-        for value in [0x12, 0x34, 0x56, 0x78] {
-            assert!(io.serial.uart_receive_byte(value, false));
+        for (index, value) in [0x12, 0x34, 0x56, 0x78].into_iter().enumerate() {
+            assert_eq!(io.serial.uart_receive_byte(value, false), index == 3);
         }
         assert!(io.serial.uart_receive_byte(0xa5, true));
         assert_eq!(io.serial.uart_rx_len, 4);
