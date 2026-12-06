@@ -1336,6 +1336,11 @@ impl SoundController {
         for dma in &mut self.dma_sound {
             dma.volume_shift = dma.volume_shift.clamp(0, 1);
         }
+        // SOUNDCNT_L exposes three-bit master volume fields. A malformed
+        // restored usize must not overflow when converted and incremented
+        // during channel mixing.
+        self.left_volume = self.left_volume.min(7);
+        self.right_volume = self.right_volume.min(7);
 
         let mut sample = [0f32, 0f32];
 
@@ -1500,6 +1505,30 @@ mod dma_fifo_trigger_tests {
         fn push_sample(&mut self, sample: &StereoSample<i16>) {
             self.samples.borrow_mut().push(*sample);
         }
+    }
+
+    #[test]
+    fn corrupted_master_volumes_are_clamped_before_mixing() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.dmg_volume_ratio = 1.0;
+        sound.left_volume = 32_767;
+        sound.right_volume = usize::MAX;
+        sound.left_sqr1 = true;
+        sound.right_sqr1 = true;
+        sound.sqr1_cur_vol = 15;
+        sound.sqr1_rate = 0;
+        sound.sqr1_duty = 0.75;
+
+        let captured = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut audio: DynAudioInterface = Box::new(CapturingAudio {
+            samples: captured,
+        });
+        sound.on_sample(&mut audio);
+
+        assert_eq!(sound.left_volume, 7);
+        assert_eq!(sound.right_volume, 7);
     }
 
     #[test]
