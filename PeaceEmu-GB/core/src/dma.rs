@@ -580,6 +580,11 @@ mod tests {
     fn reconnecting_dma_controller_discards_reserved_pending_bits() {
         let flags = interrupt_flags();
         let mut dmac = DmaController::new(flags.clone());
+        // Keep DMA2 as a valid queued request so this test isolates
+        // reserved-bit cleanup from stale-request reconciliation.
+        dmac.channels[2].ctrl.set_enabled(true);
+        dmac.channels[2].running = true;
+        dmac.channels[2].internal.remaining = 1;
         dmac.pending_set = 0xf0 | (1 << 2);
 
         dmac.connect_irq(flags);
