@@ -682,3 +682,9 @@ Regression test: `uart_receive_fifo_overrun_preserves_queued_bytes_and_sets_read
 Added a regression for a parity/framing error arriving while the four-byte UART receive FIFO already contains valid data. The erroneous frame sets the read-to-clear SIOCNT error flag and requests the configured serial IRQ, but is not enqueued and does not overwrite or reorder the four valid bytes. The test then drains the original bytes in order.
 
 Regression test: `uart_fifo_frame_error_preserves_already_received_bytes` in `iodev.rs`. This is coverage of the completed-frame decoder/core boundary; bit-level RX sampling is still performed by the host adapter.
+
+## Phase 1 follow-up — GPIO direction and input multiplexing — 2026-12-06
+
+Added a register-level regression for all four GPIO pins (SC, SD, SI and SO). The test verifies that RCNT direction bits select between the GBA output latch and externally driven input levels, that the exposed output-state API reports only pins configured as outputs, and that changing the output latch does not disturb external input readings. It also checks the high-level input state used for disconnected pull-ups.
+
+Regression test: `gpio_pin_reads_mux_external_inputs_and_gba_outputs_by_direction` in `iodev.rs`. This expands GPIO pin-state coverage; electrical edge timing and peripheral-specific line behavior remain open.
