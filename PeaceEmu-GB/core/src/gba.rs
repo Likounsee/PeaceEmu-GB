@@ -855,6 +855,12 @@ impl GameBoyAdvance {
     /// Notify the emulated UART that a byte has finished transmitting.
     /// Returns true when the UART interrupt condition is asserted.
     pub fn complete_uart_transmit_byte(&mut self) -> bool {
+        // Ignore duplicate or stale adapter callbacks while the transmitter is
+        // idle. In particular, do not cancel the scheduled fallback event for
+        // a future frame when there is nothing to complete.
+        if !self.io_devs.serial.uart_transmit_in_flight() {
+            return false;
+        }
         // A host adapter may finish clocking the line before the core deadline.
         // Remove the scheduled fallback so the same byte cannot complete twice.
         self.scheduler.cancel_pending(EventType::UartTransmitComplete);
