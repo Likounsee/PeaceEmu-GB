@@ -281,6 +281,9 @@ pub struct DmaController {
 impl InterruptConnect for DmaController {
     fn connect_irq(&mut self, interrupt_flags: SharedInterruptFlags) {
         for (channel_id, channel) in self.channels.iter_mut().enumerate() {
+            let expected_irq = Interrupt::from_usize(channel_id + 8)
+                .expect("DMA channel interrupt index is valid");
+
             if channel.id != channel_id {
                 warn!(
                     "discarding restored DMA channel with mismatched identity (slot={}, serialized={})",
@@ -291,14 +294,21 @@ impl InterruptConnect for DmaController {
                 // serialized ID may have selected the wrong address masks,
                 // transfer length and interrupt line, so do not resume it.
                 channel.id = channel_id;
-                channel.irq = Interrupt::from_usize(channel_id + 8)
-                    .expect("DMA channel interrupt index is valid");
+                channel.irq = expected_irq;
                 channel.ctrl.set_enabled(false);
                 channel.running = false;
                 channel.fifo_mode = false;
                 channel.internal.remaining = 0;
                 channel.internal.sequential = false;
                 self.pending_set &= !(1 << channel_id);
+            } else if channel.irq != expected_irq {
+                // The ID is sound, so repair only the redundant IRQ routing;
+                // an otherwise valid in-flight transfer can safely continue.
+                warn!(
+                    "repairing restored DMA interrupt line (channel={}, serialized={:?})",
+                    channel_id, channel.irq
+                );
+                channel.irq = expected_irq;
             }
 
             channel.interrupt_flags = interrupt_flags.clone();
@@ -535,6 +545,31 @@ mod tests {
         assert_eq!(channel.internal.remaining, 0);
         assert!(!channel.internal.sequential);
         assert_eq!(dmac.pending_set & (1 << 2), 0);
+    }
+
+    #[test]
+    fn reconnecting_dma_channels_repairs_irq_without_cancelling_valid_transfer() {
+        let flags = interrupt_flags();
+        let mut dmac = DmaController::new(flags.clone());
+
+        let channel = &mut dmac.channels[3];
+        channel.irq = Interrupt::DMA0;
+        channel.ctrl.set_enabled(true);
+        channel.running = true;
+        channel.internal.remaining = 7;
+        channel.internal.sequential = true;
+        dmac.pending_set = 1 << 3;
+
+        dmac.connect_irq(flags);
+
+        let channel = &dmac.channels[3];
+        assert_eq!(channel.id, 3);
+        assert_eq!(channel.irq, Interrupt::DMA3);
+        assert!(channel.ctrl.is_enabled());
+        assert!(channel.running);
+        assert_eq!(channel.internal.remaining, 7);
+        assert!(channel.internal.sequential);
+        assert_eq!(dmac.pending_set & (1 << 3), 1 << 3);
     }
 
     #[test]
