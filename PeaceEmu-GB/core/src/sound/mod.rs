@@ -3335,3 +3335,75 @@ mod psg_frame_sequencer_math_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod psg_length_expiration_math_tests {
+    use super::{
+        elapsed_clock_edges_before_length_expiration, PSG_LENGTH_CLOCK_PERIOD,
+    };
+
+    #[test]
+    fn envelope_and_sweep_edges_stop_at_the_exact_length_expiration_boundary() {
+        let edge_periods = [65_536usize, 131_072, 262_144, 524_288];
+        let offsets = [65_536usize, 229_376usize];
+        let lengths = [
+            1.0 / 256.0,
+            2.0 / 256.0,
+            3.0 / 256.0,
+            7.0 / 256.0,
+            64.0 / 256.0,
+            256.0 / 256.0,
+        ];
+        let starts = [0usize, 1, 65_535, 65_536, 131_071, 229_375, 262_143];
+
+        for edge_period in edge_periods {
+            for offset in offsets {
+                for length in lengths {
+                    for previous in starts {
+                        let remaining_clocks = (length * 256.0).ceil() as usize;
+                        let first_length_edge = PSG_LENGTH_CLOCK_PERIOD
+                            - previous % PSG_LENGTH_CLOCK_PERIOD;
+                        let expiration_delta = first_length_edge
+                            + (remaining_clocks - 1) * PSG_LENGTH_CLOCK_PERIOD;
+                        for elapsed in [
+                            0,
+                            1,
+                            expiration_delta.saturating_sub(1),
+                            expiration_delta,
+                            expiration_delta.saturating_add(1),
+                            expiration_delta.saturating_add(edge_period * 3),
+                        ] {
+                            let actual = elapsed_clock_edges_before_length_expiration(
+                                previous, elapsed, edge_period, offset, length,
+                            );
+                            let mut expected = 0;
+                            let mut remaining = remaining_clocks;
+                            for delta in 1..=elapsed {
+                                if delta % PSG_LENGTH_CLOCK_PERIOD
+                                    == (PSG_LENGTH_CLOCK_PERIOD
+                                        - previous % PSG_LENGTH_CLOCK_PERIOD)
+                                        % PSG_LENGTH_CLOCK_PERIOD
+                                {
+                                    remaining -= 1;
+                                    if remaining == 0 {
+                                        break;
+                                    }
+                                }
+                                let phase = ((previous % edge_period)
+                                    + (delta % edge_period))
+                                    % edge_period;
+                                if phase == offset % edge_period {
+                                    expected += 1;
+                                }
+                            }
+                            assert_eq!(
+                                actual, expected,
+                                "period={edge_period}, offset={offset}, length={length}, previous={previous}, elapsed={elapsed}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
