@@ -3608,6 +3608,63 @@ mod dma_fifo_trigger_tests {
     }
 
 
+    #[test]
+    fn psg_sequencer_batch_matches_one_cycle_reference_across_sweep_overflow() {
+        fn configured_sound() -> SoundController {
+            let mut scheduler = Scheduler::new();
+            let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+            sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+
+            // A sweep overflow occurs on the first step-2 edge. The channel's
+            // length divider must nevertheless continue, while envelope
+            // updates must stop once sweep disables the channel.
+            sound.handle_write(REG_SOUND1CNT_L, (1 << 4) | 1);
+            sound.handle_write(REG_SOUND1CNT_H, (1 << 11) | (8 << 12));
+            sound.handle_write(REG_SOUND1CNT_X, 1800 | (1 << 14) | (1 << 15));
+
+            sound.handle_write(REG_SOUND2CNT_L, (1 << 11) | (9 << 12));
+            sound.handle_write(REG_SOUND2CNT_H, 520 | (1 << 14) | (1 << 15));
+
+            sound.handle_write(REG_SOUND3CNT_L, 1 << 7);
+            sound.handle_write(REG_SOUND3CNT_H, 236);
+            sound.handle_write(REG_SOUND3CNT_X, 300 | (1 << 14) | (1 << 15));
+
+            sound.handle_write(REG_SOUND4CNT_L, (1 << 11) | (7 << 12));
+            sound.handle_write(REG_SOUND4CNT_H, 3 | (1 << 14) | (1 << 15));
+            sound
+        }
+
+        let mut batched = configured_sound();
+        let mut cycle_reference = configured_sound();
+        const TOTAL_CYCLES: usize = 1_100_003;
+
+        batched.advance_channels_by(TOTAL_CYCLES);
+        for _ in 0..TOTAL_CYCLES {
+            cycle_reference.advance_channels_by(1);
+        }
+
+        assert_eq!(batched.cycles, cycle_reference.cycles);
+        assert_eq!(batched.sqr1_phase_cycles, cycle_reference.sqr1_phase_cycles);
+        assert_eq!(batched.sqr2_phase_cycles, cycle_reference.sqr2_phase_cycles);
+        assert_eq!(batched.wave_phase_cycles, cycle_reference.wave_phase_cycles);
+        assert_eq!(batched.noise_phase_cycles, cycle_reference.noise_phase_cycles);
+        assert_eq!(batched.noise_lfsr, cycle_reference.noise_lfsr);
+        assert_eq!(batched.noise_output_high, cycle_reference.noise_output_high);
+        assert_eq!(batched.sqr1_sweep_shadow, cycle_reference.sqr1_sweep_shadow);
+        assert_eq!(batched.sqr1_rate, cycle_reference.sqr1_rate);
+        assert_eq!(batched.sqr1_cur_vol, 16, "sweep overflow disables square 1");
+        assert_eq!(batched.sqr1_cur_vol, cycle_reference.sqr1_cur_vol);
+        assert_eq!(batched.sqr1_length, cycle_reference.sqr1_length);
+        assert_eq!(batched.sqr2_cur_vol, cycle_reference.sqr2_cur_vol);
+        assert_eq!(batched.noise_cur_vol, cycle_reference.noise_cur_vol);
+        assert_eq!(batched.sqr2_length, cycle_reference.sqr2_length);
+        assert_eq!(batched.wave_length, cycle_reference.wave_length);
+        assert_eq!(batched.noise_length, cycle_reference.noise_length);
+        assert_eq!(batched.wave_active, cycle_reference.wave_active);
+        assert_eq!(batched.noise_active, cycle_reference.noise_active);
+    }
+
+
 }
 
 #[cfg(test)]
