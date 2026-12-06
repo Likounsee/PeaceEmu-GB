@@ -324,6 +324,9 @@ pub struct SerialController {
     uart_rx_data: u8,
     uart_tx_full: bool,
     uart_tx_in_flight: bool,
+    // Runtime-only identity for host callbacks; not part of hardware save states.
+    #[serde(skip)]
+    uart_tx_generation: u64,
     uart_rx_ready: bool,
     uart_error: bool,
     uart_tx_fifo: [u8; 4],
@@ -409,6 +412,7 @@ impl Default for SerialController {
             uart_rx_data: 0,
             uart_tx_full: false,
             uart_tx_in_flight: false,
+            uart_tx_generation: 0,
             uart_rx_ready: false,
             uart_error: false,
             uart_tx_fifo: [0; 4],
@@ -466,6 +470,7 @@ impl SerialController {
             uart_rx_data: previous.uart_rx_data,
             uart_tx_full: previous.uart_tx_full,
             uart_tx_in_flight: previous.uart_tx_in_flight,
+            uart_tx_generation: 0,
             uart_rx_ready: previous.uart_rx_ready,
             uart_error: previous.uart_error,
             uart_tx_fifo: previous.uart_tx_fifo,
@@ -522,6 +527,7 @@ impl SerialController {
             uart_rx_data: previous.uart_rx_data,
             uart_tx_full: previous.uart_tx_full,
             uart_tx_in_flight: previous.uart_tx_in_flight,
+            uart_tx_generation: 0,
             uart_rx_ready: previous.uart_rx_ready,
             uart_error: previous.uart_error,
             uart_tx_fifo: previous.uart_tx_fifo,
@@ -836,8 +842,18 @@ impl SerialController {
         } else if self.uart_tx_full {
             Some(self.uart_tx_data)
         } else { None };
-        if byte.is_some() { self.uart_tx_in_flight = true; }
+        if byte.is_some() {
+            self.uart_tx_in_flight = true;
+            self.uart_tx_generation = self.uart_tx_generation.wrapping_add(1);
+            if self.uart_tx_generation == 0 { self.uart_tx_generation = 1; }
+        }
         byte
+    }
+
+    /// Identity of the active UART frame for rejecting stale host callbacks.
+    #[inline]
+    pub(crate) fn uart_transmit_generation(&self) -> Option<u64> {
+        self.uart_transmit_in_flight().then_some(self.uart_tx_generation)
     }
 
     /// Whether a UART frame is currently owned by the transmitter.

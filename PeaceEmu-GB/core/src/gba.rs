@@ -854,6 +854,9 @@ impl GameBoyAdvance {
 
     /// Notify the emulated UART that a byte has finished transmitting.
     /// Returns true when the UART interrupt condition is asserted.
+    ///
+    /// This compatibility method cannot distinguish delayed callbacks from a
+    /// previous frame. New adapters should use the generation-aware method.
     pub fn complete_uart_transmit_byte(&mut self) -> bool {
         // Ignore duplicate or stale adapter callbacks while the transmitter is
         // idle. In particular, do not cancel the scheduled fallback event for
@@ -877,6 +880,18 @@ impl GameBoyAdvance {
         Some((crate::iodev::GBA_CPU_CLOCK_HZ, self.uart_baud_rate()?))
     }
 
+    /// Complete a UART frame only when the callback belongs to the active transmission.
+    pub fn complete_uart_transmit_byte_for_generation(&mut self, generation: u64) -> bool {
+        if self.io_devs.serial.uart_transmit_generation() != Some(generation) { return false; }
+        self.complete_uart_transmit_byte()
+    }
+
+    /// Take a UART frame with a runtime token that the adapter must return on completion.
+    pub fn take_uart_transmit_frame_with_generation(&mut self) -> Option<(UartFrame, u64)> {
+        let frame = self.take_uart_transmit_frame()?;
+        let generation = self.io_devs.serial.uart_transmit_generation()?;
+        Some((frame, generation))
+    }
     /// Take a UART byte as a fully framed, LSB-first electrical bit sequence.
     /// The core schedules the transmitter's completion at the exact rational
     /// frame duration. A host line adapter may still clock the returned bits
@@ -5319,6 +5334,28 @@ mod dma_execution_tests {
     }
 
 
+    #[test]
+    fn stale_uart_generation_cannot_complete_a_newer_frame() {
+        let mut gba = test_gba();
+        // UART mode, TX enabled, FIFO enabled.
+        gba.sysbus.store_16(0x0400_0128, 0x7500, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7500, MemoryAccess::NonSeq);
+        for value in [0x11u16, 0x22, 0x33] {
+            gba.sysbus.store_16(0x0400_012a, value, MemoryAccess::NonSeq);
+        }
+
+        let (_, first_generation) = gba.take_uart_transmit_frame_with_generation().expect("first frame");
+        assert_eq!(gba.take_uart_transmit_byte(), None);
+        gba.complete_uart_transmit_byte_for_generation(first_generation);
+
+        let (_, second_generation) = gba.take_uart_transmit_frame_with_generation().expect("second frame");
+        assert_ne!(first_generation, second_generation);
+        assert!(!gba.complete_uart_transmit_byte_for_generation(first_generation));
+        assert_eq!(gba.take_uart_transmit_byte(), None, "stale callback must not release frame two");
+
+        gba.complete_uart_transmit_byte_for_generation(second_generation);
+        assert_eq!(gba.take_uart_transmit_byte(), Some(0x33));
+    }
     #[test]
     fn uart_baud_change_preserves_in_flight_deadline_and_resets_next_frame_phase() {
         let mut gba = test_gba();
