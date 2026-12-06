@@ -950,7 +950,7 @@ impl SoundController {
     }
 
     fn noise_sample(&self) -> i16 {
-        if !self.mse || !self.noise_active || self.noise_cur_vol == 0 {
+        if !self.mse || !self.noise_active || self.noise_cur_vol == 0 || self.noise_cur_vol > 15 {
             return 0;
         }
 
@@ -1548,6 +1548,20 @@ mod dma_fifo_trigger_tests {
     }
 
     #[test]
+    #[test]
+    fn corrupted_noise_volume_is_silenced_before_i16_scaling() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.noise_active = true;
+        sound.noise_output_high = true;
+        sound.noise_cur_vol = 2_048;
+
+        // A valid envelope volume is four bits. Do not cast and multiply an
+        // arbitrary restored usize into i16, where debug builds can overflow.
+        assert_eq!(sound.noise_sample(), 0);
+    }
+
     fn corrupted_wave_bank_is_constrained_before_wave_ram_access() {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);
