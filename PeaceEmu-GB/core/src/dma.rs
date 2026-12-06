@@ -280,6 +280,9 @@ pub struct DmaController {
 
 impl InterruptConnect for DmaController {
     fn connect_irq(&mut self, interrupt_flags: SharedInterruptFlags) {
+        // Only four DMA channels exist. Discard reserved/corrupted request bits
+        // during state reconnection so serialized garbage cannot persist.
+        self.pending_set &= 0x0f;
         for (channel_id, channel) in self.channels.iter_mut().enumerate() {
             let expected_irq = Interrupt::from_usize(channel_id + 8)
                 .expect("DMA channel interrupt index is valid");
@@ -556,6 +559,19 @@ mod tests {
 
 
 
+
+    #[test]
+    fn reconnecting_dma_controller_discards_reserved_pending_bits() {
+        let flags = interrupt_flags();
+        let mut dmac = DmaController::new(flags.clone());
+        dmac.pending_set = 0xf0 | (1 << 2);
+
+        dmac.connect_irq(flags);
+
+        assert_eq!(dmac.pending_set, 1 << 2);
+        assert!(dmac.is_active());
+        assert_eq!(dmac.highest_priority_pending_channel(), Some(2));
+    }
 
     #[test]
     fn reconnecting_dma_channels_repairs_mismatched_restored_identity() {
