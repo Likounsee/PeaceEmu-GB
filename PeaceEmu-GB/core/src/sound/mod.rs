@@ -572,10 +572,10 @@ impl SoundController {
                     | cbit(3, self.dma_sound[1].volume_shift == 1)
                     | cbit(8, self.dma_sound[0].enable_right)
                     | cbit(9, self.dma_sound[0].enable_left)
-                    | cbit(10, self.dma_sound[0].timer_select != 0)
+                    | cbit(10, self.dma_sound[0].timer_select & 1 != 0)
                     | cbit(12, self.dma_sound[1].enable_right)
                     | cbit(13, self.dma_sound[1].enable_left)
-                    | cbit(14, self.dma_sound[1].timer_select != 0)
+                    | cbit(14, self.dma_sound[1].timer_select & 1 != 0)
             },
 
             REG_SOUNDBIAS => self.sound_bias,
@@ -1299,7 +1299,7 @@ impl SoundController {
         for (fifo, reg) in FIFO_INDEX_TO_REG.iter().enumerate() {
             let dma = &mut self.dma_sound[fifo];
 
-            if timer_id == dma.timer_select {
+            if timer_id == (dma.timer_select & 1) {
                 // A delayed timer callback may represent several elapsed
                 // overflows. Consume only bytes that exist in the FIFO; once
                 // it underflows, the DAC receives silence for the final tick.
@@ -2879,6 +2879,24 @@ mod dma_fifo_trigger_tests {
         assert_eq!(sound.dma_sound[0].fifo.count(), 0);
         assert_eq!(sound.dma_sound[1].fifo.count(), 0);
         assert_eq!(sound.handle_read(REG_SOUNDCNT_H) & (1 << 15), 0);
+    }
+
+    #[test]
+    fn corrupted_direct_sound_timer_select_is_constrained_to_one_bit() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        let mut dmac = DmaController::new(Rc::new(std::cell::Cell::new(Default::default())));
+        sound.mse = true;
+        sound.dma_sound[0].timer_select = usize::MAX;
+        sound.dma_sound[0].fifo.write(0x5a);
+
+        // The timer selector is a one-bit hardware field. Corrupt restored
+        // values must still select timer 1 when their low bit is set.
+        assert_ne!(sound.handle_read(REG_SOUNDCNT_H) & (1 << 10), 0);
+        sound.handle_timer_overflow(&mut dmac, 1, 1);
+
+        assert_eq!(sound.dma_sound[0].fifo.count(), 0);
+        assert_eq!(sound.dma_sound[0].value, 0x5a);
     }
 
     #[test]
