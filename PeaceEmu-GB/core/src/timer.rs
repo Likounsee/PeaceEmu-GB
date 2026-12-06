@@ -742,6 +742,48 @@ mod tests {
     }
 
     #[test]
+    fn counter_advance_matches_cycle_by_cycle_reference_across_reload_boundaries() {
+        let mut state = 0x91e1_0da5u32;
+
+        // Compare the O(1) overflow arithmetic with a deliberately simple
+        // per-tick model across arbitrary live counters, reload values and
+        // elapsed intervals. Large batches cross many reload boundaries.
+        for case in 0..20_000usize {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            let initial = state as u16;
+
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            let reload = state as u16;
+
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            let ticks = (state as usize) % 100_000;
+
+            let mut actual = timer(0, 0, initial);
+            actual.initial_data = reload;
+            let overflows = actual.advance_counter(ticks);
+
+            let mut expected_data = initial;
+            let mut expected_overflows = 0usize;
+            for _ in 0..ticks {
+                expected_data = expected_data.wrapping_add(1);
+                if expected_data == 0 {
+                    expected_overflows += 1;
+                    expected_data = reload;
+                }
+            }
+
+            assert_eq!(overflows, expected_overflows, "overflow count in case {case}");
+            assert_eq!(actual.data, expected_data, "counter value in case {case}");
+        }
+    }
+
+    #[test]
     fn counter_advance_reports_every_elapsed_overflow() {
         let mut timer = timer(0, 0, 0xffff);
         timer.initial_data = 0xfffe;

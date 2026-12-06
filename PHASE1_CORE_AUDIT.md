@@ -708,3 +708,10 @@ Regression test: `multiplayer_invalid_player_id_does_not_consume_transfer_or_rai
 Added a GBA-level regression for the external active-low CTS gate. A deasserted CTS prevents a queued byte from entering the transmitter; asserting CTS allows the first frame; deasserting CTS during that frame does not abort it but blocks the next queued frame after completion; reasserting CTS resumes transmission in FIFO order.
 
 Regression test: `uart_cts_blocks_new_frames_without_aborting_an_in_flight_frame` in `gba.rs`. This validates frame-boundary flow control at the public core API; physical UART bit timing remains host-adapter driven.
+
+
+## Phase 1 follow-up — UART transmitter disable during an in-flight frame — 2026-12-06
+
+Added a GBA-level regression ensuring that disabling UART TX cancels the core's scheduled frame-completion fallback and clears the in-flight transmitter state. Re-enabling TX and starting a new frame must not be affected by the stale completion from the discarded frame.
+
+Regression test: `disabling_uart_transmitter_cancels_its_scheduled_completion` in `gba.rs`. This covers frame lifecycle cancellation; physical bit sequencing remains host-adapter driven.

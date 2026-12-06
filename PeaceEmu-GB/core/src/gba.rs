@@ -1591,6 +1591,34 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn disabling_uart_transmitter_cancels_its_scheduled_completion() {
+        let mut gba = test_gba();
+        // UART mode, TX enabled, FIFO enabled, CTS disabled.
+        gba.sysbus.store_16(0x0400_0128, 0x7d80, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7d80, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x5a, MemoryAccess::NonSeq);
+
+        assert!(gba.take_uart_transmit_frame().is_some());
+        assert!(gba.io_devs.serial.uart_tx_in_flight);
+        assert_eq!(gba.scheduler.peek_next(), Some(EventType::UartTransmitComplete));
+
+        // Disabling TX while a frame is in flight must cancel the core fallback
+        // event and discard the transmitter's in-flight state.
+        gba.sysbus.store_16(0x0400_0128, 0x7900, MemoryAccess::NonSeq);
+        assert!(!gba.io_devs.serial.uart_tx_in_flight);
+        assert_ne!(gba.scheduler.peek_next(), Some(EventType::UartTransmitComplete));
+        assert!(!gba.complete_uart_transmit_byte());
+
+        // Re-enable TX and send a fresh byte. No stale event may complete it.
+        gba.sysbus.store_16(0x0400_0128, 0x7d80, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0xa5, MemoryAccess::NonSeq);
+        assert!(gba.take_uart_transmit_frame().is_some());
+        assert!(gba.io_devs.serial.uart_tx_in_flight);
+        gba.complete_uart_transmit_byte();
+        assert!(!gba.io_devs.serial.uart_tx_in_flight);
+    }
+
+    #[test]
     fn uart_cts_blocks_new_frames_without_aborting_an_in_flight_frame() {
         let mut gba = test_gba();
         // Enter UART mode, enable TX/RX and FIFO, and require asserted CTS.

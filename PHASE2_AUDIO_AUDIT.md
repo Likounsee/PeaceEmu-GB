@@ -293,3 +293,10 @@ Regression test: `fifo_matches_reference_queue_under_long_mixed_read_write_seque
 Added an exact-boundary regression for delayed timer batches that consume the final queued sample. When the batch contains exactly as many timer overflows as available FIFO bytes, the DAC retains the final sample value for that tick; silence is selected only on the next timer overflow. This distinguishes an exactly-emptying batch from a true underflow batch, where additional overflows occur after the FIFO has emptied.
 
 Regression test: `fifo_outputs_last_sample_until_the_first_overflow_after_emptying` in `sound/mod.rs`.
+
+
+## Phase 2 follow-up — timer overflow arithmetic differential test — 2026-12-06
+
+Added a deterministic 20,000-case differential regression comparing the O(1) timer counter/overflow calculation with a per-tick reference model. Cases vary the live counter, reload value and elapsed tick batch, including large batches that cross multiple reload boundaries.
+
+Regression test: `counter_advance_matches_cycle_by_cycle_reference_across_reload_boundaries` in `timer.rs`. This validates timer arithmetic independently of scheduler/IRQ/cascade dispatch.
