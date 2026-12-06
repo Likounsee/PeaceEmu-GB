@@ -1600,12 +1600,10 @@ mod dma_execution_tests {
 
         assert!(gba.take_uart_transmit_frame().is_some());
         assert!(gba.scheduler.cycles_until_event(EventType::UartTransmitComplete).is_some());
-        assert!(gba.scheduler.cycles_until_event(EventType::UartTransmitComplete).is_some());
 
         // Disabling TX while a frame is in flight must cancel the core fallback
         // event and discard the transmitter's in-flight state.
         gba.sysbus.store_16(0x0400_0128, 0x7900, MemoryAccess::NonSeq);
-        assert!(gba.scheduler.cycles_until_event(EventType::UartTransmitComplete).is_none());
         assert!(gba.scheduler.cycles_until_event(EventType::UartTransmitComplete).is_none());
         assert!(!gba.complete_uart_transmit_byte());
 
@@ -1613,11 +1611,10 @@ mod dma_execution_tests {
         gba.sysbus.store_16(0x0400_0128, 0x7d80, MemoryAccess::NonSeq);
         gba.sysbus.store_16(0x0400_012a, 0xa5, MemoryAccess::NonSeq);
         assert!(gba.take_uart_transmit_frame().is_some());
-        assert!(gba.io_devs.serial.uart_tx_in_flight);
+        assert!(gba.scheduler.cycles_until_event(EventType::UartTransmitComplete).is_some());
         gba.complete_uart_transmit_byte();
-        assert!(!gba.io_devs.serial.uart_tx_in_flight);
+        assert!(gba.scheduler.cycles_until_event(EventType::UartTransmitComplete).is_none());
     }
-
     #[test]
     fn uart_cts_blocks_new_frames_without_aborting_an_in_flight_frame() {
         let mut gba = test_gba();
