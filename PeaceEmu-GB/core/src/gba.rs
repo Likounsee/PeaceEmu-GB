@@ -1419,6 +1419,19 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn uart_completion_callback_while_idle_is_ignored() {
+        let mut gba = test_gba();
+        let serial_irq = 1 << Interrupt::SerialCommunication as u16;
+
+        // A delayed host callback may arrive after a transfer was aborted or
+        // after the adapter was detached. It must not synthesize completion.
+        assert!(!gba.complete_uart_transmit_byte());
+        assert_eq!(gba.interrupt_flags.get().value() & serial_irq, 0);
+        assert!(!gba.complete_uart_transmit_byte());
+        assert_eq!(gba.interrupt_flags.get().value() & serial_irq, 0);
+    }
+
+    #[test]
     fn extended_waitcnt_mirrors_updates_ewram_timing_and_survives_save_state() {
         let mut gba = test_gba();
         assert_eq!(gba.sysbus.load_16(0x0400_0800, MemoryAccess::NonSeq), 0x0020);
