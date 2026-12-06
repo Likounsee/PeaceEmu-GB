@@ -280,7 +280,27 @@ pub struct DmaController {
 
 impl InterruptConnect for DmaController {
     fn connect_irq(&mut self, interrupt_flags: SharedInterruptFlags) {
-        for channel in &mut self.channels {
+        for (channel_id, channel) in self.channels.iter_mut().enumerate() {
+            if channel.id != channel_id {
+                warn!(
+                    "discarding restored DMA channel with mismatched identity (slot={}, serialized={})",
+                    channel_id, channel.id
+                );
+
+                // The array slot is the hardware identity. A mismatched
+                // serialized ID may have selected the wrong address masks,
+                // transfer length and interrupt line, so do not resume it.
+                channel.id = channel_id;
+                channel.irq = Interrupt::from_usize(channel_id + 8)
+                    .expect("DMA channel interrupt index is valid");
+                channel.ctrl.set_enabled(false);
+                channel.running = false;
+                channel.fifo_mode = false;
+                channel.internal.remaining = 0;
+                channel.internal.sequential = false;
+                self.pending_set &= !(1 << channel_id);
+            }
+
             channel.interrupt_flags = interrupt_flags.clone();
         }
     }
@@ -487,6 +507,35 @@ mod tests {
     }
 
 
+
+
+    #[test]
+    fn reconnecting_dma_channels_repairs_mismatched_restored_identity() {
+        let flags = interrupt_flags();
+        let mut dmac = DmaController::new(flags.clone());
+
+        let channel = &mut dmac.channels[2];
+        channel.id = 0;
+        channel.irq = Interrupt::from_usize(8).unwrap();
+        channel.ctrl.set_enabled(true);
+        channel.running = true;
+        channel.fifo_mode = true;
+        channel.internal.remaining = 4;
+        channel.internal.sequential = true;
+        dmac.pending_set = 1 << 2;
+
+        dmac.connect_irq(flags);
+
+        let channel = &dmac.channels[2];
+        assert_eq!(channel.id, 2);
+        assert_eq!(channel.irq, Interrupt::from_usize(10).unwrap());
+        assert!(!channel.ctrl.is_enabled());
+        assert!(!channel.running);
+        assert!(!channel.fifo_mode);
+        assert_eq!(channel.internal.remaining, 0);
+        assert!(!channel.internal.sequential);
+        assert_eq!(dmac.pending_set & (1 << 2), 0);
+    }
 
     #[test]
     fn restored_pending_dma_lengths_are_bounded_by_hardware_transfer_limits() {
