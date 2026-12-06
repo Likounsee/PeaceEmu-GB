@@ -5315,12 +5315,16 @@ mod dma_execution_tests {
             .cycles_until_event(EventType::UartTransmitComplete)
             .expect("first frame completion must be scheduled");
 
-        // A baud-register write affects the next frame, not the frame already
-        // being shifted out. Its completion deadline must remain unchanged.
+        // A register bus write itself consumes a CPU cycle. Compare the
+        // remaining deadline after that access, not against the old relative
+        // countdown, to prove the in-flight absolute deadline did not move.
+        let timestamp_before_control_write = gba.scheduler.timestamp();
         gba.sysbus.store_16(0x0400_0128, 0x7d81, MemoryAccess::NonSeq);
+        let elapsed_during_control_write =
+            gba.scheduler.timestamp() - timestamp_before_control_write;
         assert_eq!(
             gba.scheduler.cycles_until_event(EventType::UartTransmitComplete),
-            Some(first_deadline)
+            Some(first_deadline.saturating_sub(elapsed_during_control_write))
         );
         assert_eq!(gba.uart_baud_rate(), Some(38_400));
 
