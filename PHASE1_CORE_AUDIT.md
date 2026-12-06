@@ -715,3 +715,12 @@ Regression test: `uart_cts_blocks_new_frames_without_aborting_an_in_flight_frame
 Added a GBA-level regression ensuring that disabling UART TX cancels the core's scheduled frame-completion fallback and clears the in-flight transmitter state. Re-enabling TX and starting a new frame must not be affected by the stale completion from the discarded frame.
 
 Regression test: `disabling_uart_transmitter_cancels_its_scheduled_completion` in `gba.rs`. This covers frame lifecycle cancellation; physical bit sequencing remains host-adapter driven.
+
+
+## Phase 1 follow-up — DMA bus/event boundary audit — 2026-12-06
+
+Re-audited the DMA transfer-unit path from `Gba::single_step` through `DmaController::perform_work` and `DmaChannel::transfer_unit` into `SysBus::dma_load_16/32` and `dma_store_16/32`. Each source read and destination write advances the shared scheduler timestamp through `SysBus::add_cycles`, but scheduler events are dispatched by `Gba::run` only after the complete `single_step` returns. A DMA unit currently performs its read and write inside one `transfer_unit` call, so a GPU/timer event whose deadline falls between those bus accesses is not applied until after the destination access. In particular, the DMA video-access gate observes GPU status flags that may be stale relative to the advanced scheduler timestamp.
+
+This is a concrete event-ordering boundary in the current architecture, not yet a confirmed hardware-visible failure: changing it safely requires separating DMA read and write phases or introducing a bus-owned event-dispatch contract without re-entering the emulator scheduler through aliased `SysBus` state. No speculative behavior change was made. Next work should add a regression with a DMA read/write pair straddling a documented HBlank/VBlank transition, then implement the smallest safe phase split and verify CPU/DMA priority and waitstate accounting.
+
+The audit also reconfirmed that pending DMA channels are selected in channel-number priority order and that only one transfer unit is executed per `single_step`. The current CI at commit `e8aafa4` is green on Linux, macOS and Windows, including debugger-feature tests. This audit adds no new hardware-conformance claim.
