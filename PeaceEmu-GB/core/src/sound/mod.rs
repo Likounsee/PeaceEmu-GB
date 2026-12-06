@@ -3609,6 +3609,84 @@ mod dma_fifo_trigger_tests {
 
 
     #[test]
+    fn psg_register_writes_at_sequencer_boundaries_match_cycle_reference() {
+        fn configured_sound() -> SoundController {
+            let mut scheduler = Scheduler::new();
+            let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+            sound.handle_write(REG_SOUNDCNT_X, 1 << 7);
+            sound.handle_write(REG_SOUND1CNT_L, (1 << 4) | 1);
+            sound.handle_write(REG_SOUND1CNT_H, (1 << 11) | (8 << 12));
+            sound.handle_write(REG_SOUND1CNT_X, 1800 | (1 << 14) | (1 << 15));
+            sound.handle_write(REG_SOUND2CNT_L, (1 << 11) | (9 << 12));
+            sound.handle_write(REG_SOUND2CNT_H, 520 | (1 << 14) | (1 << 15));
+            sound.handle_write(REG_SOUND3CNT_L, 1 << 7);
+            sound.handle_write(REG_SOUND3CNT_H, 236);
+            sound.handle_write(REG_SOUND3CNT_X, 300 | (1 << 14) | (1 << 15));
+            sound.handle_write(REG_SOUND4CNT_L, (1 << 11) | (7 << 12));
+            sound.handle_write(REG_SOUND4CNT_H, 3 | (1 << 14) | (1 << 15));
+            sound
+        }
+
+        fn advance_pair(
+            batched: &mut SoundController,
+            reference: &mut SoundController,
+            cycles: usize,
+        ) {
+            batched.advance_channels_by(cycles);
+            for _ in 0..cycles {
+                reference.advance_channels_by(1);
+            }
+        }
+
+        let mut batched = configured_sound();
+        let mut reference = configured_sound();
+
+        // Change sweep immediately before its first edge, then retrigger and
+        // change envelope/length controls on later shared-sequencer boundaries.
+        advance_pair(&mut batched, &mut reference, 65_535);
+        batched.handle_write(REG_SOUND1CNT_L, (2 << 4) | 2);
+        reference.handle_write(REG_SOUND1CNT_L, (2 << 4) | 2);
+
+        advance_pair(&mut batched, &mut reference, 1);
+        batched.handle_write(REG_SOUND1CNT_X, 900 | (1 << 14) | (1 << 15));
+        reference.handle_write(REG_SOUND1CNT_X, 900 | (1 << 14) | (1 << 15));
+
+        advance_pair(&mut batched, &mut reference, 163_840);
+        batched.handle_write(REG_SOUND1CNT_H, (1 << 11) | (6 << 12));
+        reference.handle_write(REG_SOUND1CNT_H, (1 << 11) | (6 << 12));
+
+        advance_pair(&mut batched, &mut reference, 32_768);
+        batched.handle_write(REG_SOUND2CNT_H, 760 | (1 << 14) | (1 << 15));
+        reference.handle_write(REG_SOUND2CNT_H, 760 | (1 << 14) | (1 << 15));
+        batched.handle_write(REG_SOUND3CNT_X, 420 | (1 << 14) | (1 << 15));
+        reference.handle_write(REG_SOUND3CNT_X, 420 | (1 << 14) | (1 << 15));
+
+        advance_pair(&mut batched, &mut reference, 229_376);
+
+        assert_eq!(batched.cycles, reference.cycles);
+        assert_eq!(batched.sqr1_phase_cycles, reference.sqr1_phase_cycles);
+        assert_eq!(batched.sqr2_phase_cycles, reference.sqr2_phase_cycles);
+        assert_eq!(batched.wave_phase_cycles, reference.wave_phase_cycles);
+        assert_eq!(batched.noise_phase_cycles, reference.noise_phase_cycles);
+        assert_eq!(batched.sqr1_sweep_cycles, reference.sqr1_sweep_cycles);
+        assert_eq!(batched.sqr1_sweep_shadow, reference.sqr1_sweep_shadow);
+        assert_eq!(batched.sqr1_sweep_enabled, reference.sqr1_sweep_enabled);
+        assert_eq!(batched.sqr1_sweep_negate_used, reference.sqr1_sweep_negate_used);
+        assert_eq!(batched.sqr1_rate, reference.sqr1_rate);
+        assert_eq!(batched.sqr1_cur_vol, reference.sqr1_cur_vol);
+        assert_eq!(batched.sqr2_cur_vol, reference.sqr2_cur_vol);
+        assert_eq!(batched.noise_cur_vol, reference.noise_cur_vol);
+        assert_eq!(batched.sqr1_length, reference.sqr1_length);
+        assert_eq!(batched.sqr2_length, reference.sqr2_length);
+        assert_eq!(batched.wave_length, reference.wave_length);
+        assert_eq!(batched.noise_length, reference.noise_length);
+        assert_eq!(batched.noise_lfsr, reference.noise_lfsr);
+        assert_eq!(batched.noise_output_high, reference.noise_output_high);
+        assert_eq!(batched.wave_active, reference.wave_active);
+        assert_eq!(batched.noise_active, reference.noise_active);
+    }
+
+    #[test]
     fn psg_sequencer_batch_matches_one_cycle_reference_across_sweep_overflow() {
         fn configured_sound() -> SoundController {
             let mut scheduler = Scheduler::new();
