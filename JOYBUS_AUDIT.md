@@ -96,3 +96,10 @@ Code commit: [1fa5dc4](https://github.com/Likounsee/PeaceEmu-GB/commit/1fa5dc4ef
 Corrected the JOYCNT interrupt-enable mask to bit 5, as specified by both Nintendo AGB Programming Manual revisions cited in the hardware audit. The previous implementation incorrectly used bit 6, despite the audit documenting bit 5. Device Reset (0xFF), AGB Data Write (0x15), and AGB Data Read (0x14) now all return the IRQ request condition when bit 5 is enabled; Type/Status Request (0x00) remains non-interrupting.
 
 Regression test: `joybus_host_commands_gate_all_documented_irqs_with_control_bit_five` proves bit 6 alone does not request an IRQ and bit 5 gates all three documented commands. This corrects an implementation/documentation mismatch; JOYBUS physical line timing and host-peer integration remain open.
+
+
+## Phase 1 implementation correction — core IRQ integration regression — 2026-12-06
+
+The GBA-level JOYBUS integration test now verifies the actual interrupt controller, not only the controller's returned IRQ boolean. It confirms JOYCNT bit 6 alone does not raise SerialCommunication, while bit 5 raises it for AGB Data Write (0x15), AGB Data Read (0x14), and Device Reset (0xFF). The test acknowledges IF between commands so each command's interrupt edge is independently observable. Save-state fixtures now enable bit 5, matching the documented hardware register.
+
+Regression test: `joybus_word_access_side_effects_and_host_irq_are_preserved` in `gba.rs`. This closes the IRQ-enable/command-IRQ mismatch at both controller and GBA integration boundaries; electrical signaling remains outside the current host-assisted implementation.

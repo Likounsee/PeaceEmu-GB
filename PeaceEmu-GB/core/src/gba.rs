@@ -1449,9 +1449,20 @@ mod dma_execution_tests {
     #[test]
     fn joybus_word_access_side_effects_and_host_irq_are_preserved() {
         let mut gba = test_gba();
+        let serial_irq = 1 << Interrupt::SerialCommunication as u16;
         gba.sysbus.store_16(0x0400_0134, 0xc000, MemoryAccess::NonSeq);
-        gba.sysbus.store_16(0x0400_0140, 0x0040, MemoryAccess::NonSeq);
+
+        // JOYCNT bit 6 is not the documented JOYBUS IRQ enable.
+        gba.sysbus.store_16(0x0400_0140, 0x0020, MemoryAccess::NonSeq);
         assert_eq!(gba.joybus_execute_host_command(0x15, [0x78, 0x56, 0x34, 0x12]), Some(vec![0x08]));
+        assert_eq!(gba.interrupt_flags.get().value() & serial_irq, 0);
+
+        // Bit 5 enables the documented Data Write, Data Read and Device Reset IRQs.
+        gba.sysbus.store_16(0x0400_0140, 0x0020, MemoryAccess::NonSeq);
+        assert_eq!(gba.joybus_execute_host_command(0x15, [0x78, 0x56, 0x34, 0x12]), Some(vec![0x08]));
+        assert_ne!(gba.interrupt_flags.get().value() & serial_irq, 0);
+        gba.sysbus.store_16(0x0400_0202, serial_irq, MemoryAccess::NonSeq);
+
         assert_eq!(gba.sysbus.load_16(0x0400_0158, MemoryAccess::NonSeq) & 0x0008, 0x0008);
         assert_eq!(gba.sysbus.load_32(0x0400_0150, MemoryAccess::NonSeq), 0x1234_5678);
         assert_eq!(gba.sysbus.load_16(0x0400_0158, MemoryAccess::NonSeq) & 0x0008, 0);
@@ -1459,9 +1470,11 @@ mod dma_execution_tests {
         assert_eq!(gba.sysbus.load_16(0x0400_0158, MemoryAccess::NonSeq) & 0x0002, 0x0002);
         assert_eq!(gba.joybus_execute_host_command(0x14, [0; 4]), Some(vec![0xef, 0xcd, 0xab, 0x89, 0x02]));
         assert_eq!(gba.sysbus.load_16(0x0400_0158, MemoryAccess::NonSeq) & 0x0002, 0);
-        assert_eq!(gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16), 0);
+        assert_ne!(gba.interrupt_flags.get().value() & serial_irq, 0);
+        gba.sysbus.store_16(0x0400_0202, serial_irq, MemoryAccess::NonSeq);
+
         assert_eq!(gba.joybus_execute_host_command(0xff, [0; 4]), Some(vec![0x00, 0x04, 0x00]));
-        assert_ne!(gba.interrupt_flags.get().value() & (1 << Interrupt::SerialCommunication as u16), 0);
+        assert_ne!(gba.interrupt_flags.get().value() & serial_irq, 0);
     }
 
     #[test]
