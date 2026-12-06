@@ -205,6 +205,20 @@ impl DmaChannel {
 }
 
 
+/// Reject impossible in-flight transfer lengths restored from an external save state.
+/// Normal requests are initialized by queue_channel and cannot exceed these limits.
+#[inline]
+fn has_valid_pending_transfer_length(channel: &DmaChannel) -> bool {
+    let maximum = if channel.fifo_mode {
+        4
+    } else if channel.id == 3 {
+        0x1_0000
+    } else {
+        0x0_4000
+    };
+    (1..=maximum).contains(&channel.internal.remaining)
+}
+
 /// DMA0 source addresses and DMA0-2 destinations use the 27-bit internal bus.
 #[inline]
 fn dma_source_address_mask(channel_id: usize) -> u32 {
@@ -295,6 +309,16 @@ impl DmaController {
         let Some(id) = self.highest_priority_pending_channel() else {
             return;
         };
+
+        if !has_valid_pending_transfer_length(&self.channels[id]) {
+            log::warn!(
+                "discarding invalid restored DMA{} transfer length {}",
+                id,
+                self.channels[id].internal.remaining
+            );
+            self.pending_set &= !(1 << id);
+            return;
+        }
 
         if self.channels[id].transfer_unit(sb) {
             self.pending_set &= !(1 << id);
@@ -438,6 +462,35 @@ mod tests {
         Rc::new(Cell::new(Default::default()))
     }
 
+
+
+    #[test]
+    fn restored_pending_dma_lengths_are_bounded_by_hardware_transfer_limits() {
+        let flags = interrupt_flags();
+        for channel_id in 0..4 {
+            let mut channel = DmaChannel::new(channel_id, flags.clone());
+            let maximum = if channel_id == 3 { 0x1_0000 } else { 0x0_4000 };
+
+            channel.internal.remaining = 1;
+            assert!(has_valid_pending_transfer_length(&channel));
+            channel.internal.remaining = maximum;
+            assert!(has_valid_pending_transfer_length(&channel));
+
+            channel.internal.remaining = 0;
+            assert!(!has_valid_pending_transfer_length(&channel));
+            channel.internal.remaining = maximum + 1;
+            assert!(!has_valid_pending_transfer_length(&channel));
+            channel.internal.remaining = u32::MAX;
+            assert!(!has_valid_pending_transfer_length(&channel));
+        }
+
+        let mut fifo_channel = DmaChannel::new(1, flags);
+        fifo_channel.fifo_mode = true;
+        fifo_channel.internal.remaining = 4;
+        assert!(has_valid_pending_transfer_length(&fifo_channel));
+        fifo_channel.internal.remaining = 5;
+        assert!(!has_valid_pending_transfer_length(&fifo_channel));
+    }
 
     #[test]
     fn invalid_dma_register_accesses_are_ignored_without_panicking() {
