@@ -2775,6 +2775,37 @@ mod uart_frame_clock_tests {
         assert_eq!(restored.uart_baud_rate(), Some(9_600));
     }
 
+    #[test]
+    fn uart_frame_deadlines_equal_the_sum_of_fractional_bit_deadlines() {
+        // The host adapter may schedule either one whole frame or each
+        // electrical bit edge. Both paths must consume exactly the same
+        // rational-clock phase, including when frame lengths vary.
+        for baud in [9_600, 38_400, 57_600, 115_200] {
+            let mut frame_clock = UartBitClock::new(GBA_CPU_CLOCK_HZ, baud).unwrap();
+            let mut bit_clock = UartBitClock::new(GBA_CPU_CLOCK_HZ, baud).unwrap();
+
+            for frame_index in 0..10_000 {
+                let bit_count = if frame_index % 5 == 0 { 10 } else { 11 };
+                let frame_cycles = frame_clock.next_frame_cycles(bit_count);
+                let bit_cycles: u64 = (0..bit_count)
+                    .map(|_| bit_clock.next_bit_cycles() as u64)
+                    .sum();
+
+                assert_eq!(
+                    frame_cycles,
+                    bit_cycles,
+                    "baud={baud}, frame={frame_index}, bits={bit_count}"
+                );
+                assert_eq!(
+                    frame_clock.remainder(),
+                    bit_clock.remainder(),
+                    "fractional phase diverged at baud={baud}, frame={frame_index}"
+                );
+            }
+        }
+    }
+
+
 
 
 }
