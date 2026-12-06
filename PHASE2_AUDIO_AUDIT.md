@@ -260,3 +260,10 @@ Regression test: `invalid_host_rate_recovers_corrupted_restored_output_rate` inj
 Added a differential test for the logarithmic GF(2) LFSR jump used when audio synchronization batches span many noise clocks. For both 7-bit and 15-bit hardware modes, several non-zero seeds are advanced across short transitions, boundary counts, complete polynomial periods, and a large irregular count; every result is compared with the reference one-clock transition loop. The test also verifies recovery from an all-zero restored state. This validates the optimized jump-ahead primitive against the simple transition definition; it does not replace hardware-ROM audio conformance testing.
 
 Regression test: `noise_lfsr_fast_forward_matches_single_clock_transitions` in `sound/mod.rs`.
+
+
+## Phase 2 follow-up — noise channel batch/fragmentation determinism — 2026-12-06
+
+Added a channel-level differential regression that advances the noise channel through 2,000,003 CPU cycles in one synchronization batch and compares it with 2,000 batches plus a final three-cycle update. Both 7-bit and 15-bit LFSR modes are exercised with nontrivial initial states and a phase positioned immediately before a clock edge. The test compares the final LFSR, emitted output polarity, divider phase, channel activity and global APU cycle count. This checks that the logarithmic fast-forward path preserves externally relevant noise state regardless of audio synchronization granularity.
+
+Regression test: `noise_channel_large_sync_batches_match_fragmented_clocking` in `sound/mod.rs`.

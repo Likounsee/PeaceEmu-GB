@@ -1611,6 +1611,47 @@ mod dma_fifo_trigger_tests {
     }
 
     #[test]
+    fn noise_channel_large_sync_batches_match_fragmented_clocking() {
+        for short in [false, true] {
+            let mut scheduler = Scheduler::new();
+            let mut batched = SoundController::new(&mut scheduler, 32_768.0);
+            batched.mse = true;
+            batched.noise_active = true;
+            batched.noise_short = short;
+            batched.noise_divisor = 3;
+            batched.noise_shift = 2;
+            batched.noise_phase_cycles = batched.noise_period() - 1;
+            batched.noise_lfsr = if short { 0x0053 } else { 0x5123 };
+            batched.noise_output_high = false;
+            batched.noise_cur_vol = 11;
+            batched.noise_initial_vol = 11;
+            batched.noise_step_time = 0;
+            batched.noise_timed = false;
+
+            let mut fragmented = batched.clone();
+            batched.advance_channels_by(2_000_003);
+            for _ in 0..2_000 {
+                fragmented.advance_channels_by(1_000);
+            }
+            fragmented.advance_channels_by(3);
+
+            assert_eq!(batched.noise_lfsr, fragmented.noise_lfsr, "short={short}");
+            assert_eq!(
+                batched.noise_output_high,
+                fragmented.noise_output_high,
+                "short={short}",
+            );
+            assert_eq!(
+                batched.noise_phase_cycles,
+                fragmented.noise_phase_cycles,
+                "short={short}",
+            );
+            assert_eq!(batched.noise_active, fragmented.noise_active, "short={short}");
+            assert_eq!(batched.cycles, fragmented.cycles, "short={short}");
+        }
+    }
+
+    #[test]
     fn noise_channel_trigger_sets_status_and_generates_signed_output() {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);
