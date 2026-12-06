@@ -547,7 +547,7 @@ impl SoundController {
             },
             REG_WAVE_RAM..=REG_WAVE_RAM_END => {
                 let offset = (io_addr - REG_WAVE_RAM) as usize;
-                let start = (self.wave_bank ^ 1) * 16 + offset;
+                let start = ((self.wave_bank & 1) ^ 1) * 16 + offset;
                 u16::from_le_bytes([self.wave_ram[start], self.wave_ram[start + 1]])
             },
             REG_SOUNDCNT_L => {
@@ -872,7 +872,7 @@ impl SoundController {
 
             REG_WAVE_RAM..=REG_WAVE_RAM_END => {
                 let offset = (io_addr - REG_WAVE_RAM) as usize;
-                let start = (self.wave_bank ^ 1) * 16 + offset;
+                let start = ((self.wave_bank & 1) ^ 1) * 16 + offset;
                 self.wave_ram[start..start + 2].copy_from_slice(&value.to_le_bytes());
             }
 
@@ -974,10 +974,13 @@ impl SoundController {
         let step_period = (2048 - self.wave_rate) * 8;
         let sample_count = if self.wave_dimension_64 { 64 } else { 32 };
         let sample_index = (self.wave_phase_cycles / step_period) % sample_count;
+        // The bank selector is one hardware bit; constrain restored state
+        // before it participates in wave-RAM indexing.
+        let active_bank = self.wave_bank & 1;
         let (bank, index) = if self.wave_dimension_64 {
-            (self.wave_bank ^ (sample_index / 32), sample_index % 32)
+            (active_bank ^ (sample_index / 32), sample_index % 32)
         } else {
-            (self.wave_bank, sample_index)
+            (active_bank, sample_index)
         };
         let packed = self.wave_ram[bank * 16 + index / 2];
         let nibble = if index & 1 == 0 {
@@ -1542,6 +1545,27 @@ mod dma_fifo_trigger_tests {
         // DMA1: enabled, repeat, special timing (sound FIFO).
         dmac.write_16(1, 10, (1 << 15) | (1 << 9) | (3 << 12), &mut scheduler);
         dmac
+    }
+
+    #[test]
+    fn corrupted_wave_bank_is_constrained_before_wave_ram_access() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.wave_bank = usize::MAX;
+        sound.wave_active = true;
+        sound.wave_dimension_64 = true;
+        sound.wave_volume = 1;
+        sound.wave_rate = 2_047;
+        sound.wave_ram[0] = 0x12;
+        sound.wave_ram[16] = 0xf0;
+
+        assert_eq!(sound.wave3_sample(), 112);
+        assert_eq!(sound.handle_read(REG_WAVE_RAM), 0x0012);
+
+        sound.handle_write(REG_WAVE_RAM, 0x3456);
+        assert_eq!(sound.wave_ram[0], 0x56);
+        assert_eq!(sound.wave_ram[1], 0x34);
     }
 
     #[test]
