@@ -392,14 +392,18 @@ impl DmaController {
                 let start_immediately = self.channels[channel_id].write_dma_ctrl(value, self.trace);
                 #[cfg(not(feature = "debugger"))]
                 let start_immediately = self.channels[channel_id].write_dma_ctrl(value);
-                // A delayed start belongs to the enable transition that scheduled it.
-                // Cancel it before handling this control-register write so an old
-                // activation cannot start a later re-enabled request prematurely.
-                sched.cancel_pending(EventType::DmaActivateChannel(channel_id));
+
                 if start_immediately {
-                    // DMA actually starts after 3 cycles
+                    // Only a 0 -> 1 enable transition starts a new immediate request.
+                    // DMA actually starts after 3 cycles.
+                    sched.cancel_pending(EventType::DmaActivateChannel(channel_id));
                     sched.schedule((EventType::DmaActivateChannel(channel_id), 3));
-                } else {
+                } else if !self.channels[channel_id].ctrl.is_enabled() {
+                    // Disabling DMA cancels both a not-yet-fired immediate activation
+                    // and any queued HBlank/VBlank/FIFO request. Merely updating other
+                    // control bits while DMA remains enabled must not discard a request
+                    // that was already accepted by the hardware.
+                    sched.cancel_pending(EventType::DmaActivateChannel(channel_id));
                     self.deactivate_channel(channel_id);
                 }
             }
@@ -836,6 +840,41 @@ mod tests {
 
         dmac.activate_channel(0);
         assert!(dmac.is_active());
+    }
+
+    #[test]
+    fn updating_control_bits_does_not_cancel_a_queued_timed_dma_request() {
+        let mut dmac = DmaController::new(interrupt_flags());
+        let mut sched = Scheduler::new();
+
+        dmac.channels[0].src = 0x0200_0000;
+        dmac.channels[0].dst = 0x0300_0000;
+        dmac.write_16(0, 10, (1 << 15) | (1 << 12), &mut sched);
+        dmac.notify_from_gpu(TIMING_VBLANK);
+        assert!(dmac.is_channel_pending(0));
+
+        // IRQ enable is independent of the already-accepted VBlank request.
+        dmac.write_16(0, 10, (1 << 15) | (1 << 14) | (1 << 12), &mut sched);
+
+        assert!(dmac.is_channel_pending(0));
+        assert!(dmac.channels[0].running);
+    }
+
+    #[test]
+    fn updating_control_bits_preserves_the_original_delayed_activation() {
+        let mut dmac = DmaController::new(interrupt_flags());
+        let mut sched = Scheduler::new();
+
+        dmac.write_16(0, 10, 1 << 15, &mut sched);
+        dmac.write_16(0, 10, (1 << 15) | (1 << 14), &mut sched);
+
+        sched.update(2);
+        assert_eq!(sched.pop_pending_event(), None);
+        sched.update(1);
+        assert_eq!(
+            sched.pop_pending_event(),
+            Some((EventType::DmaActivateChannel(0), 3))
+        );
     }
 
     #[test]
