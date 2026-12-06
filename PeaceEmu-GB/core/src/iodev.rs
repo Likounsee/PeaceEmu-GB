@@ -2661,6 +2661,36 @@ mod uart_fifo_state_tests {
 
 
     #[test]
+    fn gpio_pin_mux_matches_every_direction_latch_and_external_input_combination() {
+        let mut io = test_io_devices();
+
+        for directions in 0u16..16 {
+            for outputs in 0u16..16 {
+                for external_inputs in 0u16..16 {
+                    let rcnt = 0x8000 | (directions << 4) | outputs;
+                    io.write_16(0x0134, rcnt);
+                    io.set_serial_gpio_inputs(external_inputs as u8);
+
+                    let expected_outputs = (outputs & directions) as u8;
+                    let expected_inputs = (external_inputs & !directions & 0x0f) as u8;
+                    let expected_pins = expected_outputs | expected_inputs;
+
+                    assert_eq!(
+                        io.serial_gpio_output_state(),
+                        Some((directions as u8, expected_outputs)),
+                        "direction={directions:04b}, outputs={outputs:04b}, inputs={external_inputs:04b}"
+                    );
+                    assert_eq!(
+                        io.read_16(0x0134) & 0x000f,
+                        expected_pins as u16,
+                        "direction={directions:04b}, outputs={outputs:04b}, inputs={external_inputs:04b}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn gpio_pin_reads_mux_external_inputs_and_gba_outputs_by_direction() {
         let mut io = test_io_devices();
 
