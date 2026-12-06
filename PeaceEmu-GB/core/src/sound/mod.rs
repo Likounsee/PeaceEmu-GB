@@ -1508,6 +1508,34 @@ mod dma_fifo_trigger_tests {
     }
 
     #[test]
+    fn sound_bias_masks_reserved_bits_and_selects_all_pwm_rates() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+
+        // SOUNDBIAS bit 0 and bits 10-13 are unused. Bits 1-9 hold
+        // the bias value; bits 14-15 select the PWM sampling rate.
+        for (resolution, expected_rate, expected_period) in [
+            (0u16, 32_768.0f32, 512usize),
+            (1, 65_536.0, 256),
+            (2, 131_072.0, 128),
+            (3, 262_144.0, 64),
+        ] {
+            let value = 0x03ff | (resolution << 14) | 0x3c01;
+            sound.handle_write(REG_SOUNDBIAS, value);
+            assert_eq!(sound.handle_read(REG_SOUNDBIAS), 0xc3fe & value);
+            assert_eq!(sound.sample_period(), expected_period);
+            assert_eq!(sound.sample_rate, expected_rate);
+        }
+
+        // SOUNDBIAS remains writable while master sound is disabled.
+        sound.handle_write(REG_SOUNDCNT_X, 0);
+        sound.handle_write(REG_SOUNDBIAS, 0x8200);
+        assert_eq!(sound.handle_read(REG_SOUNDBIAS), 0x8200);
+        assert_eq!(sound.sample_period(), 128);
+        assert_eq!(sound.sample_rate, 131_072.0);
+    }
+
+    #[test]
     fn sound_status_reports_channel1_trigger_and_master_enable() {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);

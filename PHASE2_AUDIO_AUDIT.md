@@ -239,3 +239,10 @@ Regression test: `square1_length_clock_continues_after_sweep_overflow_in_large_b
 The SOUNDBIAS offset/clamp/subtract operation now uses a 32-bit intermediate instead of performing the offset addition in `i16`. The current mixer output is normally bounded, but this prevents debug overflow or optimized-build wrapping if an extreme signed sample reaches the bias stage after restored-state corruption or future mixer changes.
 
 Regression test: `sound_bias_clamps_extreme_signed_samples_without_overflow` covers both `i16` extremes and a value below the DAC window. This hardens arithmetic safety; it does not change the intended 10-bit DAC clamp or establish hardware-ROM conformance.
+
+
+## Phase 2 follow-up — SOUNDBIAS register mask and PWM rate matrix — 2026-12-06
+
+Added a register-level regression covering all four SOUNDBIAS PWM resolution settings. It verifies the implemented writable mask (bias bits 1–9 and resolution bits 14–15), reserved/bit-zero masking, the corresponding 32.768/65.536/131.072/262.144 kHz sample rates and 512/256/128/64-cycle sample periods. It also confirms SOUNDBIAS remains writable while master sound is disabled.
+
+Regression test: `sound_bias_masks_reserved_bits_and_selects_all_pwm_rates` in `sound/mod.rs`. Register layout cross-checked against gbadoc and GBATEK; no hardware-ROM conformance claim is made.
