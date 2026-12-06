@@ -1453,7 +1453,7 @@ mod dma_execution_tests {
         gba.sysbus.store_16(0x0400_0134, 0xc000, MemoryAccess::NonSeq);
 
         // JOYCNT bit 6 is not the documented JOYBUS IRQ enable.
-        gba.sysbus.store_16(0x0400_0140, 0x0020, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0140, 0x0040, MemoryAccess::NonSeq);
         assert_eq!(gba.joybus_execute_host_command(0x15, [0x78, 0x56, 0x34, 0x12]), Some(vec![0x08]));
         assert_eq!(gba.interrupt_flags.get().value() & serial_irq, 0);
 
