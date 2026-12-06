@@ -96,7 +96,7 @@ impl DmaChannel {
     }
 
     pub fn write_dma_ctrl(&mut self, value: u16, #[cfg(feature = "debugger")] trace: bool) -> bool {
-        let ctrl = DmaChannelCtrl(value);
+        let ctrl = DmaChannelCtrl(value & dma_control_mask(self.id));
         let timing = ctrl.timing();
         let mut start_immediately = false;
         if ctrl.is_enabled() && ctrl.src_adj() == 3 {
@@ -246,6 +246,12 @@ fn dma_destination_address_mask(channel_id: usize) -> u32 {
     }
 }
 
+/// DMA control bits 0-4 are unused; bit 11 is implemented only by DMA3.
+#[inline]
+fn dma_control_mask(channel_id: usize) -> u16 {
+    if channel_id == 3 { 0xffe0 } else { 0xf7e0 }
+}
+
 /// Compute a DMA address delta using the GBA's 32-bit address arithmetic.
 #[inline]
 fn dma_address_delta(adjustment: u32, word_size: u32, is_destination: bool) -> u32 {
@@ -370,7 +376,7 @@ impl DmaController {
             4 => ch.dst as u16,
             6 => (ch.dst >> 16) as u16,
             8 => ch.wc as u16,
-            10 => ch.ctrl.0,
+            10 => ch.ctrl.0 & dma_control_mask(channel_id),
             _ => 0,
         }
     }
@@ -644,6 +650,24 @@ mod tests {
     #[test]
     fn prohibited_dma_source_adjustment_uses_increment_fallback() {
         assert_eq!(dma_address_delta(3, 4, false), 4);
+    }
+
+    #[test]
+    fn dma_control_register_masks_unused_bits_and_dma3_only_drq() {
+        let flags = interrupt_flags();
+        let mut scheduler = Scheduler::new();
+        let mut dmac = DmaController::new(flags);
+
+        for channel_id in 0..4 {
+            dmac.write_16(channel_id, 10, u16::MAX, &mut scheduler);
+            let expected = if channel_id == 3 { 0xffe0 } else { 0xf7e0 };
+            assert_eq!(
+                dmac.read_16(channel_id, 10),
+                expected,
+                "DMA{channel_id} control register must expose only implemented bits"
+            );
+            assert_eq!(dmac.channels[channel_id].ctrl.0, expected);
+        }
     }
 
     #[test]
