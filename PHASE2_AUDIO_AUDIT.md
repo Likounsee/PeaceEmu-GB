@@ -246,3 +246,10 @@ Regression test: `sound_bias_clamps_extreme_signed_samples_without_overflow` cov
 Added a register-level regression covering all four SOUNDBIAS PWM resolution settings. It verifies the implemented writable mask (bias bits 1–9 and resolution bits 14–15), reserved/bit-zero masking, the corresponding 32.768/65.536/131.072/262.144 kHz sample rates and 512/256/128/64-cycle sample periods. It also confirms SOUNDBIAS remains writable while master sound is disabled.
 
 Regression test: `sound_bias_masks_reserved_bits_and_selects_all_pwm_rates` in `sound/mod.rs`. Register layout cross-checked against gbadoc and GBATEK; no hardware-ROM conformance claim is made.
+
+
+## Phase 2 follow-up — resampler output-rate recovery after corrupted restore — 2026-12-06
+
+Hardened `CosineResampler::set_output_rate`: an invalid host rate no longer uses a potentially corrupted restored `out_freq` as its fallback. The setter first validates the previous rate and falls back to 44.1 kHz if necessary, then applies the host rate and resets interpolation phase when recovery or reconfiguration changes the effective rate.
+
+Regression test: `invalid_host_rate_recovers_corrupted_restored_output_rate` injects a NaN output rate and an infinite host rate, verifies recovery to 44.1 kHz and phase reset, then confirms finite output resumes.

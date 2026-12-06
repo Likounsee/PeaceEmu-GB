@@ -108,7 +108,11 @@ impl CosineResampler {
     /// changes. Keeping a phase measured against the old rate would otherwise
     /// cause a burst or a long gap after a device reconfiguration.
     pub fn set_output_rate(&mut self, out_freq: f32) -> bool {
-        let next_rate = sanitize_sample_rate(out_freq, self.out_freq);
+        // A restored resampler may contain an invalid previous output rate.
+        // Do not use that value as the fallback for an invalid host rate:
+        // recover to the standard device rate before comparing or storing it.
+        let previous_rate = sanitize_sample_rate(self.out_freq, 44_100.0);
+        let next_rate = sanitize_sample_rate(out_freq, previous_rate);
         if next_rate == self.out_freq {
             return false;
         }
@@ -223,6 +227,22 @@ mod tests {
         assert!(!resampler.set_output_rate(f32::INFINITY));
         // Invalid changes retain the last known-good output rate.
         assert_eq!(resampler.output_rate(), 48_000.0);
+    }
+
+    #[test]
+    fn invalid_host_rate_recovers_corrupted_restored_output_rate() {
+        let mut resampler = CosineResampler::new(32_768.0, 44_100.0);
+        resampler.out_freq = f32::NAN;
+        resampler.phase = 0.75;
+
+        assert!(resampler.set_output_rate(f32::INFINITY));
+        assert_eq!(resampler.output_rate(), 44_100.0);
+        assert_eq!(resampler.phase, 0.0);
+
+        let mut output = Vec::new();
+        resampler.feed(&[0.25, -0.25], &mut output);
+        assert!(!output.is_empty());
+        assert!(output.iter().all(|sample| sample[0].is_finite() && sample[1].is_finite()));
     }
 
     #[test]
