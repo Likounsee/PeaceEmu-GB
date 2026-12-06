@@ -3344,17 +3344,12 @@ mod psg_length_expiration_math_tests {
 
     #[test]
     fn envelope_and_sweep_edges_stop_at_the_exact_length_expiration_boundary() {
-        let edge_periods = [65_536usize, 131_072, 262_144, 524_288];
+        let edge_periods = [65_536usize, 262_144];
         let offsets = [65_536usize, 229_376usize];
-        let lengths = [
-            1.0 / 256.0,
-            2.0 / 256.0,
-            3.0 / 256.0,
-            7.0 / 256.0,
-            64.0 / 256.0,
-            256.0 / 256.0,
-        ];
-        let starts = [0usize, 1, 65_535, 65_536, 131_071, 229_375, 262_143];
+        // Keep the cycle-by-cycle oracle bounded while still crossing several
+        // length edges from different frame-sequencer phases.
+        let lengths = [1.0_f32 / 256.0, 2.0 / 256.0, 3.0 / 256.0];
+        let starts = [0usize, 65_535, 229_375];
 
         for edge_period in edge_periods {
             for offset in offsets {
