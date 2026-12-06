@@ -745,6 +745,36 @@ mod tests {
     }
 
     #[test]
+    fn reconnecting_dma_controller_discards_oversized_fifo_bursts_only() {
+        let flags = interrupt_flags();
+        let mut dmac = DmaController::new(flags.clone());
+
+        // DMA1 is configured as a sound FIFO request, whose burst is exactly
+        // four words. A restored count of five is impossible and must be
+        // discarded without affecting a valid lower-priority channel.
+        let fifo = &mut dmac.channels[1];
+        fifo.ctrl = DmaChannelCtrl((1 << 15) | (1 << 9) | (3 << 12));
+        fifo.running = true;
+        fifo.fifo_mode = true;
+        fifo.internal.dst_addr = REG_FIFO_A;
+        fifo.internal.remaining = 5;
+
+        let valid = &mut dmac.channels[3];
+        valid.ctrl.set_enabled(true);
+        valid.running = true;
+        valid.internal.remaining = 2;
+        dmac.pending_set = (1 << 1) | (1 << 3);
+
+        dmac.connect_irq(flags);
+
+        assert_eq!(dmac.pending_set, 1 << 3);
+        assert!(dmac.channels[1].fifo_mode);
+        assert_eq!(dmac.channels[1].internal.remaining, 5);
+        assert!(dmac.channels[3].ctrl.is_enabled());
+        assert_eq!(dmac.highest_priority_pending_channel(), Some(3));
+    }
+
+    #[test]
     fn restored_pending_dma_lengths_are_bounded_by_hardware_transfer_limits() {
         let flags = interrupt_flags();
         for channel_id in 0..4 {
