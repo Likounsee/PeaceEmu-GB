@@ -2600,6 +2600,28 @@ mod uart_fifo_state_tests {
     }
 
     #[test]
+    fn uart_fifo_frame_error_preserves_already_received_bytes() {
+        let mut io = test_io_devices();
+        io.serial.control = 0x3000 | 0x0100 | 0x0800 | 0x4000;
+
+        for value in [0x12, 0x34, 0x56, 0x78] {
+            assert!(io.serial.uart_receive_byte(value, false));
+        }
+        assert!(io.serial.uart_receive_byte(0xa5, true));
+        assert_eq!(io.serial.uart_rx_len, 4);
+        assert!(io.serial.uart_error);
+
+        let status = io.serial.read_register(REG_SIOCNT);
+        assert_ne!(status & 0x0040, 0, "framing/parity error must remain visible until SIOCNT is read");
+        assert!(!io.serial.uart_error);
+
+        for expected in [0x12, 0x34, 0x56, 0x78] {
+            assert_eq!(io.serial.read_register(REG_SIODATA8), expected);
+        }
+        assert_eq!(io.serial.uart_rx_len, 0);
+    }
+
+    #[test]
     fn gpio_si_direction_changes_do_not_create_synthetic_falling_edges() {
         let mut io = test_io_devices();
         let irq_mask = 1 << Interrupt::SerialCommunication as u16;

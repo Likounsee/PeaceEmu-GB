@@ -232,3 +232,10 @@ Regression test: `psg_channel_state_is_independent_of_audio_sync_batch_partition
 A differential regression exposed and now fixes a synchronization-partition bug: when square 1 sweep overflow disabled the channel inside a large audio synchronization batch, the code stopped advancing its timed length counter for the remainder of that batch. Fragmented synchronization continued to clock the shared length divider, leaving different saved/runtime channel state. Length advancement is now independent of the channel's active-volume sentinel, so the counter continues to receive frame-sequencer clocks after sweep disables output.
 
 Regression test: `square1_length_clock_continues_after_sweep_overflow_in_large_batches` compares a single 262,144-cycle update with eight 32,768-cycle updates and verifies identical sweep and length state. This addresses the previously documented overflow divergence; full explicit sequencer event ordering and hardware-ROM conformance remain open.
+
+
+## Phase 2 follow-up — overflow-safe SOUNDBIAS arithmetic — 2026-12-06
+
+The SOUNDBIAS offset/clamp/subtract operation now uses a 32-bit intermediate instead of performing the offset addition in `i16`. The current mixer output is normally bounded, but this prevents debug overflow or optimized-build wrapping if an extreme signed sample reaches the bias stage after restored-state corruption or future mixer changes.
+
+Regression test: `sound_bias_clamps_extreme_signed_samples_without_overflow` covers both `i16` extremes and a value below the DAC window. This hardens arithmetic safety; it does not change the intended 10-bit DAC clamp or establish hardware-ROM conformance.

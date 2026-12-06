@@ -675,3 +675,10 @@ Regression test: `gpio_si_direction_changes_do_not_create_synthetic_falling_edge
 Added a GBA-level regression for receive FIFO saturation. After four bytes fill the UART RX FIFO, a fifth byte must raise the configured serial interrupt and set the read-to-clear SIOCNT error flag without overwriting or reordering the four queued bytes. Draining all four bytes must restore the RX-empty status bit.
 
 Regression test: `uart_receive_fifo_overrun_preserves_queued_bytes_and_sets_read_to_clear_error` in `gba.rs`. This covers the full-FIFO overrun path and its externally visible status/IRQ behavior; UART electrical bit sampling remains host-adapter driven.
+
+
+## Phase 1 follow-up — UART receive FIFO frame-error preservation — 2026-12-06
+
+Added a regression for a parity/framing error arriving while the four-byte UART receive FIFO already contains valid data. The erroneous frame sets the read-to-clear SIOCNT error flag and requests the configured serial IRQ, but is not enqueued and does not overwrite or reorder the four valid bytes. The test then drains the original bytes in order.
+
+Regression test: `uart_fifo_frame_error_preserves_already_received_bytes` in `iodev.rs`. This is coverage of the completed-frame decoder/core boundary; bit-level RX sampling is still performed by the host adapter.

@@ -1444,12 +1444,13 @@ fn scale_output_sample(sample: f32) -> i16 {
 
 #[inline(always)]
 fn apply_bias(sample: &mut i16, level: i16) {
-    let mut s = *sample;
-    s += level;
-    // clamp
-    s = s.clamp(0, 0x3ff);
-    s -= level;
-    *sample = s;
+    // Keep the offset/clamp/subtract sequence in a wider type. The current
+    // mixer normally stays well inside i16, but restored or future mixer
+    // configurations must not make the bias addition overflow in debug builds
+    // or wrap in optimized builds.
+    let biased = i32::from(*sample) + i32::from(level);
+    let clamped = biased.clamp(0, 0x3ff);
+    *sample = (clamped - i32::from(level)) as i16;
 }
 
 fn cbit(idx: u8, value: bool) -> u16 {
@@ -1488,6 +1489,22 @@ mod dma_fifo_trigger_tests {
         assert_eq!(scale_output_sample(-1_023.0), i16::MIN);
         assert_eq!(scale_output_sample(f32::NAN), 0);
         assert_eq!(scale_output_sample(f32::INFINITY), 0);
+    }
+
+    #[test]
+    fn sound_bias_clamps_extreme_signed_samples_without_overflow() {
+        let level = 0x03ff;
+        let mut positive = i16::MAX;
+        apply_bias(&mut positive, level);
+        assert_eq!(positive, 0);
+
+        let mut negative = i16::MIN;
+        apply_bias(&mut negative, level);
+        assert_eq!(negative, -level);
+
+        let mut below_window = -2_000;
+        apply_bias(&mut below_window, 0);
+        assert_eq!(below_window, 0);
     }
 
     #[test]
