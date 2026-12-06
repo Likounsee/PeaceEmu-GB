@@ -923,12 +923,13 @@ impl SoundController {
     }
 
     fn noise_period(&self) -> usize {
-        let base_period = if self.noise_divisor == 0 {
-            32
-        } else {
-            64 * self.noise_divisor
-        };
-        base_period << self.noise_shift
+        // NR43 stores a three-bit divisor and a four-bit clock shift. Save
+        // states are untrusted input, so constrain both fields to their
+        // hardware widths before multiplying or shifting.
+        let divisor = self.noise_divisor.min(7);
+        let shift = self.noise_shift.min(15);
+        let base_period = if divisor == 0 { 32 } else { 64 * divisor };
+        base_period << shift
     }
 
     fn normalize_noise_lfsr(&mut self) {
@@ -2565,6 +2566,22 @@ mod dma_fifo_trigger_tests {
 
         assert_eq!(sound.noise_lfsr, 0x0020);
         assert!(!sound.noise_output_high);
+    }
+
+    #[test]
+    fn noise_period_clamps_corrupt_restored_register_fields() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+
+        sound.noise_divisor = usize::MAX;
+        sound.noise_shift = usize::MAX;
+
+        // NR43 is 3 + 4 bits; the maximum valid period is 7 * 64 * 2^15.
+        assert_eq!(sound.noise_period(), 7 * 64 * (1 << 15));
+
+        sound.noise_divisor = 0;
+        sound.noise_shift = 15;
+        assert_eq!(sound.noise_period(), 32 * (1 << 15));
     }
 
     #[test]
