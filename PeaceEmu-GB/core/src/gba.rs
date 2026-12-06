@@ -2332,6 +2332,55 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn multiplayer_invalid_player_id_does_not_consume_transfer_or_raise_irq() {
+        let mut gba = test_gba();
+        gba.set_multiplayer_link_status(false, true, None);
+        gba.sysbus.store_16(0x0400_0128, 0xe000, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0xbeef, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0xe080, MemoryAccess::NonSeq);
+
+        assert!(gba.multiplayer_transfer_active());
+        let irq_mask = 1 << Interrupt::SerialCommunication as u16;
+        assert_eq!(gba.interrupt_flags.get().value() & irq_mask, 0);
+
+        assert!(
+            !gba.complete_multiplayer_transfer([0x1111, 0x2222, 0x3333, 0x4444], 4, false),
+            "player IDs outside the four-console range must be rejected",
+        );
+        assert!(gba.multiplayer_transfer_active(), "invalid host metadata must not finish the transfer");
+        assert_ne!(
+            gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0080,
+            0,
+            "Start/Busy must remain asserted after a rejected completion",
+        );
+        for address in [0x0400_0120, 0x0400_0122, 0x0400_0124, 0x0400_0126] {
+            assert_eq!(
+                gba.sysbus.load_16(address, MemoryAccess::NonSeq),
+                u16::MAX,
+                "rejected completion must not publish partial receive data",
+            );
+        }
+        assert_eq!(gba.interrupt_flags.get().value() & irq_mask, 0);
+
+        assert!(gba.complete_multiplayer_transfer(
+            [0x1111, 0x2222, 0x3333, 0x4444],
+            3,
+            true,
+        ));
+        assert!(!gba.multiplayer_transfer_active());
+        assert_eq!(gba.sysbus.load_16(0x0400_0120, MemoryAccess::NonSeq), 0x1111);
+        assert_eq!(gba.sysbus.load_16(0x0400_0122, MemoryAccess::NonSeq), 0x2222);
+        assert_eq!(gba.sysbus.load_16(0x0400_0124, MemoryAccess::NonSeq), 0x3333);
+        assert_eq!(gba.sysbus.load_16(0x0400_0126, MemoryAccess::NonSeq), 0xbeef);
+        assert_eq!(
+            gba.sysbus.load_16(0x0400_0128, MemoryAccess::NonSeq) & 0x0070,
+            0x0070,
+            "player ID 3 and the communication error flag must be reported",
+        );
+        assert_ne!(gba.interrupt_flags.get().value() & irq_mask, 0);
+    }
+
+    #[test]
     fn gba_exposes_gpio_output_state_for_external_link_adapters() {
         let mut gba = test_gba();
         assert_eq!(gba.serial_gpio_output_state(), None);

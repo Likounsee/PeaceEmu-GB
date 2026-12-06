@@ -141,6 +141,50 @@ mod tests {
     }
 
     #[test]
+    fn fifo_matches_reference_queue_under_long_mixed_read_write_sequences() {
+        use std::collections::VecDeque;
+
+        let mut fifo = SoundFifo::new();
+        let mut reference = VecDeque::new();
+        let mut state = 0x6d2b_79f5u32;
+
+        // Deterministic pseudo-random operations exercise full/empty edges,
+        // repeated wraparound and interleaved producer/consumer behavior.
+        for operation in 0..50_000usize {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+
+            if state & 3 != 0 {
+                let value = (state >> 8) as u8 as i8;
+                fifo.write(value);
+                if reference.len() < SOUND_FIFO_CAPACITY {
+                    reference.push_back(value);
+                }
+            } else {
+                let expected = reference.pop_front().unwrap_or(0);
+                assert_eq!(
+                    fifo.read(),
+                    expected,
+                    "FIFO value diverged from reference at operation {operation}",
+                );
+            }
+
+            assert_eq!(
+                fifo.count(),
+                reference.len(),
+                "FIFO occupancy diverged at operation {operation}",
+            );
+        }
+
+        while let Some(expected) = reference.pop_front() {
+            assert_eq!(fifo.read(), expected);
+        }
+        assert_eq!(fifo.count(), 0);
+        assert_eq!(fifo.read(), 0);
+    }
+
+    #[test]
     fn empty_fifo_reads_silence() {
         let mut fifo = SoundFifo::new();
 

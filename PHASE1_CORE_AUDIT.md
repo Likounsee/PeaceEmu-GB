@@ -694,3 +694,10 @@ Regression test: `gpio_pin_reads_mux_external_inputs_and_gba_outputs_by_directio
 Added a complete combinatorial regression for the four RCNT GPIO pins. It iterates all 16 direction masks, 16 output-latch values and 16 external-input patterns (4,096 combinations), checking both the host-facing GBA output-enable/output-high masks and the CPU-visible RCNT pin readback. This validates the current pin-multiplexing truth table; it does not cover electrical propagation delay or peripheral-specific serial protocols.
 
 Regression test: `gpio_pin_mux_matches_every_direction_latch_and_external_input_combination` in `iodev.rs`.
+
+
+## Phase 1 follow-up — multiplayer invalid player-ID rejection — 2026-12-06
+
+Added an end-to-end GBA regression for untrusted multiplayer completion metadata. A host completion with player ID 4 must be rejected without clearing Start/Busy, publishing any receive words, or raising the serial IRQ. The same in-flight transfer is then completed with valid player ID 3 and a communication error, verifying local SIOMLT_SEND insertion, all four receive slots, player/error status bits, and the configured serial IRQ.
+
+Regression test: `multiplayer_invalid_player_id_does_not_consume_transfer_or_raise_irq` in `gba.rs`. This hardens the host/core multiplayer boundary; physical link clock generation and true cable timing remain outside this test.

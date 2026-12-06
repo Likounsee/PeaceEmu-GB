@@ -279,3 +279,10 @@ Regression test: `offset_sequencer_edge_count_matches_cycle_by_cycle_reference` 
 Added a cycle-by-cycle reference test for the optimized helper that counts sweep/envelope edges only while a length-enabled PSG channel remains active. The matrix covers sweep/envelope periods, both frame-sequencer offsets, multiple length-counter values, phases around frame boundaries, and intervals immediately before/at/after expiration. This specifically guards against counting an envelope/sweep edge on or after the cycle that disables the channel.
 
 Regression test: `envelope_and_sweep_edges_stop_at_the_exact_length_expiration_boundary` in `sound/mod.rs`.
+
+
+## Phase 2 follow-up — Direct Sound FIFO reference-queue differential test — 2026-12-06
+
+Added a deterministic 50,000-operation mixed read/write regression for the 32-byte Direct Sound ring FIFO. The optimized ring buffer is compared after every operation against a simple `VecDeque` reference, including full-FIFO dropped writes, empty reads, signed sample values, repeated wraparound and occupancy tracking. The final drain also verifies ordering and empty-state behavior.
+
+Regression test: `fifo_matches_reference_queue_under_long_mixed_read_write_sequences` in `sound/fifo.rs`. This validates FIFO storage semantics independently from timer-triggered DMA arbitration.
