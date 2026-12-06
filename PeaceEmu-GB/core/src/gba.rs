@@ -5299,4 +5299,41 @@ mod dma_execution_tests {
         assert!(!gba.complete_uart_transmit_byte());
     }
 
+
+    #[test]
+    fn uart_baud_change_preserves_in_flight_deadline_and_resets_next_frame_phase() {
+        let mut gba = test_gba();
+        // UART mode, TX enabled, FIFO enabled, initially 9,600 baud.
+        gba.sysbus.store_16(0x0400_0128, 0x7d80, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_0128, 0x7d80, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x11, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_012a, 0x22, MemoryAccess::NonSeq);
+
+        let first = gba.take_uart_transmit_frame().expect("first UART frame");
+        let first_deadline = gba
+            .scheduler
+            .cycles_until_event(EventType::UartTransmitComplete)
+            .expect("first frame completion must be scheduled");
+
+        // A baud-register write affects the next frame, not the frame already
+        // being shifted out. Its completion deadline must remain unchanged.
+        gba.sysbus.store_16(0x0400_0128, 0x7d81, MemoryAccess::NonSeq);
+        assert_eq!(
+            gba.scheduler.cycles_until_event(EventType::UartTransmitComplete),
+            Some(first_deadline)
+        );
+        assert_eq!(gba.uart_baud_rate(), Some(38_400));
+
+        gba.complete_uart_transmit_byte();
+        let second = gba.take_uart_transmit_frame().expect("second UART frame");
+        let expected_second_cycles =
+            (16_777_216u64 * second.bit_count() as u64) / 38_400;
+        assert_eq!(
+            gba.scheduler.cycles_until_event(EventType::UartTransmitComplete),
+            Some(expected_second_cycles as usize),
+            "the new baud rate must start with a clean fractional phase"
+        );
+        assert_eq!(first.bit_count(), second.bit_count());
+    }
+
 }
