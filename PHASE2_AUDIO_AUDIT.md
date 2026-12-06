@@ -273,3 +273,9 @@ Regression test: `noise_channel_large_sync_batches_match_fragmented_clocking` in
 Added a reference-model regression for the constant-time PSG divider edge counter used by sweep, envelope and other phase-offset clocks. It compares the optimized edge-count calculation against a cycle-by-cycle reference across zero/short/large elapsed intervals, multiple periods and offsets, and global cycle values near `usize::MAX`. This validates the phase arithmetic primitive independently of channel behavior; it does not introduce a dedicated sequencer state machine or claim hardware-ROM conformance.
 
 Regression test: `offset_sequencer_edge_count_matches_cycle_by_cycle_reference` in `sound/mod.rs`.
+
+## Phase 2 follow-up — length-expiration ordering differential test — 2026-12-06
+
+Added a cycle-by-cycle reference test for the optimized helper that counts sweep/envelope edges only while a length-enabled PSG channel remains active. The matrix covers sweep/envelope periods, both frame-sequencer offsets, multiple length-counter values, phases around frame boundaries, and intervals immediately before/at/after expiration. This specifically guards against counting an envelope/sweep edge on or after the cycle that disables the channel.
+
+Regression test: `envelope_and_sweep_edges_stop_at_the_exact_length_expiration_boundary` in `sound/mod.rs`.
