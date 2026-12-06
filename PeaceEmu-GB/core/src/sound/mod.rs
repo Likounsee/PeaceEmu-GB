@@ -1470,6 +1470,55 @@ mod dma_fifo_trigger_tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
+    #[derive(Clone)]
+    struct CapturingAudio {
+        samples: Rc<std::cell::RefCell<Vec<StereoSample<i16>>>>,
+    }
+
+    impl AudioInterface for CapturingAudio {
+        fn get_sample_rate(&self) -> i32 {
+            32_768
+        }
+
+        fn push_sample(&mut self, sample: &StereoSample<i16>) {
+            self.samples.borrow_mut().push(*sample);
+        }
+    }
+
+    #[test]
+    fn mixer_applies_independent_left_and_right_psg_routing_and_volume() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.mse = true;
+        sound.dmg_volume_ratio = 1.0;
+        sound.left_volume = 7;
+        sound.right_volume = 3;
+        sound.left_sqr1 = true;
+        sound.right_sqr1 = true;
+        sound.sqr1_cur_vol = 15;
+        sound.sqr1_rate = 0;
+        sound.sqr1_duty = 0.75;
+
+        let captured = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut audio: DynAudioInterface = Box::new(CapturingAudio {
+            samples: captured.clone(),
+        });
+
+        // The resampler's first output is the previous (initially silent)
+        // sample. The second boundary emits the configured square-wave sample.
+        sound.on_sample(&mut audio);
+        sound.on_sample(&mut audio);
+
+        let samples = captured.borrow();
+        assert_eq!(samples.len(), 2);
+        assert_eq!(samples[0], [0, 0]);
+        assert_eq!(
+            samples[1],
+            [15_120, 7_560],
+            "left and right PSG routes must use their own master volume"
+        );
+    }
+
     fn make_dmac() -> DmaController {
         let flags: SharedInterruptFlags = Rc::new(Cell::new(Default::default()));
         let mut dmac = DmaController::new(flags);
