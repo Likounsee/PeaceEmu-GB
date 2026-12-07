@@ -274,6 +274,7 @@ impl MemoryBus {
     /// Clock an externally-driven serial transfer edge (for a linked second console).
     pub fn serial_external_clock(&mut self, incoming_bit: u8) { if self.serial.external_clock(incoming_bit) { self.request_interrupt(3); } }
     #[inline] pub fn serial(&self) -> &SerialPort { &self.serial }
+    #[inline] pub(crate) fn take_serial_output_byte(&mut self)->Option<u8> { self.serial.take_completed_byte() }
     /// Set a physical input; selected falling edges request the joypad interrupt.
     pub fn set_button(&mut self, button: JoypadButton, pressed: bool) {
         if self.joypad.set_button(button, pressed) { self.request_interrupt(4); }
