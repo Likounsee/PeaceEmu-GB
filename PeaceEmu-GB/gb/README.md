@@ -4,9 +4,9 @@ This crate is the shared DMG / Game Boy Color machine implementation, with a ded
 
 ## Playable GhostEngine desktop host
 
-The repository now provides a separate GB/GBC desktop executable alongside the existing GBA executable. It uses the same GhostEngine desktop host, accepts a user-supplied ROM, polls all eight joypad buttons, presents the 160 × 144 framebuffer and queues stereo audio through SDL2.
+The repository provides a standalone GB/GBC desktop executable and also embeds the same host in the installable `peaceemu-gba-desktop` module. The unified module dispatches `.gba` files to the ARM7TDMI GBA core and `.gb` / `.gbc` files to this SM83 core. GB/GBC games launched through the GBA module default to GBA legacy compatibility mode; the standalone GB/GBC executable defaults to automatic DMG/CGB selection. Both use GhostEngine, poll all eight joypad buttons, present the frame and queue stereo audio through SDL2.
 
-Build and launch it from the repository root:
+Build and launch the standalone GB/GBC host from the repository root:
 
 ```sh
 cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gb-desktop -- path/to/game.gb
@@ -30,6 +30,12 @@ cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceem
 The `gba` model presents the 160 × 144 GB image centered in the GBA's 240 × 160 LCD area, with the DMG/CGB hardware feature set selected from the cartridge header. GBA-only BIOS execution and BIOS splash/logo handling are not yet emulated; this mode starts directly at the cartridge entry point. The GBA's ARM7TDMI application mode remains a separate core.
 
 This is a playable integration layer, not a claim of full game compatibility. Timing and compatibility acceptance still depends on the external hardware test ROM suites listed in the roadmap.
+
+The installed PeaceEmu console module uses the same GB host automatically when the selected ROM has a `.gb` or `.gbc` extension. It defaults to GBA legacy compatibility mode and retains the GBA module's existing installation/update path; no separate GB module download is required. The unified executable is built with:
+
+```sh
+cargo build --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gba-desktop
+```
 
 ## Minimal host loop
 
