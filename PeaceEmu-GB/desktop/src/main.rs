@@ -7,11 +7,15 @@ use rustboyadvance_core::keypad::KEYINPUT_ALL_RELEASED;
 use rustboyadvance_utils::Consumer;
 use sdl2::audio::{AudioQueue, AudioSpecDesired};
 use std::collections::HashSet;
-use std::io::{BufRead, Write};
+use std::fs::OpenOptions;
+use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
+
+static NEXT_STATE_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 const DEFAULT_KEYS: [i32; 10] = [
     0x5a, // A
@@ -87,21 +91,188 @@ fn parse_key_codes(value: &str) -> Option<[i32; 10]> {
     values.try_into().ok()
 }
 
-fn state_path(rom: &Path) -> Result<PathBuf, String> {
-    let root = if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        PathBuf::from(local).join("PeaceEmu")
+fn save_data_root() -> Result<PathBuf, String> {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        Ok(PathBuf::from(local).join("PeaceEmu"))
     } else if let Some(data) = std::env::var_os("XDG_DATA_HOME") {
-        PathBuf::from(data).join("PeaceEmu")
+        Ok(PathBuf::from(data).join("PeaceEmu"))
     } else if let Some(home) = std::env::var_os("HOME") {
-        PathBuf::from(home).join(".local/share/PeaceEmu")
+        Ok(PathBuf::from(home).join(".local/share/PeaceEmu"))
     } else {
-        return Err("No writable user data directory is available".to_owned());
-    };
+        Err("No writable user data directory is available".to_owned())
+    }
+}
+
+/// Stable, non-cryptographic identity for isolating per-ROM save-state files.
+/// FNV-1a is used only as a filename discriminator, never as a security check.
+/// Hash the exact bytes that are passed to GamepakBuilder so the identity can
+/// never race a second read of a ROM path that was replaced in the meantime.
+fn rom_fingerprint(rom_bytes: &[u8]) -> u64 {
+    rom_bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+const MAX_STATE_FILE_COMPONENT_BYTES: usize = 255;
+const STATE_FILE_SUFFIX_BYTES: usize = 1 + 16 + ".state".len();
+
+fn truncate_file_component(name: &str, max_bytes: usize) -> &str {
+    let mut end = name.len().min(max_bytes);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    &name[..end]
+}
+
+fn state_path_in(root: &Path, rom: &Path, fingerprint: u64) -> Result<PathBuf, String> {
+    let name = rom
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "ROM filename is not valid UTF-8".to_owned())?;
+    let max_name_bytes = MAX_STATE_FILE_COMPONENT_BYTES.saturating_sub(STATE_FILE_SUFFIX_BYTES);
+    let name = truncate_file_component(name, max_name_bytes);
+    Ok(root
+        .join("saves/gba")
+        .join(format!("{name}-{fingerprint:016x}.state")))
+}
+
+/// Path used by releases before ROM-specific save-state identities were added.
+fn legacy_state_path_in(root: &Path, rom: &Path) -> Result<PathBuf, String> {
     let name = rom
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| "ROM filename is not valid UTF-8".to_owned())?;
     Ok(root.join("saves/gba").join(format!("{name}.state")))
+}
+
+fn save_state_paths(
+    rom: &Path,
+    fingerprint: u64,
+) -> Result<(PathBuf, PathBuf), String> {
+    let root = save_data_root()?;
+    Ok((
+        state_path_in(&root, rom, fingerprint)?,
+        legacy_state_path_in(&root, rom)?,
+    ))
+}
+
+const MAX_SAVE_STATE_BYTES: usize = 16 * 1024 * 1024;
+
+fn read_save_state_file(path: &Path) -> std::io::Result<Vec<u8>> {
+    let file = std::fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take((MAX_SAVE_STATE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_SAVE_STATE_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("save state exceeds the {MAX_SAVE_STATE_BYTES}-byte limit"),
+        ));
+    }
+    Ok(bytes)
+}
+
+fn load_state_bytes(current: &Path, legacy: &Path) -> Result<Vec<u8>, String> {
+    match read_save_state_file(current) {
+        Ok(bytes) => Ok(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            read_save_state_file(legacy).map_err(|error| {
+                format!("Could not read save state {}: {error}", legacy.display())
+            })
+        }
+        Err(error) => Err(format!(
+            "Could not read save state {}: {error}",
+            current.display()
+        )),
+    }
+}
+
+#[cfg(not(windows))]
+fn replace_state_file(temporary_path: &Path, destination: &Path) -> std::io::Result<()> {
+    std::fs::rename(temporary_path, destination)
+}
+
+#[cfg(windows)]
+fn replace_state_file(temporary_path: &Path, destination: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+    };
+
+    let source = temporary_path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    let target = destination
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+
+    // MoveFileExW with REPLACE_EXISTING is the Windows equivalent of the
+    // same-volume atomic rename used by Unix. WRITE_THROUGH asks the OS to
+    // complete the move before returning.
+    let succeeded = unsafe {
+        MoveFileExW(
+            source.as_ptr(),
+            target.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if succeeded == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+fn write_state_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)
+        .map_err(|error| format!("Could not create save-state directory: {error}"))?;
+
+    // Keep the temporary component short even when the ROM basename is near
+    // the filesystem's per-component length limit.
+    let (temporary_path, mut file) = loop {
+        let candidate = parent.join(format!(
+            ".peaceemu-state-{}-{}.tmp",
+            std::process::id(),
+            NEXT_STATE_TEMP_ID.fetch_add(1, Ordering::Relaxed),
+        ));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => break (candidate, file),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(format!("Could not create temporary save state: {error}"));
+            }
+        }
+    };
+
+    if let Err(error) = file.write_all(bytes) {
+        drop(file);
+        let _ = std::fs::remove_file(&temporary_path);
+        return Err(format!("Could not write temporary save state: {error}"));
+    }
+    if let Err(error) = file.sync_all() {
+        drop(file);
+        let _ = std::fs::remove_file(&temporary_path);
+        return Err(format!("Could not flush temporary save state: {error}"));
+    }
+    drop(file);
+
+    if let Err(error) = replace_state_file(&temporary_path, path) {
+        let _ = std::fs::remove_file(&temporary_path);
+        return Err(format!("Could not atomically replace save state: {error}"));
+    }
+    Ok(())
 }
 
 fn next_frame_delay(
@@ -220,6 +391,12 @@ fn run() -> Result<(), String> {
     if !rom.is_file() {
         return Err(format!("ROM not found: {}", rom.display()));
     }
+    // Read the ROM once. The exact same bytes determine its save-state
+    // identity and are moved into GamepakBuilder, eliminating a path-replacement
+    // race between fingerprinting and cartridge loading.
+    let rom_bytes = std::fs::read(&rom)
+        .map_err(|error| format!("Could not read GBA ROM: {error}"))?;
+    let fingerprint = rom_fingerprint(&rom_bytes);
 
     let rest = args.collect::<Vec<_>>();
     let bios_index = rest.iter().position(|arg| arg == "--bios")
@@ -249,6 +426,7 @@ fn run() -> Result<(), String> {
 
     let cartridge = GamepakBuilder::new()
         .file(&rom)
+        .take_buffer(rom_bytes.into_boxed_slice())
         .build()
         .map_err(|error| format!("Could not load GBA cartridge: {error}"))?;
 
@@ -352,27 +530,21 @@ fn run() -> Result<(), String> {
                     "KEYS" => {
                         if let Some(value) = parts.next() {
                             if let Some(codes) = parse_key_codes(value) {
-                                key_codes = codes;
-                                mapped_keys = key_codes.map(key_from_vk);
+                                mapped_keys = codes.map(key_from_vk);
                             }
                         }
                     }
                     "SAVE_STATE" => match gba.save_state() {
-                        Ok(bytes) => match state_path(&rom).and_then(|path| {
-                            if let Some(parent) = path.parent() {
-                                std::fs::create_dir_all(parent)
-                                    .map_err(|error| format!("Could not create save-state directory: {error}"))?;
-                            }
-                            std::fs::write(path, bytes)
-                                .map_err(|error| format!("Could not write save state: {error}"))
-                        }) {
+                        Ok(bytes) => match save_state_paths(&rom, fingerprint)
+                            .and_then(|(path, _)| write_state_atomically(&path, &bytes))
+                        {
                             Ok(()) => send_event("EVENT|SAVE_STATE|OK"),
                             Err(error) => send_event(&format!("ERROR {error}")),
                         },
                         Err(error) => send_event(&format!("ERROR Could not encode save state: {error}")),
                     },
-                    "LOAD_STATE" => match state_path(&rom)
-                        .and_then(|path| std::fs::read(path).map_err(|error| format!("Could not read save state: {error}")))
+                    "LOAD_STATE" => match save_state_paths(&rom, fingerprint)
+                        .and_then(|(current, legacy)| load_state_bytes(&current, &legacy))
                         .and_then(|bytes| gba.restore_state(&bytes).map_err(|error| format!("Could not restore save state: {error}")))
                     {
                         Ok(()) => send_event("EVENT|LOAD_STATE|OK"),
@@ -429,8 +601,20 @@ fn run() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{key_from_vk, next_frame_delay, parse_key_codes, DEFAULT_KEYS};
+    use super::{
+        key_from_vk, legacy_state_path_in, load_state_bytes, next_frame_delay, parse_key_codes,
+        rom_fingerprint, state_path_in, write_state_atomically, DEFAULT_KEYS, MAX_SAVE_STATE_BYTES,
+    };
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
+
+    static NEXT_TEST_FILE: AtomicUsize = AtomicUsize::new(0);
+
+    fn temp_path(label: &str) -> PathBuf {
+        let id = NEXT_TEST_FILE.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!("peaceemu-gba-desktop-{label}-{}-{id}", std::process::id()))
+    }
 
     #[test]
     fn frame_deadline_subtracts_work_time_instead_of_waiting_a_full_period() {
@@ -495,4 +679,97 @@ mod tests {
         assert!(parse_key_codes("1,2,3,4,5,6,7,8,9,nope").is_none());
         assert!(parse_key_codes("1,2,3,4,5,6,7,8,9,10,11").is_none());
     }
+    #[test]
+    fn save_state_writes_atomically_replace_existing_data_and_leave_no_temp_files() {
+        let root = temp_path("atomic-save-directory");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("game.state");
+
+        write_state_atomically(&path, b"old complete state").unwrap();
+        write_state_atomically(&path, b"new complete state").unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"new complete state");
+        let entries = std::fs::read_dir(&root).unwrap().count();
+        assert_eq!(entries, 1, "temporary state files must be removed after commit");
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn save_state_paths_separate_roms_with_the_same_filename() {
+        let root = PathBuf::from("test-save-root");
+        let rom = PathBuf::from("games/overlap/game.gba");
+
+        let first = state_path_in(&root, &rom, 0x1111).unwrap();
+        let second = state_path_in(&root, &rom, 0x2222).unwrap();
+        let legacy = legacy_state_path_in(&root, &rom).unwrap();
+
+        assert_ne!(first, second);
+        assert!(first.ends_with("game.gba-0000000000001111.state"));
+        assert!(second.ends_with("game.gba-0000000000002222.state"));
+        assert!(legacy.ends_with("game.gba.state"));
+    }
+
+    #[test]
+    fn long_utf8_rom_names_produce_valid_bounded_save_state_components() {
+        let root = PathBuf::from("test-save-root");
+        let long_name = format!("{}é.gba", "r".repeat(231));
+        let rom = PathBuf::from("games").join(long_name);
+
+        let path = state_path_in(&root, &rom, 0x1234).unwrap();
+        let component = path.file_name().unwrap().to_str().unwrap();
+
+        assert!(component.len() <= 255);
+        assert!(component.starts_with(&"r".repeat(231)));
+        assert!(!component.contains('é'), "truncation must not split a UTF-8 code point");
+        assert!(component.ends_with("-0000000000001234.state"));
+    }
+
+    #[test]
+    fn rom_fingerprint_is_deterministic_and_changes_with_rom_content() {
+        let path = temp_path("fingerprint.gba");
+        std::fs::write(&path, b"first ROM contents").unwrap();
+
+        let first_bytes = b"first ROM contents";
+        let first = rom_fingerprint(first_bytes);
+        assert_eq!(first, rom_fingerprint(first_bytes));
+
+        let second = rom_fingerprint(b"different ROM contents");
+        assert_ne!(first, second);
+
+    }
+
+    #[test]
+    fn oversized_current_save_state_is_rejected_without_legacy_fallback() {
+        let current = temp_path("oversized-current.state");
+        let legacy = temp_path("oversized-legacy.state");
+        std::fs::write(&current, vec![0; MAX_SAVE_STATE_BYTES + 1]).unwrap();
+        std::fs::write(&legacy, b"legacy state").unwrap();
+
+        let error = load_state_bytes(&current, &legacy).unwrap_err();
+        assert!(error.contains("exceeds the"));
+        assert!(error.contains(&current.display().to_string()));
+
+        std::fs::remove_file(current).unwrap();
+        std::fs::remove_file(legacy).unwrap();
+    }
+
+    #[test]
+    fn save_state_loading_prefers_rom_specific_file_then_falls_back_to_legacy() {
+        let current = temp_path("current.state");
+        let legacy = temp_path("legacy.state");
+        std::fs::write(&legacy, b"legacy state").unwrap();
+
+        assert_eq!(load_state_bytes(&current, &legacy).unwrap(), b"legacy state");
+
+        std::fs::write(&current, b"rom-specific state").unwrap();
+        assert_eq!(
+            load_state_bytes(&current, &legacy).unwrap(),
+            b"rom-specific state",
+        );
+
+        std::fs::remove_file(current).unwrap();
+        std::fs::remove_file(legacy).unwrap();
+    }
+
 }

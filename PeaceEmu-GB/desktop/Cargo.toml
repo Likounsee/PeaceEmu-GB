@@ -15,3 +15,6 @@ rustboyadvance-core = { path = "../core" }
 rustboyadvance-utils = { path = "../utils" }
 ghostengine = { git = "https://github.com/Likounsee/GhostEngine.git", rev = "89fbf3c5f7da52f9884aaa11d3e993043bbd899d", default-features = false, features = ["native-window", "native-input", "simd", "parallel-rendering"] }
 sdl2 = { version = "0.39.0", features = ["bundled", "static-link"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.52", features = ["Win32_Storage_FileSystem"] }
