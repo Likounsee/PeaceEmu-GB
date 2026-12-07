@@ -361,6 +361,13 @@ impl EepromController {
         self.detect
     }
 
+    pub(crate) fn rebind_persistence_from(&mut self, active: &Self) {
+        self.chip
+            .borrow_mut()
+            .memory
+            .rebind_persistence_from(&active.chip.borrow().memory);
+    }
+
     pub(crate) fn save_snapshot(&self) -> Vec<u8> {
         self.chip.borrow().memory.bytes().to_vec()
     }
