@@ -682,6 +682,21 @@ mod tests {
     }
 
     #[test]
+    fn corrupted_eeprom_memory_geometry_is_normalized_from_address_width() {
+        let mut eeprom = EepromController::new_with_type(None, EepromType::Eeprom8k);
+        eeprom.chip.borrow_mut().addr_bits = EepromAddressBits::Eeprom6bit;
+
+        eeprom.sanitize_for_restore();
+
+        assert_eq!(eeprom.chip.borrow().memory.bytes().len(), EepromType::Eeprom512.size());
+
+        let mut eeprom8k = EepromController::new_with_type(None, EepromType::Eeprom512);
+        eeprom8k.chip.borrow_mut().addr_bits = EepromAddressBits::Eeprom14bit;
+        eeprom8k.sanitize_for_restore();
+        assert_eq!(eeprom8k.chip.borrow().memory.bytes().len(), EepromType::Eeprom8k.size());
+    }
+
+    #[test]
     fn save_snapshots_preserve_8k_eeprom_geometry_and_reject_mismatches() {
         let mut eeprom = EepromController::new_with_type(None, EepromType::Eeprom8k);
         {
