@@ -221,7 +221,7 @@ fn main() {
         .nth(1)
         .is_some_and(|argument| is_game_boy_rom_path(&PathBuf::from(argument)));
     if is_gb_rom {
-        gb_host::run_entry();
+        gb_host::run_gba_compatibility_entry();
         return;
     }
 
