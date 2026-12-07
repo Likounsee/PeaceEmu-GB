@@ -24,7 +24,7 @@ time = "0.3.41"
 bitfield = "0.19.2"
 bitflags = { version = "2.9.3", features = ["serde"] }
 ringbuf = "0.4.8"
-zip = { version = "4.6.0", default-features = false, features = [
+zip = { version = "9.9.0", default-features = false, features = [
     "deflate",
     "time"
 ] }
