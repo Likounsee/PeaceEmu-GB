@@ -225,6 +225,14 @@ mod tests {
         assert_eq!(gb.ppu().dot(),4);
         assert_eq!(gb.bus().read(0xFF04),0xAB);
     }
+    #[test] fn unrelated_interrupt_does_not_wake_cpu_from_stop() {
+        let mut bytes=rom(false);bytes[0x100..0x102].copy_from_slice(&[0x10,0x00]);
+        let mut gb=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
+        gb.step().unwrap();assert!(gb.cpu().is_stopped());
+        gb.request_interrupt(2);
+        assert_eq!(gb.step().unwrap().machine_cycles,0);
+        assert!(gb.cpu().is_stopped());
+    }
     #[test] fn joypad_press_wakes_the_cpu_from_stop() {
         let mut bytes=rom(false);bytes[0x100..0x104].copy_from_slice(&[0x10,0x00,0x00,0x00]);
         let mut gb=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
