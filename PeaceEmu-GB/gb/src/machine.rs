@@ -133,6 +133,7 @@ impl GameBoy {
         let visible_ly=if self.ppu.line()==153&&self.ppu.dot()>=4{0}else{self.ppu.line()};
         self.bus.mode()==self.mode&&self.bus.is_valid()&&self.ppu.is_valid()&&self.cpu.is_valid()
             &&self.bus.read(0xFF44)==visible_ly&&self.bus.read(0xFF41)&3==self.ppu.mode() as u8
+            &&self.ppu.lcd_enabled()==(self.bus.read(0xFF40)&0x80!=0)
     }
 
     /// Serialize the complete machine, including CPU, devices, memory and cartridge state.
