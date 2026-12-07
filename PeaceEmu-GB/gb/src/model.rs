@@ -43,6 +43,12 @@ impl HardwareMode {
     pub fn is_gba_compatibility(self) -> bool {
         matches!(self, Self::GbaCompatibilityDmg | Self::GbaCompatibilityCgb)
     }
+
+    /// KEY1 speed switching is a native CGB feature, not part of GBA legacy mode.
+    #[inline]
+    pub fn supports_cgb_speed_switch(self) -> bool {
+        matches!(self, Self::Cgb)
+    }
 }
 
 impl ModelSelection {
