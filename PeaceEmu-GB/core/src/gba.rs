@@ -835,6 +835,8 @@ impl GameBoyAdvance {
         // Never trust the serialized path: restore through the active game's
         // already-open save handle and preserve its configured persistence target.
         cartridge.rebind_backup_persistence_from(&self.sysbus.cartridge);
+        // Debug symbols are host metadata, not serialized machine state.
+        cartridge.restore_debug_symbols_from(&self.sysbus.cartridge);
         if !cartridge.restore_backup_save_snapshot(decoded.backup_save_snapshot) {
             return Err(bincode::error::DecodeError::Other(
                 "save state cartridge backup snapshot is incompatible",
