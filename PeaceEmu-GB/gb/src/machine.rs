@@ -229,6 +229,7 @@ mod tests {
         let mut bytes=rom(false);bytes[0x100..0x102].copy_from_slice(&[0x10,0x00]);
         let mut gb=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
         gb.step().unwrap();assert!(gb.cpu().is_stopped());
+        gb.bus_mut().write(0xFFFF,0x04);gb.cpu_mut().ime=true;
         gb.request_interrupt(2);
         assert_eq!(gb.step().unwrap().machine_cycles,0);
         assert!(gb.cpu().is_stopped());
