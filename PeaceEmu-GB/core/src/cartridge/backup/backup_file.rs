@@ -85,7 +85,9 @@ impl<'de> Deserialize<'de> for BackupFile {
                     size,
                     path: None,
                     file: None,
-                    buffer: vec![0xff; size],
+                    // Geometry is rebound from the active cartridge after decode;
+                    // do not allocate from an untrusted serialized size.
+                    buffer: Vec::new(),
                 })
             }
         }
@@ -168,12 +170,16 @@ impl BackupFile {
     /// owned by the currently loaded cartridge. Serialized paths are never
     /// trusted for filesystem access.
     pub(crate) fn rebind_persistence_from(&mut self, active: &Self) {
+        self.size = active.size;
+        self.buffer = vec![0xff; active.size];
         self.path = active.path.clone();
         self.file = active.file.as_ref().and_then(|file| {
-            file.try_clone().map_err(|error| {
-                log::error!("failed to clone active cartridge save handle: {error}");
-                error
-            }).ok()
+            file.try_clone()
+                .map_err(|error| {
+                    log::error!("failed to clone active cartridge save handle: {error}");
+                    error
+                })
+                .ok()
         });
     }
 
@@ -296,7 +302,7 @@ mod tests {
         assert_eq!(consumed, bytes.len());
         assert!(decoded.path.is_none());
         assert!(decoded.file.is_none());
-        assert_eq!(decoded.bytes(), &[0xff; 16]);
+        assert!(decoded.bytes().is_empty(), "decoded geometry is allocated only after active-cartridge rebinding");
         assert_eq!(fs::read(&path).unwrap(), original);
 
         fs::remove_file(path).unwrap();
