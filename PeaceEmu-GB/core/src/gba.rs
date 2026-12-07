@@ -1515,6 +1515,49 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn dma_dispatches_hblank_end_before_vram_write_and_blocks_the_access() {
+        let mut gba = test_gba();
+        let source = 0x0200_0000;
+        let destination = 0x0600_0000;
+        let expected = 0x5aa5;
+        let sentinel = 0xa55a;
+        gba.sysbus.store_16(source, expected, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(destination, sentinel, MemoryAccess::NonSeq);
+
+        // Start inside HBlank so the access would be permitted without the
+        // intervening event. A DMA source read from EWRAM takes three cycles.
+        gba.io_devs.gpu.dispstat.vblank_flag = false;
+        gba.io_devs.gpu.dispstat.hblank_flag = true;
+        gba.io_devs.gpu.dispcnt.force_blank = false;
+        gba.io_devs.dmac.write_16(0, 0, source as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 2, (source >> 16) as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 4, destination as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 6, (destination >> 16) as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 8, 1, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 10, 1 << 15, &mut gba.scheduler);
+        gba.scheduler.cancel_pending(EventType::DmaActivateChannel(0));
+        gba.io_devs.dmac.activate_channel(0);
+
+        // HBlank ends after the source transaction begins but before the
+        // destination transaction evaluates the VRAM access restriction.
+        let event_time = gba.scheduler.timestamp().saturating_add(2);
+        gba.scheduler.schedule_at(EventType::Gpu(GpuEvent::HBlank), event_time);
+
+        let elapsed = gba.run::<false>(2);
+
+        assert_eq!(elapsed, 4, "the complete DMA unit must finish");
+        assert!(!gba.io_devs.gpu.dispstat.hblank_flag);
+        assert!(!gba.io_devs.gpu.dispstat.vblank_flag);
+        assert!(!gba.io_devs.gpu.dispcnt.force_blank);
+        assert_eq!(
+            gba.sysbus.load_16(destination, MemoryAccess::NonSeq),
+            sentinel,
+            "VRAM must reject the DMA destination write after HBlank has ended",
+        );
+        assert!(!gba.io_devs.dmac.is_active());
+    }
+
+    #[test]
     fn run_limit_between_dma_bus_phases_waits_for_destination_commit() {
         let mut gba = test_gba();
         let source = 0x0200_0000;

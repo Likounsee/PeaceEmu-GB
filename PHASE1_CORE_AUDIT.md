@@ -717,10 +717,14 @@ Added a GBA-level regression ensuring that disabling UART TX cancels the core's 
 Regression test: `disabling_uart_transmitter_cancels_its_scheduled_completion` in `gba.rs`. This covers frame lifecycle cancellation; physical bit sequencing remains host-adapter driven.
 
 
-## Phase 1 follow-up — DMA bus/event boundary audit — 2026-12-06
+## Phase 1 follow-up — DMA inter-transaction event dispatch — 2026-12-07
 
-Re-audited the DMA transfer-unit path from `Gba::single_step` through `DmaController::perform_work` and `DmaChannel::transfer_unit` into `SysBus::dma_load_16/32` and `dma_store_16/32`. Each source read and destination write advances the shared scheduler timestamp through `SysBus::add_cycles`, but scheduler events are dispatched by `Gba::run` only after the complete `single_step` returns. A DMA unit currently performs its read and write inside one `transfer_unit` call, so a GPU/timer event whose deadline falls between those bus accesses is not applied until after the destination access. In particular, the DMA video-access gate observes GPU status flags that may be stale relative to the advanced scheduler timestamp.
+**Resolved in the current implementation:** the system DMA path now separates each transfer unit into a source transaction (DmaController::begin_work) and a destination transaction (DmaController::finish_work). GameBoyAdvance::dma_step dispatches all hardware events that became due during the source read before the destination write. The run-limit marker is temporarily deferred so an in-flight DMA unit always commits its destination half before the outer run loop exits.
 
-This is a concrete event-ordering boundary in the current architecture, not yet a confirmed hardware-visible failure: changing it safely requires separating DMA read and write phases or introducing a bus-owned event-dispatch contract without re-entering the emulator scheduler through aliased `SysBus` state. No speculative behavior change was made. Next work should add a regression with a DMA read/write pair straddling a documented HBlank/VBlank transition, then implement the smallest safe phase split and verify CPU/DMA priority and waitstate accounting.
+Regression coverage in gba.rs verifies:
+- HBlank begins between the EWRAM source read and VRAM destination write; the destination write observes the newly active HBlank window.
+- HBlank ends between the two transactions; the destination write is correctly blocked and the VRAM sentinel remains unchanged.
+- The run budget expires during the source transaction; the destination half still commits before run() returns.
+- A newly activated higher-priority DMA request is observed at the next unit boundary without splitting the already-started unit.
 
-The audit also reconfirmed that pending DMA channels are selected in channel-number priority order and that only one transfer unit is executed per `single_step`. The current CI at commit `e8aafa4` is green on Linux, macOS and Windows, including debugger-feature tests. This audit adds no new hardware-conformance claim.
+The previous audit statement that a DMA unit was atomic across both bus transactions is therefore stale and has been replaced by this implementation checkpoint. This closes the scheduler/event-ordering gap at the DMA source/destination boundary for the tested phase transitions. It does **not** certify all DMA timing, wait-state, video-bus arbitration or hardware conformance cases; those still require dedicated hardware-backed tests.
