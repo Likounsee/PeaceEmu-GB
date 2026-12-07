@@ -1,6 +1,6 @@
 # PeaceEmu-GB
 
-**Game Boy, Game Boy Color and Game Boy Advance emulation backend for PeaceEmu and GhostEngine.**
+**Game Boy, Game Boy Color, GBA legacy-compatibility and Game Boy Advance emulation backend for PeaceEmu and GhostEngine.**
 
 This project is based on [RustBoyAdvance-NG](https://github.com/michelhe/rustboyadvance-ng), imported from commit `1d7ff23a6adb42d803ebd393c3d27d94e4fea15e`. The upstream emulator core is the technical foundation of this backend; this is not an independent rewrite.
 
@@ -55,7 +55,7 @@ See [UPSTREAM.md](UPSTREAM.md) for the import details. No commercial ROMs or pro
 
 ## Game Boy / Game Boy Color
 
-The shared DMG/CGB implementation is an independent core; it does not try to run GB software on the GBA's ARM7TDMI CPU or emulate the GBA's legacy GB-compatibility mode.
+The shared DMG/CGB implementation is an independent core. Its `--model gba` profile models GBA legacy execution using the GB-family CPU/devices, selects DMG/CGB cartridge behavior, and places the GB image in the centered 240 × 160 GBA LCD viewport. It does not execute the GBA BIOS boot sequence yet; the GBA ARM7TDMI application core remains separate.
 
 Launch a GB or GBC ROM in the GhostEngine desktop host:
 
@@ -63,7 +63,7 @@ Launch a GB or GBC ROM in the GhostEngine desktop host:
 cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gb-desktop -- path/to/game.gb
 ```
 
-Optional arguments include `--model auto|dmg|cgb` and `--boot-rom <path>` for a user-supplied legal boot ROM. See [the GB/GBC core guide](PeaceEmu-GB/gb/README.md) for controls, persistence and host commands.
+Optional arguments include `--model auto|dmg|cgb|gba` and `--boot-rom <path>` for a user-supplied legal DMG/CGB boot ROM. The boot-ROM option is not available in GBA legacy mode. See [the GB/GBC core guide](PeaceEmu-GB/gb/README.md) for controls, persistence and host commands.
 
 ## Build and test
 
@@ -83,7 +83,7 @@ GitHub Actions runs these checks automatically.
 
 ## GhostEngine integration
 
-GhostEngine is the intended production frontend. The GBA backend and the separate GB/GBC core both expose machine execution, input, video, audio and persistence APIs. A standalone `peaceemu-gb-desktop` host now exercises the GB/GBC core end to end using GhostEngine and SDL2 audio; registration and packaging in the unified PeaceEmu module manager remain separate integration work.
+GhostEngine is the intended production frontend. The GBA backend and the separate GB/GBC core both expose machine execution, input, video, audio and persistence APIs. The GB/GBC host also exposes an initial GBA legacy-compatibility profile; the GBA BIOS startup sequence and unified module-manager registration remain follow-up integration work. A standalone `peaceemu-gb-desktop` host now exercises the GB/GBC core end to end using GhostEngine and SDL2 audio; registration and packaging in the unified PeaceEmu module manager remain separate integration work.
 
 ## Licensing
 
