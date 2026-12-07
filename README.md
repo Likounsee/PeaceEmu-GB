@@ -47,7 +47,7 @@ The following upstream components were intentionally left out because they do no
 - BIOS and binary ROM files shipped with the upstream repository, including benchmark ROMs.
 - External GBA test fixtures provided through the `external/gba-tests` submodule.
 
-Examples and dependencies used only by those excluded applications were also removed, as was the Criterion benchmark target that depended on the removed ROMs. The `gba_tests` module, which depends on those external fixtures, is not enabled. Unit tests already present in the source code were retained.
+Examples and dependencies used only by those excluded applications were also removed, as was the former Criterion benchmark target that depended on the removed ROMs. The `gba_tests` module, which depends on those external fixtures, is not enabled. Unit tests already present in the source code were retained. The separate ROM-driven core performance example uses only caller-supplied ROM and BIOS files; it does not bundle test content.
 
 See [UPSTREAM.md](UPSTREAM.md) for the import details. No commercial ROMs or proprietary BIOS images are distributed.
 
@@ -64,6 +64,18 @@ cargo check -p rustboyadvance-core --features debugger
 ```
 
 GitHub Actions runs these checks automatically.
+
+## Measuring GBA core performance
+
+A ROM-driven benchmark is available without bundling copyrighted games or BIOS files. It runs the CPU, memory, timers, PPU and APU for a fixed number of frames, using a null host-audio device and no window. It does not create or modify a cartridge `.sav` file.
+
+From the repository root, provide a ROM and a legally obtained 16 KiB GBA BIOS:
+
+```sh
+cargo run --release -p rustboyadvance-core --example gba-perf -- path/to/game.gba path/to/bios.bin 600 120
+```
+
+The final two arguments are the measured frame count and warm-up frame count (both optional; defaults are 600 and 120). The reported real-time factor compares measured core FPS with the nominal 59.7275 Hz GBA frame rate: `1.00x` means the core keeps up with native speed. This is a core-only measurement; GhostEngine presentation and physical audio-device overhead are excluded. Compare runs using the same ROM, BIOS, build profile and machine conditions.
 
 ## GhostEngine integration
 
