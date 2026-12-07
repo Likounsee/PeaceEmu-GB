@@ -1,10 +1,10 @@
 # Game Boy family core — implementation plan
 
-The `PeaceEmu-GB/gb` crate is the single shared machine family for DMG, CGB and CGB monochrome compatibility mode. It is intentionally separate from the ARM7TDMI GBA core: GBA backwards compatibility switches to GB-compatible hardware and cannot be implemented by running GB ROMs on the GBA CPU.
+The `PeaceEmu-GB/gb` crate is the shared machine family for DMG, CGB, CGB monochrome compatibility and GBA legacy compatibility profiles. It is intentionally separate from the ARM7TDMI GBA core: GBA backwards compatibility switches to GB-family CPU/devices and cannot be implemented by running GB ROMs as ARM code.
 
 ## Implemented foundation
 
-- Cartridge header parsing, CGB capability detection and DMG/CGB/CGB-compatibility selection; CGB-only ROMs are rejected on forced DMG hardware.
+- Cartridge header parsing, CGB capability detection and DMG/CGB/CGB-compatibility/GBA-legacy selection; CGB-only ROMs are rejected on forced DMG hardware. GBA legacy mode chooses DMG-compatible or CGB-capable behavior from the ROM header, disables native CGB KEY1 speed switching, and exposes the 240×160 display viewport with the 160×144 GB picture centered.
 - ROM-only, MBC1, MBC2, MBC3 and MBC5 banking, including MBC5 rumble bank semantics.
 - Cartridge RAM banking, MBC2 512 × 4-bit RAM, battery metadata and versioned persistent-data import/export; version-2 battery images are bound to the exact ROM fingerprint (legacy version-1 images remain readable).
 - MBC3 RTC advances in O(1) from master-clock cycles (including very large cycle batches), supports halt/day overflow/carry, and persists with battery data.
@@ -35,7 +35,8 @@ The `PeaceEmu-GB/gb` crate is the single shared machine family for DMG, CGB and 
 5. **APU fidelity**: validate channel timing, sweep/envelope edge cases, wave RAM access rules, DAC behavior, high-pass filtering and frame sequencer timing against reference tests.
 6. **Cartridges**: add remaining mapper families and peripherals (e.g. MMM01, MBC6, MBC7, HuC1/HuC3, camera/EEPROM devices) where supported ROM requirements justify them; add RTC wall-clock synchronization policy and robust persistence migration.
 7. **Host integration**: connect ROM loading, input, framebuffer, audio queue, rumble, battery files and complete save-state APIs to PeaceEmu's module protocol.
-8. **Acceptance testing**: execute real Mooneye and Blargg ROM suites (including model-specific subsets), add SameSuite and per-game smoke tests, capture frame/audio regressions and repeat release benchmarks on Windows/Linux/macOS. Harness presence is not a substitute for passing ROM results.
+8. **GBA legacy compatibility**: validate DMG and CGB cartridges in GBA legacy mode against real hardware/reference test ROMs; implement the GBA BIOS-driven startup/boot handoff and any GBA-specific palette behavior. The current profile starts at the GB cartridge entry point and does not execute the 16 KiB GBA BIOS.
+9. **Acceptance testing**: execute real Mooneye and Blargg ROM suites (including model-specific subsets), add SameSuite and per-game smoke tests, capture frame/audio regressions and repeat release benchmarks on Windows/Linux/macOS. Harness presence is not a substitute for passing ROM results.
 
 ## Performance targets
 
