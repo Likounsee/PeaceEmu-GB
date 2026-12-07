@@ -99,7 +99,7 @@ impl GameBoy {
     }
     /// Serialize the complete machine, including CPU, devices, memory and cartridge state.
     pub fn save_state(&self)->Result<Vec<u8>,SaveStateError> {
-        let payload=bincode::serde::encode_to_vec(self,bincode::config::standard())
+        let payload=bincode::serde::encode_to_vec(self,bincode::config::standard().with_limit::<67108864>())
             .map_err(|error|SaveStateError::Codec(error.to_string()))?;
         if payload.len()>MAX_SAVE_STATE_BYTES{return Err(SaveStateError::TooLarge);}
         let mut output=Vec::with_capacity(18+payload.len());
@@ -118,7 +118,7 @@ impl GameBoy {
         if payload_len_u64>MAX_SAVE_STATE_BYTES as u64{return Err(SaveStateError::TooLarge);}
         let payload_len=payload_len_u64 as usize;
         if data.len()!=18+payload_len{return Err(SaveStateError::InvalidHeader);}
-        let (restored,consumed)=bincode::serde::decode_from_slice::<Self,_>(&data[18..],bincode::config::standard())
+        let (restored,consumed)=bincode::serde::decode_from_slice::<Self,_>(&data[18..],bincode::config::standard().with_limit::<67108864>())
             .map_err(|error|SaveStateError::Codec(error.to_string()))?;
         if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
         if restored.mode!=self.mode{return Err(SaveStateError::WrongHardwareMode);}
