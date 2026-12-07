@@ -4942,6 +4942,8 @@ mod dma_execution_tests {
         gba.io_devs.timers.write_timer_ctl(1, 1 << 7, &mut gba.scheduler);
         gba.scheduler.update(1);
         assert!(!gba.handle_events());
+        // Stop Timer 1 after the one overflow that queues FIFO A's DMA burst.
+        gba.io_devs.timers.write_timer_ctl(1, 0, &mut gba.scheduler);
 
         assert_eq!(gba.io_devs.sound.fifo_sample_count(0), 16);
         assert_eq!(gba.io_devs.sound.fifo_sample_count(1), 32);
@@ -5009,6 +5011,10 @@ mod dma_execution_tests {
         gba.io_devs.timers.write_timer_ctl(0, 1 << 7, &mut gba.scheduler);
         gba.scheduler.update(1);
         assert!(!gba.handle_events());
+        // Freeze Timer 0 after its single overflow: this test isolates the
+        // two queued DMA bursts rather than intentionally draining the FIFOs
+        // again while the transfers are in progress.
+        gba.io_devs.timers.write_timer_ctl(0, 0, &mut gba.scheduler);
 
         assert_eq!(gba.io_devs.sound.fifo_sample_count(0), 16);
         assert_eq!(gba.io_devs.sound.fifo_sample_count(1), 16);
