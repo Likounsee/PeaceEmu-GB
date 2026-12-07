@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::gdb_support::{DebuggerRequestHandler, gdb_thread::start_gdb_server_thread};
 
-use super::cartridge::{Cartridge, GamepakBuilder};
+use super::cartridge::Cartridge;
 use super::dma::DmaController;
 use super::gpu::*;
 use super::interrupt::*;
@@ -700,22 +700,13 @@ impl GameBoyAdvance {
         audio_interface: DynAudioInterface,
     ) -> Result<GameBoyAdvance, bincode::error::DecodeError> {
         let mut decoded = decode_save_state(savestate)?;
-        let active_cartridge = GamepakBuilder::new()
-            .buffer(&rom)
-            .without_backup_to_file()
-            .build()
-            .map_err(|error| {
-                log::error!("could not rebuild cartridge while restoring save state: {error}");
-                bincode::error::DecodeError::Other("save state ROM could not be loaded")
-            })?;
-        if decoded.cartridge.header.game_code != active_cartridge.header.game_code {
+        let rom_header = crate::cartridge::header::parse(&rom).map_err(|error| {
+            log::error!("could not parse ROM while restoring save state: {error}");
+            bincode::error::DecodeError::Other("save state ROM could not be parsed")
+        })?;
+        if decoded.cartridge.header.game_code != rom_header.game_code {
             return Err(bincode::error::DecodeError::Other(
                 "save state belongs to a different GBA cartridge",
-            ));
-        }
-        if !decoded.cartridge.backup.matches_type(&active_cartridge.backup) {
-            return Err(bincode::error::DecodeError::Other(
-                "save state backup media does not match the ROM",
             ));
         }
         decoded.io_devs.extended_waitcnt = decoded.extended_waitcnt;
@@ -731,9 +722,9 @@ impl GameBoyAdvance {
         let scheduler = decoded.scheduler.make_shared();
         let mut io_devs = Shared::new(decoded.io_devs);
         let mut cartridge = decoded.cartridge;
-        // This constructor has no persistent host save path; bind decoded
-        // backup state to the in-memory cartridge built from the supplied ROM.
-        cartridge.rebind_backup_persistence_from(&active_cartridge);
+        // This constructor has no persistent host save path. Deserialization
+        // already created bounded in-memory backup storage and discarded the
+        // serialized path, so restoring the snapshot cannot touch the filesystem.
         cartridge.restore_backup_save_snapshot(decoded.backup_save_snapshot);
         cartridge.set_rom_bytes(rom);
         io_devs.connect_irq(interrupts.clone());
