@@ -1,6 +1,6 @@
 use rustboyadvance_core::prelude::{
-    DynAudioInterface, GameBoyAdvance, GamepakBuilder, SimpleAudioInterface, DISPLAY_HEIGHT,
-    DISPLAY_WIDTH,
+    DynAudioInterface, GameBoyAdvance, GamepakBuilder, NullAudio, SimpleAudioInterface,
+    DISPLAY_HEIGHT, DISPLAY_WIDTH,
 };
 use rustboyadvance_core::keypad::KEYINPUT_ALL_RELEASED;
 use rustboyadvance_utils::Consumer;
@@ -86,17 +86,20 @@ fn state_path(rom: &Path) -> Result<PathBuf, String> {
 
 fn create_audio(
     audio: &sdl2::AudioSubsystem,
-) -> Result<(DynAudioInterface, AudioQueue<i16>, rustboyadvance_utils::audio::SampleConsumer), String> {
+) -> (DynAudioInterface, Option<(AudioQueue<i16>, rustboyadvance_utils::audio::SampleConsumer)>) {
     let desired = AudioSpecDesired {
         freq: Some(44_100),
         channels: Some(2),
         samples: Some(1024),
     };
-    let device = audio.open_queue::<i16, _>(None, &desired)?;
+    let Ok(device) = audio.open_queue::<i16, _>(None, &desired) else {
+        eprintln!("No usable audio output; starting GBA in silent mode.");
+        return (NullAudio::new(), None);
+    };
     let (interface, consumer) = SimpleAudioInterface::create_channel(44_100, Some(32_768));
     device.resume();
     let interface: DynAudioInterface = interface;
-    Ok((interface, device, consumer))
+    (interface, Some((device, consumer)))
 }
 
 fn queue_audio(
@@ -186,10 +189,19 @@ fn run() -> Result<(), String> {
     let bios = vec![0_u8; 16 * 1024].into_boxed_slice();
     let sdl = sdl2::init()?;
     let video = sdl.video()?;
-    let audio_subsystem = sdl.audio()?;
-    let (audio, audio_device, mut audio_consumer) = create_audio(&audio_subsystem)?;
+    let audio_subsystem = sdl.audio().ok();
+    let (audio, mut audio_output) = match audio_subsystem.as_ref() {
+        Some(audio) => create_audio(audio),
+        None => {
+            eprintln!("SDL audio subsystem unavailable; starting GBA in silent mode.");
+            (NullAudio::new(), None)
+        }
+    };
     let mut gba = GameBoyAdvance::new(bios, cartridge, audio);
     gba.skip_bios();
+    let initial_state = gba
+        .save_state()
+        .map_err(|error| format!("Could not create initial GBA state: {error}"))?;
 
     let window = video
         .window(
@@ -244,6 +256,7 @@ fn run() -> Result<(), String> {
     let mut turbo_speed = 1.0_f32;
     let mut turbo_mute_audio = false;
     let mut last_frame = Instant::now();
+    let mut frame_dirty = true;
     let mut frame_due = Duration::from_secs_f64(1.0 / 59.7275);
 
     send_event("EVENT|STATE|RUNNING");
@@ -338,9 +351,9 @@ fn run() -> Result<(), String> {
                     Ok(()) => send_event("EVENT|LOAD_STATE|OK"),
                     Err(error) => send_event(&format!("ERROR {error}")),
                 },
-                "RESET" => {
-                    gba.soft_reset();
-                    send_event("RESET_OK");
+                "RESET" => match gba.restore_state(&initial_state) {
+                    Ok(()) => send_event("EVENT|RESET|OK"),
+                    Err(error) => send_event(&format!("EVENT|ERROR|Could not reset GBA: {error}")),
                 }
                 "TURBO_MUTE_AUDIO" => {
                     turbo_mute_audio = parts.next().is_some_and(|value| value == "1");
@@ -363,14 +376,22 @@ fn run() -> Result<(), String> {
                     }
                 }
                 gba.frame();
-                queue_audio(&audio_device, &mut audio_consumer, turbo_mute_audio);
+                if let Some((device, consumer)) = audio_output.as_mut() {
+                    queue_audio(device, consumer, turbo_mute_audio);
+                }
                 last_frame = now;
+                frame_dirty = true;
             }
         } else {
             thread::sleep(Duration::from_millis(8));
         }
 
-        present_frame(&mut canvas, &mut texture, gba.get_frame_buffer(), &mut rgb_buffer)?;
+        if frame_dirty {
+            present_frame(&mut canvas, &mut texture, gba.get_frame_buffer(), &mut rgb_buffer)?;
+            frame_dirty = false;
+        } else if !paused {
+            thread::sleep(Duration::from_millis(1));
+        }
     }
 
     send_event("EVENT|STATE|CLOSED");
