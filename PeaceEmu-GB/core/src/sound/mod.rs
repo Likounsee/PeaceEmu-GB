@@ -909,7 +909,7 @@ impl SoundController {
                 let resolution = self.sound_bias.bit_range(14..16) as usize;
                 self.sample_rate = (32768 << resolution) as f32;
                 if self.sample_rate != self.resampler.in_freq {
-                    self.resampler.in_freq = self.sample_rate;
+                    self.resampler.set_input_rate(self.sample_rate);
                 }
                 self.cycles_per_sample = 512 >> resolution;
                 info!("bias - setting sample frequency to {}hz", self.sample_rate);
