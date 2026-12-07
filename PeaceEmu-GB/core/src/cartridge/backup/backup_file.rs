@@ -192,8 +192,12 @@ impl BackupFile {
         preserve_decoded_memory: bool,
     ) {
         if !preserve_decoded_memory {
-            self.size = active.size;
-            self.buffer = active.buffer.clone();
+            // Legacy states have no independent backup snapshot. Keep the
+            // decoded geometry, but seed it from the currently active save so
+            // older states do not replace user data with deserializer defaults.
+            self.buffer.fill(0xff);
+            let copy_len = self.buffer.len().min(active.buffer.len());
+            self.buffer[..copy_len].copy_from_slice(&active.buffer[..copy_len]);
         }
         self.path = active.path.clone();
         self.file = active.file.as_ref().and_then(|file| {
