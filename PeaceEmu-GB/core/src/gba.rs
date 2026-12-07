@@ -780,6 +780,11 @@ impl GameBoyAdvance {
 
     pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), bincode::error::DecodeError> {
         let mut decoded = decode_save_state(bytes)?;
+        if decoded.cartridge.header.game_code != self.sysbus.cartridge.header.game_code {
+            return Err(bincode::error::DecodeError::Other(
+                "save state belongs to a different GBA cartridge",
+            ));
+        }
         decoded.io_devs.extended_waitcnt = decoded.extended_waitcnt;
         decoded.io_devs.gpu.green_swap = decoded.green_swap;
         decoded.io_devs.serial = decoded.serial;
@@ -3835,6 +3840,24 @@ mod dma_execution_tests {
             gba.sysbus.load_8(save_address, MemoryAccess::NonSeq),
             0x42
         );
+    }
+
+    #[test]
+    fn save_state_from_a_different_cartridge_is_rejected_before_mutation() {
+        let source = test_gba_with_sram(None);
+        let state = source.save_state().expect("save state should encode");
+        let mut target = test_gba();
+        let original_pc = target.cpu.get_next_pc();
+        let original_game_code = target.sysbus.cartridge.header.game_code.clone();
+
+        assert!(matches!(
+            target.restore_state(&state),
+            Err(bincode::error::DecodeError::Other(
+                "save state belongs to a different GBA cartridge"
+            ))
+        ));
+        assert_eq!(target.cpu.get_next_pc(), original_pc);
+        assert_eq!(target.sysbus.cartridge.header.game_code, original_game_code);
     }
 
     #[test]
