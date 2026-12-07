@@ -60,6 +60,8 @@ impl Ppu {
                 continue;
             }
             if self.dot==0 && self.line<144 {self.transfer_end=self.calculate_transfer_end(bus,lcdc);}
+            // On DMG/CGB the LY readback wraps to zero shortly after line 153 begins.
+            if self.line==153 && self.dot==4 {bus.ppu_set_ly(0);}
             let next_mode=if self.line>=144 {PpuMode::VBlank}
                 else if self.dot<80 {PpuMode::OamSearch}
                 else if self.dot<self.transfer_end {PpuMode::Transfer}
@@ -115,7 +117,7 @@ impl Ppu {
 
     fn update_stat(&mut self,bus:&mut MemoryBus) {
         let old=bus.read(0xFF41);
-        let coincidence=self.line==bus.read(0xFF45);
+        let coincidence=bus.read(0xFF44)==bus.read(0xFF45);
         let mode=self.mode as u8;
         let stat=(old&0x78)|0x80|mode|if coincidence{4}else{0};
         bus.write(0xFF41,stat);
@@ -244,6 +246,14 @@ mod tests {
         ppu.tick(&mut bus,1);
         assert_eq!(ppu.framebuffer()[0],LIGHT);
         assert_eq!(ppu.mode(),PpuMode::HBlank);
+    }
+    #[test] fn ly_readback_wraps_to_zero_during_line_153() {
+        let mut bus=bus();bus.write(0xFF40,0x91);
+        let mut ppu=Ppu::new();
+        assert!(!ppu.tick(&mut bus,153*456));
+        assert_eq!(ppu.line(),153);assert_eq!(bus.read(0xFF44),153);
+        ppu.tick(&mut bus,3);assert_eq!(bus.read(0xFF44),153);
+        ppu.tick(&mut bus,1);assert_eq!(bus.read(0xFF44),0);
     }
     #[test] fn mode3_duration_includes_sprite_fetch_penalty() {
         let mut bus=bus();
