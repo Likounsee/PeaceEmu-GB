@@ -185,6 +185,46 @@ fn load_state_bytes(current: &Path, legacy: &Path) -> Result<Vec<u8>, String> {
     }
 }
 
+#[cfg(not(windows))]
+fn replace_state_file(temporary_path: &Path, destination: &Path) -> std::io::Result<()> {
+    std::fs::rename(temporary_path, destination)
+}
+
+#[cfg(windows)]
+fn replace_state_file(temporary_path: &Path, destination: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+    };
+
+    let source = temporary_path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    let target = destination
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+
+    // MoveFileExW with REPLACE_EXISTING is the Windows equivalent of the
+    // same-volume atomic rename used by Unix. WRITE_THROUGH asks the OS to
+    // complete the move before returning.
+    let succeeded = unsafe {
+        MoveFileExW(
+            source.as_ptr(),
+            target.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if succeeded == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
 fn write_state_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path
         .parent()
@@ -226,7 +266,7 @@ fn write_state_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
     }
     drop(file);
 
-    if let Err(error) = std::fs::rename(&temporary_path, path) {
+    if let Err(error) = replace_state_file(&temporary_path, path) {
         let _ = std::fs::remove_file(&temporary_path);
         return Err(format!("Could not atomically replace save state: {error}"));
     }
