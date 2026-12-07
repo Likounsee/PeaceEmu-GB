@@ -199,15 +199,22 @@ impl Flash {
         self.memory.reset_in_memory(self.size);
     }
 
-    pub(crate) fn rebind_persistence_from(&mut self, active: &Self) {
-        self.size = active.size;
-        self.chip_id = active.chip_id;
-        self.bank = if active.size > BANK_SIZE {
-            self.bank.min(1)
-        } else {
-            0
-        };
-        self.memory.rebind_persistence_from(&active.memory);
+    pub(crate) fn rebind_persistence_from(
+        &mut self,
+        active: &Self,
+        preserve_decoded_memory: bool,
+    ) {
+        if !preserve_decoded_memory {
+            self.size = active.size;
+            self.chip_id = active.chip_id;
+            self.bank = if active.size > BANK_SIZE {
+                self.bank.min(1)
+            } else {
+                0
+            };
+        }
+        self.memory
+            .rebind_persistence_from(&active.memory, preserve_decoded_memory);
     }
 
     pub(crate) fn save_snapshot(&self) -> Vec<u8> {
