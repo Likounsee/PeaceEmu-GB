@@ -84,13 +84,13 @@ fn queue_audio(queue:&AudioQueue<i16>,game:&mut GameBoy,muted:bool){
     let mut samples=[[0i16;2];1024];
     let count=game.drain_audio_samples(&mut samples);
     if count==0{return;}
-    let mut interleaved=Vec::with_capacity(count*2);
-    for [left,right] in samples.into_iter().take(count){
-        interleaved.push(if muted{0}else{left});
-        interleaved.push(if muted{0}else{right});
+    let mut interleaved=[0i16;2048];
+    for (index,[left,right]) in samples.into_iter().take(count).enumerate(){
+        interleaved[index*2]=if muted{0}else{left};
+        interleaved[index*2+1]=if muted{0}else{right};
     }
     if queue.size()>65_536{queue.clear();}
-    if let Err(error)=queue.queue_audio(&interleaved){eprintln!("GB audio queue failed: {error}");}
+    if let Err(error)=queue.queue_audio(&interleaved[..count*2]){eprintln!("GB audio queue failed: {error}");}
 }
 
 fn send_event(message:&str){println!("{message}");let _=std::io::stdout().flush();}
@@ -106,8 +106,6 @@ fn atomic_write(path:&Path,bytes:&[u8])->Result<(),String>{
             .map_err(|e|format!("Could not create temporary save file: {e}"))?;
         file.write_all(bytes).map_err(|e|format!("Could not write temporary save file: {e}"))?;
         file.sync_all().map_err(|e|format!("Could not flush temporary save file: {e}"))?;
-        #[cfg(windows)]
-        if path.exists(){std::fs::remove_file(path).map_err(|e|format!("Could not replace old save file: {e}"))?;}
         std::fs::rename(&temporary,path).map_err(|e|format!("Could not commit save file: {e}"))?;
         if let Ok(directory)=std::fs::File::open(parent){let _=directory.sync_all();}
         Ok(())
@@ -272,6 +270,24 @@ fn run()->Result<(),String>{
 
     send_event("EVENT|STATE|CLOSED");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn atomic_write_replaces_existing_saves_without_a_delete_window() {
+        let root=std::env::temp_dir().join(format!("peaceemu-gb-atomic-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path=root.join("battery.sav");
+        atomic_write(&path,b"old").unwrap();
+        atomic_write(&path,b"new-save").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(),b"new-save");
+        let entries=std::fs::read_dir(&root).unwrap().count();
+        assert_eq!(entries,1,"temporary save file was left behind");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 
 fn main(){
