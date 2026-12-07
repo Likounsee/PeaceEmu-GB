@@ -425,6 +425,7 @@ fn run() -> Result<(), String> {
     let mut mapped_keys = key_codes.map(key_from_vk);
 
     let cartridge = GamepakBuilder::new()
+        .file(&rom)
         .take_buffer(rom_bytes.into_boxed_slice())
         .build()
         .map_err(|error| format!("Could not load GBA cartridge: {error}"))?;
