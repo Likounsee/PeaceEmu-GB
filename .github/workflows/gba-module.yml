@@ -71,6 +71,7 @@ jobs:
           name: PeaceEmu GBA module 0.1.1
           fail_on_unmatched_files: true
           make_latest: false
+          overwrite_files: true
           files: |
             peaceemu-gba-desktop.exe
             peaceemu-gba-desktop.exe.sha256
