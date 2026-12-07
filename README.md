@@ -47,7 +47,7 @@ The following upstream components were intentionally left out because they do no
 - BIOS and binary ROM files shipped with the upstream repository, including benchmark ROMs.
 - External GBA test fixtures provided through the `external/gba-tests` submodule.
 
-Examples and dependencies used only by those excluded applications were also removed, as was the Criterion benchmark target that depended on the removed ROMs. The `gba_tests` module, which depends on those external fixtures, is not enabled. Unit tests already present in the source code were retained.
+Examples and dependencies used only by those excluded applications were also removed, as was the former Criterion benchmark target that depended on the removed ROMs. The `gba_tests` module, which depends on those external fixtures, is not enabled. Unit tests already present in the source code were retained. The separate ROM-driven core performance example uses only caller-supplied ROM and BIOS files; it does not bundle test content.
 
 See [UPSTREAM.md](UPSTREAM.md) for the import details. No commercial ROMs or proprietary BIOS images are distributed.
 
