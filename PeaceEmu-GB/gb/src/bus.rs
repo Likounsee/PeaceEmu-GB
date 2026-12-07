@@ -184,7 +184,7 @@ impl MemoryBus {
             },
             0xFF4D if self.mode.supports_cgb_speed_switch() => self.speed_switch_prepared = value & 1 != 0,
             0xFF4D => {},
-            0xFF4D | 0xFF4F | 0xFF51..=0xFF56 | 0xFF68..=0xFF6B | 0xFF70..=0xFF75 if !self.mode.color_features_enabled() => {},
+            0xFF4F | 0xFF51..=0xFF56 | 0xFF68..=0xFF6B | 0xFF70..=0xFF75 if !self.mode.color_features_enabled() => {},
             0xFF51 => { self.io[0x51]=value; self.hdma_source = (u16::from(value)<<8)|(self.hdma_source&0x00F0); },
             0xFF52 => { self.io[0x52]=value&0xF0; self.hdma_source = (self.hdma_source&0xFF00)|u16::from(value&0xF0); },
             0xFF53 => { self.io[0x53]=value&0x1F; self.hdma_destination = 0x8000|((u16::from(value&0x1F))<<8)|(self.hdma_destination&0x00F0); },
