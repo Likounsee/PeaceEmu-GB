@@ -215,11 +215,19 @@ fn is_game_boy_rom_path(path: &Path) -> bool {
 }
 
 fn main() {
+    let first_argument = std::env::args_os().nth(1);
+    if first_argument.as_deref().is_some_and(|arg| arg == "--help" || arg == "-h") {
+        println!("PeaceEmu console module {}\n\nUsage:\n  peaceemu-gba-desktop <game.gba> --bios <bios.bin> [--keys <10 key codes>]\n  peaceemu-gba-desktop <game.gb|game.gbc> [--model auto|dmg|cgb|gba] [--boot-rom <path>] [--keys <8 key codes>]\n\nGB/GBC ROMs launched through the installed GBA module default to GBA legacy-compatibility mode. The GB BIOS boot path is optional; the GBA BIOS is required only for .gba games.", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if first_argument.as_deref().is_some_and(|arg| arg == "--version" || arg == "-V") {
+        println!("PeaceEmu console module {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+
     // The installed PeaceEmu GBA module is also the GB/GBC module entry point.
     // Dispatch by cartridge extension before requiring an ARM7TDMI BIOS.
-    let is_gb_rom = std::env::args_os()
-        .nth(1)
-        .is_some_and(|argument| is_game_boy_rom_path(&PathBuf::from(argument)));
+    let is_gb_rom = first_argument.is_some_and(|argument| is_game_boy_rom_path(&PathBuf::from(argument)));
     if is_gb_rom {
         gb_host::run_gba_compatibility_entry();
         return;
