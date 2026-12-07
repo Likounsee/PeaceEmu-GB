@@ -191,18 +191,26 @@ fn write_state_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
     // Keep the temporary component short even when the ROM basename is near
     // the filesystem's per-component length limit.
-    let temporary_path = parent.join(format!(
-        ".peaceemu-state-{}-{}.tmp",
-        std::process::id(),
-        NEXT_STATE_TEMP_ID.fetch_add(1, Ordering::Relaxed),
-    ));
-
-    let result = (|| {
-        let mut file = OpenOptions::new()
+    let (temporary_path, mut file) = loop {
+        let candidate = parent.join(format!(
+            ".peaceemu-state-{}-{}.tmp",
+            std::process::id(),
+            NEXT_STATE_TEMP_ID.fetch_add(1, Ordering::Relaxed),
+        ));
+        match OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&temporary_path)
-            .map_err(|error| format!("Could not create temporary save state: {error}"))?;
+            .open(&candidate)
+        {
+            Ok(file) => break (candidate, file),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(format!("Could not create temporary save state: {error}"));
+            }
+        }
+    };
+
+    let result = (|| {
         file.write_all(bytes)
             .map_err(|error| format!("Could not write temporary save state: {error}"))?;
         file.sync_all()
