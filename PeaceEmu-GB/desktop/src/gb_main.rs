@@ -225,9 +225,9 @@ fn run()->Result<(),String>{
                     let down=mapped_keys[index].is_some_and(|key|pressed.contains(key));
                     game.set_button(*button,down);
                 }
-                match game.run_until_frame(20_000){
-                    Ok(true)=>{},
-                    Ok(false)=>send_event("ERROR Frame budget exhausted; LCD may be disabled"),
+                let cycle_budget=if game.double_speed(){35_112}else{17_556};
+                match game.run_for_machine_cycles(cycle_budget){
+                    Ok(_frame_ready)=>{},
                     Err(error)=>{send_event(&format!("ERROR CPU fault: {error}"));let _=persist_battery(&game,&battery_path);running=false;return HostRunControl::Exit;}
                 }
                 if let Some(queue)=audio.as_ref(){queue_audio(queue,&mut game,mute);}
