@@ -23,7 +23,8 @@ cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceem
 - Default keys: arrows = D-pad, Z = A, X = B, Space = Select, Enter = Start.
 - `--keys` accepts eight comma-separated Windows virtual-key codes in D-pad, A, B, Select, Start order.
 - Host commands on stdin: `PAUSE`, `RESUME`, `RESET`, `SAVE_STATE`, `LOAD_STATE`, `TOGGLE_TURBO`, `TURBO_SPEED <factor>`, `TURBO_MUTE_AUDIO 0|1`, `FULLSCREEN`, `QUIT`.
-- Battery saves and complete save states are stored under the user's PeaceEmu data directory in `saves/gb`.
+- Battery saves and complete save states are stored under the user's PeaceEmu data directory in `saves/gb`, namespaced by ROM fingerprint. Battery data is flushed atomically on exit/reset and periodically during play.
+- `--help` and `--version` are supported.
 
 This is a playable integration layer, not a claim of full game compatibility. Timing and compatibility acceptance still depends on the external hardware test ROM suites listed in the roadmap.
 
