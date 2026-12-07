@@ -12,6 +12,8 @@ on:
   pull_request:
     paths:
       - "PeaceEmu-GB/gb/**"
+      - "PeaceEmu-GB/desktop/Cargo.toml"
+      - "PeaceEmu-GB/desktop/src/gb_main.rs"
       - "Cargo.toml"
       - ".github/workflows/gb-core.yml"
   workflow_dispatch:
