@@ -155,7 +155,7 @@ fn run() -> Result<(), String> {
                 .ok_or_else(|| "--keys expects exactly ten comma-separated virtual-key codes".to_owned())?;
         }
     }
-    let mapped_keys = key_codes.map(key_from_vk);
+    let mut mapped_keys = key_codes.map(key_from_vk);
 
     let cartridge = GamepakBuilder::new()
         .file(&rom)
@@ -237,7 +237,7 @@ fn run() -> Result<(), String> {
                     if let Some(value) = parts.next() {
                         if let Some(codes) = parse_key_codes(value) {
                             key_codes = codes;
-                            // The key list is resolved once per frame below.
+                            mapped_keys = key_codes.map(key_from_vk);
                         }
                     }
                 }
