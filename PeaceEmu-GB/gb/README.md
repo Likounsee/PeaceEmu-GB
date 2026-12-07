@@ -1,6 +1,6 @@
 # PeaceEmu GB core
 
-This crate is the shared DMG / Game Boy Color machine implementation. It is not the ARM7TDMI GBA core and does not implement GBA's physical backward-compatibility mode.
+This crate is the shared DMG / Game Boy Color machine implementation, with a dedicated GBA legacy-compatibility hardware profile. It remains separate from the ARM7TDMI GBA core because GBA backward compatibility switches to the GB-family CPU and devices rather than executing GB ROMs as ARM code.
 
 ## Playable GhostEngine desktop host
 
@@ -18,14 +18,16 @@ Optional startup arguments:
 cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gb-desktop -- path/to/game.gbc --model cgb --boot-rom path/to/cgb_boot.bin
 ```
 
-- `--model auto|dmg|cgb` selects automatic detection or a forced model.
-- `--boot-rom <path>` supplies a legally obtained 256-byte DMG or 2304-byte CGB boot ROM. No firmware is bundled.
+- `--model auto|dmg|cgb|gba` selects automatic detection, original DMG, CGB, or the GBA's legacy GB-compatibility hardware profile.
+- `--boot-rom <path>` supplies a legally obtained 256-byte DMG or 2304-byte CGB boot ROM. It is not accepted with `--model gba`; the GBA BIOS boot path is not yet implemented. No firmware is bundled.
 - Default keys: arrows = D-pad, Z = A, X = B, Space = Select, Enter = Start.
 - `--keys` accepts eight comma-separated Windows virtual-key codes in D-pad, A, B, Select, Start order.
 - Host commands on stdin: `PAUSE`, `RESUME`, `RESET`, `SAVE_STATE`, `LOAD_STATE`, `TOGGLE_TURBO`, `TURBO_SPEED <factor>`, `TURBO_MUTE_AUDIO 0|1`, `FULLSCREEN`, `QUIT`.
 - Battery saves and complete save states are stored under the user's PeaceEmu data directory in `saves/gb`, namespaced by ROM fingerprint. Battery data is flushed atomically on exit/reset and periodically during play.
 - MBC5 rumble state changes are forwarded as `EVENT|RUMBLE|ON` / `EVENT|RUMBLE|OFF` host events.
 - `--help` and `--version` are supported.
+
+The `gba` model presents the 160 × 144 GB image centered in the GBA's 240 × 160 LCD area, with the DMG/CGB hardware feature set selected from the cartridge header. GBA-only BIOS execution and BIOS splash/logo handling are not yet emulated; this mode starts directly at the cartridge entry point. The GBA's ARM7TDMI application mode remains a separate core.
 
 This is a playable integration layer, not a claim of full game compatibility. Timing and compatibility acceptance still depends on the external hardware test ROM suites listed in the roadmap.
 
