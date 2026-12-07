@@ -1553,6 +1553,7 @@ mod dma_fifo_trigger_tests {
     fn host_sample_rate_changes_reconfigure_resampler_at_sample_boundaries() {
         let mut scheduler = Scheduler::new();
         let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        sound.resampler.set_output_rate(44_100.0);
         let mut initial_output = Vec::new();
         sound.resampler.feed(&[0.25, -0.25], &mut initial_output);
         assert_ne!(sound.resampler.phase(), 0.0);
@@ -1583,6 +1584,7 @@ mod dma_fifo_trigger_tests {
             sound.sound_bias = (resolution << 14) | 0x3fff; // Reserved bits are deliberately set.
             sound.cycles_per_sample = 0;
             sound.sample_rate = f32::NAN;
+            sound.resampler.set_output_rate(44_100.0);
             let mut resampler_output = Vec::new();
             sound.resampler.feed(&[0.25, -0.25], &mut resampler_output);
             assert_ne!(sound.resampler.phase(), 0.0);
