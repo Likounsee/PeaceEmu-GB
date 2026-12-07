@@ -206,18 +206,20 @@ fn present_frame(target: &mut Framebuffer, pixels: &[u32]) {
     }
 }
 
+fn is_game_boy_rom_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("gb") || extension.eq_ignore_ascii_case("gbc")
+        })
+}
+
 fn main() {
     // The installed PeaceEmu GBA module is also the GB/GBC module entry point.
     // Dispatch by cartridge extension before requiring an ARM7TDMI BIOS.
-    let is_gb_rom = std::env::args_os().nth(1).is_some_and(|argument| {
-        let path = PathBuf::from(argument);
-        path.extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| {
-                extension.eq_ignore_ascii_case("gb")
-                    || extension.eq_ignore_ascii_case("gbc")
-            })
-    });
+    let is_gb_rom = std::env::args_os()
+        .nth(1)
+        .is_some_and(|argument| is_game_boy_rom_path(&PathBuf::from(argument)));
     if is_gb_rom {
         gb_host::run_entry();
         return;
@@ -448,8 +450,18 @@ fn run() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{key_from_vk, next_frame_delay, parse_key_codes, DEFAULT_KEYS};
+    use super::{is_game_boy_rom_path, key_from_vk, next_frame_delay, parse_key_codes, DEFAULT_KEYS};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn unified_module_dispatches_gb_and_gbc_by_extension_case_insensitively() {
+        assert!(is_game_boy_rom_path(Path::new("game.gb")));
+        assert!(is_game_boy_rom_path(Path::new("game.gbc")));
+        assert!(is_game_boy_rom_path(Path::new("GAME.GB")));
+        assert!(is_game_boy_rom_path(Path::new("GAME.GBC")));
+        assert!(!is_game_boy_rom_path(Path::new("game.gba")));
+        assert!(!is_game_boy_rom_path(Path::new("game.bin")));
+    }
 
     #[test]
     fn frame_deadline_subtracts_work_time_instead_of_waiting_a_full_period() {
