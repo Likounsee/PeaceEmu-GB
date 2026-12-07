@@ -192,6 +192,43 @@ mod tests {
     }
 
     #[test]
+    fn serialized_resampler_preserves_phase_and_interpolation_history() {
+        let config = bincode::config::legacy();
+        let mut original = CosineResampler::new(32_768.0, 44_100.0);
+        let mut prefix_output = Vec::new();
+
+        for index in 0..137 {
+            let sample = (index as f32 * 0.125).sin();
+            original.feed(&[sample, -sample], &mut prefix_output);
+        }
+
+        let encoded = bincode::serde::encode_to_vec(&original, config)
+            .expect("resampler state should serialize");
+        let (mut restored, consumed): (CosineResampler, usize) =
+            bincode::serde::decode_from_slice(&encoded, config)
+                .expect("resampler state should deserialize");
+        assert_eq!(consumed, encoded.len());
+        assert_eq!(restored.phase, original.phase);
+        assert_eq!(restored.last_in_sample, original.last_in_sample);
+
+        let mut original_output = Vec::new();
+        let mut restored_output = Vec::new();
+        for index in 137..512 {
+            let sample = (index as f32 * 0.125).sin();
+            let input = [sample, -sample];
+            original.feed(&input, &mut original_output);
+            restored.feed(&input, &mut restored_output);
+        }
+
+        assert_eq!(
+            restored_output, original_output,
+            "restoring a save state must preserve the exact resampling sequence",
+        );
+        assert_eq!(restored.phase, original.phase);
+        assert_eq!(restored.last_in_sample, original.last_in_sample);
+    }
+
+    #[test]
     fn non_finite_samples_and_restored_history_cannot_poison_resampler_output() {
         let mut resampler = CosineResampler::new(32_768.0, 44_100.0);
         resampler.last_in_sample = [f32::NAN, f32::INFINITY];
