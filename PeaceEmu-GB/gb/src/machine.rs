@@ -162,6 +162,8 @@ impl GameBoy {
 
     pub fn save_persistent_data(&self)->Vec<u8> {self.bus.cartridge().save_persistent_data()}
     pub fn load_persistent_data(&mut self,data:&[u8])->Result<(),CartridgeError> {self.bus.cartridge_mut().load_persistent_data(data)}
+    /// Stable cartridge identity for per-ROM host save-file naming.
+    pub fn rom_fingerprint(&self)->u64 {self.bus.cartridge().rom_fingerprint()}
     pub fn has_battery(&self)->bool {self.bus.cartridge().has_battery()}
     pub fn rumble_enabled(&self)->bool {self.bus.cartridge().rumble_enabled()}
     pub fn drain_audio_samples(&mut self,output:&mut [[i16;2]])->usize {self.bus.drain_audio_samples(output)}
