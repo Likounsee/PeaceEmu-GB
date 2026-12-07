@@ -210,22 +210,23 @@ fn write_state_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
         }
     };
 
-    let result = (|| {
-        file.write_all(bytes)
-            .map_err(|error| format!("Could not write temporary save state: {error}"))?;
-        file.sync_all()
-            .map_err(|error| format!("Could not flush temporary save state: {error}"))?;
+    if let Err(error) = file.write_all(bytes) {
         drop(file);
-
-        std::fs::rename(&temporary_path, path)
-            .map_err(|error| format!("Could not atomically replace save state: {error}"))?;
-        Ok(())
-    })();
-
-    if result.is_err() {
         let _ = std::fs::remove_file(&temporary_path);
+        return Err(format!("Could not write temporary save state: {error}"));
     }
-    result
+    if let Err(error) = file.sync_all() {
+        drop(file);
+        let _ = std::fs::remove_file(&temporary_path);
+        return Err(format!("Could not flush temporary save state: {error}"));
+    }
+    drop(file);
+
+    if let Err(error) = std::fs::rename(&temporary_path, path) {
+        let _ = std::fs::remove_file(&temporary_path);
+        return Err(format!("Could not atomically replace save state: {error}"));
+    }
+    Ok(())
 }
 
 fn next_frame_delay(
