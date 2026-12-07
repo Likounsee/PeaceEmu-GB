@@ -368,6 +368,14 @@ impl EepromController {
             EepromAddressBits::Eeprom14bit => EepromType::Eeprom8k.size(),
         };
         chip.memory.reset_in_memory(size);
+
+        // A save-state can be captured immediately after a DMA transaction or
+        // from a partially completed serial command. Re-enter a clean command
+        // boundary so the first post-restore DMA starts from a deterministic
+        // protocol state rather than stale RX/TX counters.
+        chip.reset();
+        chip.chip_ready = true;
+        self.detect = false;
     }
 
     pub(crate) fn rebind_persistence_from(&mut self, active: &Self) {
