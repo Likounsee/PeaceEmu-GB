@@ -587,9 +587,14 @@ fn decode_save_state(
         ));
     }
 
+    let decode_config = CONFIG.with_limit::<MAX_SAVE_STATE_SIZE>();
+
     macro_rules! decode_previous {
         ($previous:ty) => {
-            match bincode::serde::borrow_decode_from_slice::<Box<$previous>, _>(bytes, CONFIG) {
+            match bincode::serde::borrow_decode_from_slice::<Box<$previous>, _>(
+                bytes,
+                decode_config,
+            ) {
                 Ok((previous, consumed)) if consumed == bytes.len() => {
                     return Ok(Box::new((*previous).into()));
                 }
@@ -5887,7 +5892,6 @@ mod dma_execution_tests {
         assert_eq!(gba.take_uart_transmit_byte(), Some(0x33));
     }
     #[test]
-    #[test]
     fn oversized_save_state_is_rejected_before_deserialization() {
         let bytes = vec![0; MAX_SAVE_STATE_SIZE + 1];
 
@@ -5899,6 +5903,7 @@ mod dma_execution_tests {
         ));
     }
 
+    #[test]
     fn uart_baud_change_preserves_in_flight_deadline_and_resets_next_frame_phase() {
         let mut gba = test_gba();
         // UART mode, TX enabled, FIFO enabled, initially 9,600 baud.
