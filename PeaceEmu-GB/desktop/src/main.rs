@@ -430,6 +430,7 @@ fn run() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{key_from_vk, parse_key_codes, DEFAULT_KEYS};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn frame_deadline_subtracts_work_time_instead_of_waiting_a_full_period() {
