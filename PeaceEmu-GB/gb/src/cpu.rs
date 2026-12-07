@@ -8,6 +8,13 @@ pub trait CpuBus {
     fn read8(&mut self, address: u16) -> u8;
     fn write8(&mut self, address: u16, value: u8);
     fn tick(&mut self, _t_cycles: u32) {}
+    /// Interrupt lines visible to the CPU core; hardware buses may defer service during DMA.
+    fn pending_interrupts(&mut self) -> u8 { self.read8(0xFFFF) & self.read8(0xFF0F) & 0x1F }
+    /// Acknowledge an interrupt in the interrupt controller, not through a blocked CPU bus write.
+    fn acknowledge_interrupt(&mut self, bit: u8) {
+        let flags = self.read8(0xFF0F);
+        self.write8(0xFF0F, flags & !(1 << bit));
+    }
     fn stop(&mut self) -> bool { false }
     fn stalled(&self) -> bool { false }
 }
@@ -15,6 +22,8 @@ impl CpuBus for MemoryBus {
     #[inline] fn read8(&mut self, address: u16) -> u8 { self.cpu_read(address) }
     #[inline] fn write8(&mut self, address: u16, value: u8) { self.cpu_write(address, value); }
     #[inline] fn tick(&mut self, t_cycles: u32) { MemoryBus::tick(self, t_cycles); }
+    #[inline] fn pending_interrupts(&mut self) -> u8 { self.cpu_pending_interrupts() }
+    #[inline] fn acknowledge_interrupt(&mut self, bit: u8) { self.acknowledge_interrupt(bit); }
     #[inline] fn stop(&mut self) -> bool { self.handle_stop() }
     #[inline] fn stalled(&self) -> bool { self.cpu_stalled() }
 }
@@ -78,13 +87,13 @@ impl Sm83 {
     /// Execute one instruction or service one interrupt. Returns machine cycles.
     pub fn step<B:CpuBus>(&mut self,bus:&mut B)->Result<u8,CpuFault> {
         if bus.stalled() { bus.tick(4); return Ok(1); }
-        let ie=bus.read8(0xFFFF); let flags=bus.read8(0xFF0F); let pending=ie & flags & 0x1F;
+        let pending=bus.pending_interrupts();
         if self.stopped { return Ok(0); }
         if pending != 0 { self.halted=false; }
         if self.ime && pending != 0 {
             let bit=pending.trailing_zeros() as u8;
             self.ime=false; self.ime_delay=0;
-            bus.write8(0xFF0F, flags & !(1<<bit));
+            bus.acknowledge_interrupt(bit);
             self.push(bus,self.pc);
             self.pc=0x40 + u16::from(bit)*8;
             bus.tick(20);
@@ -144,7 +153,7 @@ impl Sm83 {
                     _=>self.f=(self.f&Z)|(if self.f&C==0 {C} else {0}),
                 } Ok(1)}
             },
-            1=>if op==0x76 {let pending=b.read8(0xFFFF)&b.read8(0xFF0F)&0x1F;if !self.ime&&pending!=0{self.halt_bug=true}else{self.halted=true}Ok(1)} else {let v=self.read_r(b,z);self.write_r(b,y,v);Ok(if y==6||z==6{2}else{1})},
+            1=>if op==0x76 {let pending=b.pending_interrupts();if !self.ime&&pending!=0{self.halt_bug=true}else{self.halted=true}Ok(1)} else {let v=self.read_r(b,z);self.write_r(b,y,v);Ok(if y==6||z==6{2}else{1})},
             2=>{let v=self.read_r(b,z);self.alu(y,v);Ok(if z==6{2}else{1})},
             _=>match z {
                 0=>match y {
