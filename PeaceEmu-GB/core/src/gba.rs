@@ -1611,6 +1611,97 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn dma_source_and_destination_address_modes_copy_the_expected_halfwords() {
+        // Exercise the real bus path for every implemented source and
+        // destination adjustment mode. This catches regressions where the
+        // address-delta helper is correct in isolation but the latched address
+        // is advanced or masked incorrectly at a transfer boundary.
+        for source_mode in 0..=2 {
+            for destination_mode in 0..=2 {
+                let mut gba = test_gba();
+                let source_base = 0x0200_0040;
+                let destination_base = 0x0200_0100;
+                let source_start = if source_mode == 1 {
+                    source_base + 2
+                } else {
+                    source_base
+                };
+                let destination_start = if destination_mode == 1 {
+                    destination_base + 2
+                } else {
+                    destination_base
+                };
+
+                for (offset, value) in [(0, 0x1357), (2, 0x2468), (4, 0x369a)] {
+                    gba.sysbus.store_16(
+                        source_base + offset,
+                        value,
+                        MemoryAccess::NonSeq,
+                    );
+                }
+
+                let expected_first = gba.sysbus.load_16(
+                    source_start,
+                    MemoryAccess::NonSeq,
+                );
+                let source_second = match source_mode {
+                    0 => source_start + 2,
+                    1 => source_start - 2,
+                    2 => source_start,
+                    _ => unreachable!(),
+                };
+                let expected_second = gba.sysbus.load_16(
+                    source_second,
+                    MemoryAccess::NonSeq,
+                );
+
+                gba.io_devs.dmac.write_16(
+                    0, 0, source_start as u16, &mut gba.scheduler,
+                );
+                gba.io_devs.dmac.write_16(
+                    0, 2, (source_start >> 16) as u16, &mut gba.scheduler,
+                );
+                gba.io_devs.dmac.write_16(
+                    0, 4, destination_start as u16, &mut gba.scheduler,
+                );
+                gba.io_devs.dmac.write_16(
+                    0, 6, (destination_start >> 16) as u16, &mut gba.scheduler,
+                );
+                gba.io_devs.dmac.write_16(0, 8, 2, &mut gba.scheduler);
+                let control = (1 << 15)
+                    | ((source_mode as u16) << 7)
+                    | ((destination_mode as u16) << 5);
+                gba.io_devs.dmac.write_16(0, 10, control, &mut gba.scheduler);
+
+                gba.run::<false>(64);
+
+                let (first_destination, second_destination) = match destination_mode {
+                    0 => (destination_base, destination_base + 2),
+                    1 => (destination_base + 2, destination_base),
+                    2 => (destination_base, destination_base),
+                    _ => unreachable!(),
+                };
+                assert_eq!(
+                    gba.sysbus.load_16(first_destination, MemoryAccess::NonSeq),
+                    if destination_mode == 2 { expected_second } else { expected_first },
+                    "source mode {source_mode}, destination mode {destination_mode}: first destination",
+                );
+                if destination_mode != 2 {
+                    assert_eq!(
+                        gba.sysbus.load_16(second_destination, MemoryAccess::NonSeq),
+                        expected_second,
+                        "source mode {source_mode}, destination mode {destination_mode}: second destination",
+                    );
+                }
+                assert!(
+                    !gba.io_devs.dmac.is_active(),
+                    "source mode {source_mode}, destination mode {destination_mode}: transfer should complete",
+                );
+            }
+        }
+    }
+
+    #[test]
     fn invalid_restored_dma_and_timer_event_indices_are_discarded() {
         let mut gba = test_gba();
         let pending_before = gba.scheduler.num_pending_events();
