@@ -3887,7 +3887,7 @@ mod dma_execution_tests {
         ));
         assert_eq!(target.cpu.get_next_pc(), original_pc);
         assert!(matches!(
-            target.sysbus.cartridge.backup,
+            &target.sysbus.cartridge.backup,
             crate::cartridge::BackupMedia::Undetected
         ));
     }
