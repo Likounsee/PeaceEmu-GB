@@ -126,7 +126,7 @@ impl Ppu {
         let coincidence=bus.read(0xFF44)==bus.read(0xFF45);
         let mode=self.mode as u8;
         let stat=(old&0x78)|0x80|mode|if coincidence{4}else{0};
-        bus.write(0xFF41,stat);
+        bus.ppu_set_stat(stat);
         let signal=(mode==0 && old&0x08!=0)
             ||(mode==1 && old&0x10!=0)
             ||(mode==2 && old&0x20!=0)
