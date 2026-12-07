@@ -78,6 +78,16 @@ cargo run --release --manifest-path PeaceEmu-GB/gb/Cargo.toml --example throughp
 
 This reports a synthetic instruction-loop throughput ratio; it is not a substitute for testing commercial ROMs or measuring the host-integrated frontend.
 
+## External Mooneye acceptance suite
+
+The repository does not redistribute third-party test ROMs. Clone/build the Mooneye test ROMs separately, then point the runner at the directory containing the resulting `.gb` / `.gbc` files:
+
+```sh
+cargo run --release --manifest-path PeaceEmu-GB/gb/Cargo.toml --example mooneye_suite -- <rom-directory> [instruction-budget]
+```
+
+The runner searches subdirectories recursively and uses the Mooneye success signature in CPU registers B/C/D/E/H/L (3/5/8/13/21/34). The default budget is 10 million instructions per ROM. Boot-ROM tests requiring a real Nintendo boot ROM must be run separately with a boot-ROM-capable test harness; a timeout is reported as a failure, never as a pass.
+
 ## Current limitations
 
 This is an actively developed core, not yet a compatibility-complete emulator. See [GB_CORE_ROADMAP.md](../../GB_CORE_ROADMAP.md) for the remaining work: boot ROM conformance tests, full bus-cycle accuracy, a PPU FIFO pipeline, CGB HDMA arbitration edge cases, APU quirks, additional cartridge controllers, public test-ROM suites and PeaceEmu host integration. No full-speed or game-compatibility claim is made until those are measured.
