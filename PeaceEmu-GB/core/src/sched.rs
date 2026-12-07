@@ -481,10 +481,24 @@ mod test {
         let mut sched = Scheduler::new();
         let hardware_events = [
             EventType::TimerOverflow(0),
+            EventType::TimerOverflow(1),
+            EventType::TimerOverflow(2),
+            EventType::TimerOverflow(3),
+            EventType::Gpu(GpuEvent::HDraw),
             EventType::Gpu(GpuEvent::HBlank),
+            EventType::Gpu(GpuEvent::VBlankHDraw),
+            EventType::Gpu(GpuEvent::VBlankHBlank),
+            EventType::Apu(ApuEvent::Psg1Generate),
+            EventType::Apu(ApuEvent::Psg2Generate),
+            EventType::Apu(ApuEvent::Psg3Generate),
+            EventType::Apu(ApuEvent::Psg4Generate),
             EventType::Apu(ApuEvent::Sample),
+            EventType::DmaActivateChannel(0),
+            EventType::DmaActivateChannel(1),
             EventType::DmaActivateChannel(2),
+            EventType::DmaActivateChannel(3),
             EventType::SerialTransferComplete,
+            EventType::UartTransmitComplete,
         ];
 
         // Insert the run limit first and interleave hardware events to ensure
