@@ -95,6 +95,12 @@ fn queue_audio(queue:&AudioQueue<i16>,game:&mut GameBoy,muted:bool){
 
 fn send_event(message:&str){println!("{message}");let _=std::io::stdout().flush();}
 
+fn persist_battery(game:&GameBoy,path:&Path)->Result<(),String>{
+    if !game.has_battery(){return Ok(());}
+    if let Some(parent)=path.parent(){std::fs::create_dir_all(parent).map_err(|e|format!("Could not create save directory: {e}"))?;}
+    std::fs::write(path,game.save_persistent_data()).map_err(|e|format!("Could not persist battery data: {e}"))
+}
+
 fn build_machine(rom:&[u8],boot:Option<&[u8]>,model:ModelSelection)->Result<GameBoy,String>{
     let mut game=match boot{
         Some(bytes)=>GameBoy::from_rom_with_boot_rom(rom.to_vec(),model,bytes.to_vec()),
@@ -124,13 +130,12 @@ fn run()->Result<(),String>{
         let path=rest.get(i+1).ok_or("--boot-rom requires a path")?;
         Some(std::fs::read(path).map_err(|error|format!("Could not read boot ROM: {error}"))?)
     }else{None};
-    let mut key_codes=DEFAULT_KEYS;
-    if let Some(i)=rest.iter().position(|v|v=="--keys"){
-        key_codes=parse_keys(rest.get(i+1).ok_or("--keys requires eight comma-separated virtual-key codes")?)
-            .ok_or("--keys requires exactly eight comma-separated integer codes")?;
-    }
+    let key_codes=if let Some(i)=rest.iter().position(|v|v=="--keys"){
+        parse_keys(rest.get(i+1).ok_or("--keys requires eight comma-separated virtual-key codes")?)
+            .ok_or("--keys requires exactly eight comma-separated integer codes")?
+    }else{DEFAULT_KEYS};
     let mut mapped_keys=key_codes.map(key_from_vk);
-    let game=build_machine(&rom,boot.as_deref(),model)?;
+    let mut game=build_machine(&rom,boot.as_deref(),model)?;
     let battery_path=data_path(&rom_path,"sav")?;
     if game.has_battery()&&battery_path.is_file(){
         let saved=std::fs::read(&battery_path).map_err(|error|format!("Could not read battery save: {error}"))?;
@@ -188,15 +193,19 @@ fn run()->Result<(),String>{
                         frame_period=Duration::from_secs_f64(1.0/(FRAME_RATE*f64::from(speed)));deadline=Instant::now();
                     },
                     "TURBO_MUTE_AUDIO"=>mute=parts.next().is_some_and(|v|v=="1"),
-                    "KEYS"=>if let Some(value)=parts.next(){if let Some(keys)=parse_keys(value){key_codes=keys;mapped_keys=key_codes.map(key_from_vk);}},
-                    "SAVE_STATE"=>match game.save_state().and_then(|bytes|std::fs::write(data_path(&rom_path,"state").map_err(|e|peaceemu_gb_core::SaveStateError::Codec(e))?,bytes).map_err(|e|peaceemu_gb_core::SaveStateError::Codec(e.to_string()))){
+                    "KEYS"=>if let Some(value)=parts.next(){if let Some(keys)=parse_keys(value){mapped_keys=keys.map(key_from_vk);}},
+                    "SAVE_STATE"=>match game.save_state().and_then(|bytes|{
+                        let path=data_path(&rom_path,"state").map_err(peaceemu_gb_core::SaveStateError::Codec)?;
+                        if let Some(parent)=path.parent(){std::fs::create_dir_all(parent).map_err(|e|peaceemu_gb_core::SaveStateError::Codec(e.to_string()))?;}
+                        std::fs::write(path,bytes).map_err(|e|peaceemu_gb_core::SaveStateError::Codec(e.to_string()))
+                    }){
                         Ok(())=>send_event("EVENT|SAVE_STATE|OK"),Err(error)=>send_event(&format!("ERROR Save state: {error}")),
                     },
                     "LOAD_STATE"=>match data_path(&rom_path,"state").and_then(|path|std::fs::read(path).map_err(|e|format!("Could not read state: {e}"))).and_then(|bytes|game.load_state(&bytes).map_err(|e|format!("Could not restore state: {e}"))){
                         Ok(())=>send_event("EVENT|LOAD_STATE|OK"),Err(error)=>send_event(&format!("ERROR {error}")),
                     },
                     "RESET"=>match build_machine(&rom,boot.as_deref(),model){
-                        Ok(reset)=>{
+                        Ok(mut reset)=>{
                             if reset.has_battery()&&battery_path.is_file(){
                                 if let Ok(saved)=std::fs::read(&battery_path){let _=reset.load_persistent_data(&saved);}
                             }
@@ -207,7 +216,10 @@ fn run()->Result<(),String>{
                     _=>eprintln!("Ignoring unknown host command: {command}"),
                 }
             }
-            if !running{return HostRunControl::Exit;}
+            if !running{
+                if let Err(error)=persist_battery(&game,&battery_path){send_event(&format!("ERROR {error}"));}
+                return HostRunControl::Exit;
+            }
             if !paused{
                 for (index,button) in buttons.iter().enumerate(){
                     let down=mapped_keys[index].is_some_and(|key|pressed.contains(key));
@@ -216,7 +228,7 @@ fn run()->Result<(),String>{
                 match game.run_until_frame(20_000){
                     Ok(true)=>{},
                     Ok(false)=>send_event("ERROR Frame budget exhausted; LCD may be disabled"),
-                    Err(error)=>{send_event(&format!("ERROR CPU fault: {error}"));running=false;return HostRunControl::Exit;}
+                    Err(error)=>{send_event(&format!("ERROR CPU fault: {error}"));let _=persist_battery(&game,&battery_path);running=false;return HostRunControl::Exit;}
                 }
                 if let Some(queue)=audio.as_ref(){queue_audio(queue,&mut game,mute);}
             }
@@ -227,10 +239,6 @@ fn run()->Result<(),String>{
         }
     ).map_err(|error|format!("GhostEngine desktop host failed: {error}"))?;
 
-    if game.has_battery(){
-        if let Some(parent)=battery_path.parent(){std::fs::create_dir_all(parent).map_err(|e|format!("Could not create save directory: {e}"))?;}
-        std::fs::write(&battery_path,game.save_persistent_data()).map_err(|e|format!("Could not persist battery data: {e}"))?;
-    }
     send_event("EVENT|STATE|CLOSED");
     Ok(())
 }
