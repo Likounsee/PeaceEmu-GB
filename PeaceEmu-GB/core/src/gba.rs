@@ -3838,6 +3838,36 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn restoring_save_state_never_writes_to_its_serialized_backup_path() {
+        let untrusted_path = test_save_path("untrusted-backup-path");
+        let active_path = test_save_path("active-backup-path");
+        let sentinel = b"preserve unrelated file";
+
+        let source = test_gba_with_sram(Some(&untrusted_path));
+        std::fs::write(&untrusted_path, sentinel).unwrap();
+        let state = source.save_state().expect("save state should encode");
+
+        let mut target = test_gba_with_sram(Some(&active_path));
+        target
+            .restore_state(&state)
+            .expect("save state should restore");
+
+        assert_eq!(
+            std::fs::read(&untrusted_path).unwrap(),
+            sentinel,
+            "a serialized path must never be opened or modified",
+        );
+        assert_eq!(
+            std::fs::read(&active_path).unwrap(),
+            vec![0xff; 0x8000],
+            "snapshot bytes must be restored through the active cartridge save handle",
+        );
+
+        std::fs::remove_file(untrusted_path).unwrap();
+        std::fs::remove_file(active_path).unwrap();
+    }
+
+    #[test]
     fn save_state_restores_persistent_sram_snapshot_to_memory_and_disk() {
         let path = test_save_path("sram-state");
         let _ = std::fs::remove_file(&path);
