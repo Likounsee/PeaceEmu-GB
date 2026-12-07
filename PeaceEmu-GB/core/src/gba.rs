@@ -785,6 +785,15 @@ impl GameBoyAdvance {
                 "save state belongs to a different GBA cartridge",
             ));
         }
+        if !decoded
+            .cartridge
+            .backup
+            .matches_type(&self.sysbus.cartridge.backup)
+        {
+            return Err(bincode::error::DecodeError::Other(
+                "save state backup media does not match the active cartridge",
+            ));
+        }
         decoded.io_devs.extended_waitcnt = decoded.extended_waitcnt;
         decoded.io_devs.gpu.green_swap = decoded.green_swap;
         decoded.io_devs.serial = decoded.serial;
@@ -3858,6 +3867,29 @@ mod dma_execution_tests {
         ));
         assert_eq!(target.cpu.get_next_pc(), original_pc);
         assert_eq!(target.sysbus.cartridge.header.game_code, original_game_code);
+    }
+
+    #[test]
+    fn save_state_with_different_backup_media_is_rejected_before_mutation() {
+        let source = test_gba_with_sram(None);
+        let state = source.save_state().expect("save state should encode");
+        let mut target = test_gba();
+        // Keep the game-code check equal to exercise the independent media check.
+        target.sysbus.cartridge.header.game_code =
+            source.sysbus.cartridge.header.game_code.clone();
+        let original_pc = target.cpu.get_next_pc();
+
+        assert!(matches!(
+            target.restore_state(&state),
+            Err(bincode::error::DecodeError::Other(
+                "save state backup media does not match the active cartridge"
+            ))
+        ));
+        assert_eq!(target.cpu.get_next_pc(), original_pc);
+        assert!(matches!(
+            target.sysbus.cartridge.backup,
+            crate::cartridge::BackupMedia::Undetected
+        ));
     }
 
     #[test]
