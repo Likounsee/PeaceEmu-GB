@@ -21,13 +21,13 @@ The `PeaceEmu-GB/gb` crate is the single shared machine family for DMG, CGB and 
 - CGB KEY1 speed switching through STOP, with PPU/RTC master-dot scheduling.
 - Integrated `GameBoy` machine coordinating CPU, timer, PPU, APU, serial, joypad, cartridge RTC and persistence.
 - Versioned complete-machine save states using bounded binary decoding, ROM/hardware-mode checks and post-decode memory/device invariant validation.
-- GitHub Actions workflow runs the GB-core test suite. GitHub Actions validated **69 tests with 0 failures** at commit `e2194ad` (2026-12-07).
+- GitHub Actions workflow runs the GB-core test suite. GitHub Actions validated **73 tests with 0 failures** at commit `9c27571` (2026-12-07). The same CI run compiled and executed the synthetic Release benchmark at **22.38× simulated real time** for 120 frames on the GitHub runner; this is not a game-ROM compatibility or host-integrated performance result.
 
 ## Remaining work before calling the emulator complete
 
 1. **CPU correctness**: validate instruction flags, bus timing, interrupt edge cases and undocumented hardware behavior against Mooneye, blargg and SameSuite ROMs. The decoder covers the opcode space, but instruction-level machine-cycle accounting is not yet a fully bus-cycle-accurate CPU.
-2. **Boot ROM validation**: validate real DMG/CGB boot sequences, exact model-specific post-boot state, timer startup phase and all boot-time register/IO side effects.
-3. **PPU fidelity**: replace the scanline renderer with a FIFO/pixel-fetch pipeline; implement variable mode-3 penalties, window/sprite stalls, OAM corruption, LCD startup/shutdown quirks, LY=153 behavior and CGB compatibility edge cases.
+2. **Boot ROM validation**: validate real DMG/CGB boot sequences and every model-specific post-boot register/IO side effect. Boot ROM overlay mapping and FF50 unmapping are implemented; actual Nintendo boot ROM conformance remains unverified.
+3. **PPU fidelity**: replace the scanline renderer with a FIFO/pixel-fetch pipeline; current mode-3 duration is an approximation, not cycle-accurate. Implement window/sprite fetch stalls, OAM corruption, LCD startup/shutdown quirks, LY=153 behavior and CGB compatibility edge cases.
 4. **CGB DMA fidelity**: validate GDMA/HDMA (FF51–FF55) timing, LCD-off behavior, cancellation edge cases and bus arbitration against hardware tests.
 5. **APU fidelity**: validate channel timing, sweep/envelope edge cases, wave RAM access rules, DAC behavior, high-pass filtering and frame sequencer timing against reference tests.
 6. **Cartridges**: add remaining mapper families and peripherals (e.g. MMM01, MBC6, MBC7, HuC1/HuC3, camera/EEPROM devices) where supported ROM requirements justify them; add RTC wall-clock synchronization policy and robust persistence migration.
