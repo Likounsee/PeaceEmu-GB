@@ -378,7 +378,6 @@ impl EepromController {
         // boundary so the first post-restore DMA starts from a deterministic
         // protocol state rather than stale RX/TX counters.
         chip.reset();
-        chip.chip_ready = true;
     }
 
     pub(crate) fn rebind_persistence_from(&mut self, active: &Self) {
@@ -704,8 +703,13 @@ mod tests {
 
         let mut detected = EepromController::new_with_type(None, EepromType::Eeprom8k);
         assert!(!detected.is_awaiting_size_detection());
+        detected.chip.borrow_mut().chip_ready = false;
         detected.sanitize_for_restore();
         assert!(!detected.is_awaiting_size_detection());
+        assert!(
+            !detected.chip.borrow().chip_ready,
+            "restore sanitization must preserve the EEPROM's serialized busy/ready state",
+        );
     }
 
     #[test]
