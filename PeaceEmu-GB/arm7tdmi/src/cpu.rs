@@ -354,7 +354,7 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
         use ArmCond::*;
         match cond {
             Invalid => {
-                // TODO - we would normally want to panic here
+                // Condition 0b1111 is reserved in ARM7TDMI and does not pass.
                 false
             }
             EQ => self.cpsr.Z(),
