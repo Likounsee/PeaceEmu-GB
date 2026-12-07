@@ -214,7 +214,7 @@ impl DmaChannel {
         if self.ctrl.is_triggering_irq() {
             interrupt::signal_irq(&self.interrupt_flags, self.irq);
         }
-        if self.ctrl.repeat() {
+        if dma_should_repeat(self.ctrl) {
             if self.ctrl.dst_adj() == 3 { self.internal.dst_addr = self.dst; }
         } else {
             self.running = false;
@@ -273,6 +273,13 @@ fn dma_destination_address_mask(channel_id: usize) -> u32 {
 #[inline]
 fn dma_control_mask(channel_id: usize) -> u16 {
     if channel_id == 3 { 0xffe0 } else { 0xf7e0 }
+}
+
+/// Repeat is meaningful only for triggered transfers (VBlank, HBlank or special).
+/// Immediate DMA completes once even if the repeat bit is set.
+#[inline]
+fn dma_should_repeat(ctrl: DmaChannelCtrl) -> bool {
+    ctrl.repeat() && ctrl.timing() != 0
 }
 
 /// Compute a DMA address delta using the GBA's 32-bit address arithmetic.
@@ -1009,6 +1016,20 @@ mod tests {
     #[test]
     fn dma_destination_increment_reload_uses_increment_delta() {
         assert_eq!(dma_address_delta(3, 4, true), 4);
+    }
+
+    #[test]
+    fn immediate_dma_does_not_repeat_even_when_repeat_bit_is_set() {
+        let immediate = DmaChannelCtrl((1 << 15) | (1 << 9));
+        let vblank = DmaChannelCtrl((1 << 15) | (1 << 9) | (1 << 12));
+        let hblank = DmaChannelCtrl((1 << 15) | (1 << 9) | (2 << 12));
+        let special = DmaChannelCtrl((1 << 15) | (1 << 9) | (3 << 12));
+
+        assert!(!dma_should_repeat(immediate));
+        assert!(dma_should_repeat(vblank));
+        assert!(dma_should_repeat(hblank));
+        assert!(dma_should_repeat(special));
+        assert!(!dma_should_repeat(DmaChannelCtrl((1 << 15) | (1 << 12))));
     }
 
     #[test]
