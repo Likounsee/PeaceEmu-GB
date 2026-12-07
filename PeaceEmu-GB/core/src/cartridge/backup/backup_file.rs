@@ -186,9 +186,15 @@ impl BackupFile {
     /// Rebind decoded save-state memory to the already-open backing file
     /// owned by the currently loaded cartridge. Serialized paths are never
     /// trusted for filesystem access.
-    pub(crate) fn rebind_persistence_from(&mut self, active: &Self) {
-        self.size = active.size;
-        self.buffer = active.buffer.clone();
+    pub(crate) fn rebind_persistence_from(
+        &mut self,
+        active: &Self,
+        preserve_decoded_memory: bool,
+    ) {
+        if !preserve_decoded_memory {
+            self.size = active.size;
+            self.buffer = active.buffer.clone();
+        }
         self.path = active.path.clone();
         self.file = active.file.as_ref().and_then(|file| {
             file.try_clone()
