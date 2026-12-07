@@ -1600,7 +1600,8 @@ mod dma_fifo_trigger_tests {
             // on_sample feeds one fresh input interval after rebuilding the
             // restored clock, so the accumulator now contains that interval's
             // residual phase at the default 44.1 kHz host rate.
-            let expected_phase = sound.sample_rate / 44_100.0 * 2.0 - 1.0;
+            let phase_step = sound.sample_rate / 44_100.0;
+            let expected_phase = (1.0 / phase_step).ceil() * phase_step - 1.0;
             assert!(
                 (sound.resampler.phase() - expected_phase).abs() < 0.0001,
                 "resolution {resolution}: phase {} != {expected_phase}",
