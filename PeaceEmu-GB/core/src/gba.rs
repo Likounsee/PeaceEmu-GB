@@ -803,7 +803,13 @@ impl GameBoyAdvance {
             serial: self.io_devs.serial.snapshot(),
         };
 
-        bincode::serde::encode_to_vec(&s, CONFIG)
+        let bytes = bincode::serde::encode_to_vec(&s, CONFIG)?;
+        if bytes.len() > MAX_SAVE_STATE_SIZE {
+            return Err(bincode::error::EncodeError::Other(
+                "save state exceeds the maximum supported size",
+            ));
+        }
+        Ok(bytes)
     }
 
     pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), bincode::error::DecodeError> {
