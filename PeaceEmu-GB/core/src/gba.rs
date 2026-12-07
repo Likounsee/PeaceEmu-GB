@@ -1108,7 +1108,15 @@ impl GameBoyAdvance {
 
     #[inline]
     fn dma_step(&mut self) {
-        self.io_devs.dmac.perform_work(&mut self.sysbus);
+        let Some(transfer) = self.io_devs.dmac.begin_work(&mut self.sysbus) else {
+            return;
+        };
+
+        // A DMA unit consists of two bus transactions. Dispatch hardware events
+        // that became due during the source read before the destination write
+        // checks phase-sensitive devices such as VRAM, palette RAM and OAM.
+        self.handle_events_before_dma_write();
+        self.io_devs.dmac.finish_work(&mut self.sysbus, transfer);
     }
 
     #[inline]
@@ -1269,6 +1277,19 @@ impl GameBoyAdvance {
     /// Handle all pending scheduler events and return if run limit was reached.
     #[inline]
     pub(super) fn handle_events(&mut self) -> bool {
+        self.handle_events_internal(false)
+    }
+
+    /// Process due hardware events between the source and destination halves
+    /// of one DMA unit. The run-limit marker is preserved for the outer loop:
+    /// the in-flight destination transaction must complete before run() exits.
+    #[inline]
+    fn handle_events_before_dma_write(&mut self) {
+        let _ = self.handle_events_internal(true);
+    }
+
+    #[inline]
+    fn handle_events_internal(&mut self, defer_run_limit: bool) -> bool {
         let io = &mut (*self.io_devs);
         while let Some((event, event_time)) = self.scheduler.pop_pending_event() {
             // Since we only examine the scheduler queue every so often, most events will be handled late by a few cycles.
@@ -1279,6 +1300,13 @@ impl GameBoyAdvance {
                 matches!(&event, EventType::DmaActivateChannel(_));
             let new_event = match event {
                 EventType::RunLimitReached => {
+                    if defer_run_limit {
+                        // Do not end the run in the middle of a DMA bus unit.
+                        // Reinsert the marker and let the outer loop observe it
+                        // after the matching destination write has completed.
+                        self.scheduler.schedule_at(EventType::RunLimitReached, event_time);
+                        return false;
+                    }
                     // If we have pending events, we handle by the next frame.
                     return true;
                 }
