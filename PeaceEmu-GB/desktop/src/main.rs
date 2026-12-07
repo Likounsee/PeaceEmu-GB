@@ -112,6 +112,10 @@ fn state_path(rom: &Path) -> Result<PathBuf, String> {
     Ok(root.join("saves/gba").join(format!("{name}.state")))
 }
 
+fn silent_audio() -> DynAudioInterface {
+    NullAudio::new()
+}
+
 fn create_audio(
     audio: &sdl2::AudioSubsystem,
 ) -> (DynAudioInterface, Option<(AudioQueue<i16>, rustboyadvance_utils::audio::SampleConsumer)>) {
@@ -122,7 +126,7 @@ fn create_audio(
     };
     let Ok(device) = audio.open_queue::<i16, _>(None, &desired) else {
         eprintln!("No usable audio output; starting GBA in silent mode.");
-        return (NullAudio::new(), None);
+        return (silent_audio(), None);
     };
     let (interface, consumer) = SimpleAudioInterface::create_channel(44_100, Some(32_768));
     device.resume();
@@ -222,7 +226,7 @@ fn run() -> Result<(), String> {
         Some(audio) => create_audio(audio),
         None => {
             eprintln!("SDL audio subsystem unavailable; starting GBA in silent mode.");
-            (NullAudio::new(), None)
+            (silent_audio(), None)
         }
     };
     let mut gba = GameBoyAdvance::new(bios, cartridge, audio);
