@@ -1,13 +1,15 @@
 # PeaceEmu-GB
 
-**Game Boy Advance emulation backend for PeaceEmu and GhostEngine.**
+**Game Boy, Game Boy Color and Game Boy Advance emulation backend for PeaceEmu and GhostEngine.**
 
 This project is based on [RustBoyAdvance-NG](https://github.com/michelhe/rustboyadvance-ng), imported from commit `1d7ff23a6adb42d803ebd393c3d27d94e4fea15e`. The upstream emulator core is the technical foundation of this backend; this is not an independent rewrite.
 
 ## Repository layout
 
 - `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`: root Rust workspace and build configuration.
-- `PeaceEmu-GB/core/`: GBA system core, cartridges, memory, DMA, GPU/PPU, audio, scheduling, and debugger.
+- `PeaceEmu-GB/core/`: upstream-derived GBA system core, cartridges, memory, DMA, GPU/PPU, audio, scheduling, and debugger.
+- `PeaceEmu-GB/gb/`: separate Rust DMG/CGB machine core, including SM83 CPU, cartridge mappers, PPU, APU, timer, DMA, joypad, serial and save-state support.
+- `PeaceEmu-GB/desktop/src/gb_main.rs`: standalone GhostEngine desktop host for GB/GBC ROMs.
 - `PeaceEmu-GB/arm7tdmi/`: ARM7TDMI CPU, ARM/Thumb instructions, registers, and memory interface.
 - `PeaceEmu-GB/utils/`: shared utilities.
 - `.github/workflows/`: automated builds and tests.
@@ -51,6 +53,18 @@ Examples and dependencies used only by those excluded applications were also rem
 
 See [UPSTREAM.md](UPSTREAM.md) for the import details. No commercial ROMs or proprietary BIOS images are distributed.
 
+## Game Boy / Game Boy Color
+
+The shared DMG/CGB implementation is an independent core; it does not try to run GB software on the GBA's ARM7TDMI CPU or emulate the GBA's legacy GB-compatibility mode.
+
+Launch a GB or GBC ROM in the GhostEngine desktop host:
+
+```sh
+cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gb-desktop -- path/to/game.gb
+```
+
+Optional arguments include `--model auto|dmg|cgb` and `--boot-rom <path>` for a user-supplied legal boot ROM. See [the GB/GBC core guide](PeaceEmu-GB/gb/README.md) for controls, persistence and host commands.
+
 ## Build and test
 
 Requirements: stable Rust (Rust 1.88 or newer).
@@ -61,13 +75,15 @@ Run from the repository root:
 cargo check --workspace
 cargo test --workspace
 cargo check -p rustboyadvance-core --features debugger
+cargo test --manifest-path PeaceEmu-GB/gb/Cargo.toml --all-targets
+cargo check --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gb-desktop
 ```
 
 GitHub Actions runs these checks automatically.
 
 ## GhostEngine integration
 
-GhostEngine is the intended production frontend. This repository provides the emulation backend and its frame data; it does not include the upstream user interfaces. PeaceEmu will use an internal integration layer to pass ROM data, emulation steps, audio, input, save data, and frames between the core and GhostEngine. This is an internal project boundary, not a developer-facing public API.
+GhostEngine is the intended production frontend. The GBA backend and the separate GB/GBC core both expose machine execution, input, video, audio and persistence APIs. A standalone `peaceemu-gb-desktop` host now exercises the GB/GBC core end to end using GhostEngine and SDL2 audio; registration and packaging in the unified PeaceEmu module manager remain separate integration work.
 
 ## Licensing
 
