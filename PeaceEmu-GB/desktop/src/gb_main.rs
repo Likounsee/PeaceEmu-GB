@@ -184,6 +184,7 @@ fn run()->Result<(),String>{
     let mut frame_period=Duration::from_secs_f64(1.0/FRAME_RATE);
     let mut deadline=Instant::now();
     let mut last_battery_save=Instant::now();
+    let mut rumble_state=game.rumble_enabled();
     let title=format!("PeaceEmu · {}",rom_path.file_name().and_then(|v|v.to_str()).unwrap_or("Game Boy"));
     send_event("EVENT|STATE|RUNNING");
     DesktopHost::run_with_host_events_control(&title,WIDTH as u32*4,HEIGHT as u32*4,
@@ -229,7 +230,10 @@ fn run()->Result<(),String>{
                             if reset.has_battery()&&battery_path.is_file(){
                                 if let Ok(saved)=std::fs::read(&battery_path){let _=reset.load_persistent_data(&saved);}
                             }
-                            game=reset;deadline=Instant::now();send_event("EVENT|RESET|OK");
+                            game=reset;deadline=Instant::now();
+                            let next_rumble=game.rumble_enabled();
+                            if next_rumble!=rumble_state{rumble_state=next_rumble;send_event(if rumble_state{"EVENT|RUMBLE|ON"}else{"EVENT|RUMBLE|OFF"});}
+                            send_event("EVENT|RESET|OK");
                         },
                         Err(error)=>send_event(&format!("ERROR Reset failed: {error}")),
                     }},
@@ -237,6 +241,7 @@ fn run()->Result<(),String>{
                 }
             }
             if !running{
+                if rumble_state{send_event("EVENT|RUMBLE|OFF");rumble_state=false;}
                 if let Err(error)=persist_battery(&game,&battery_path){send_event(&format!("ERROR {error}"));}
                 return HostRunControl::Exit;
             }
@@ -246,7 +251,10 @@ fn run()->Result<(),String>{
                     game.set_button(*button,down);
                 }
                 match game.run_for_master_dots(DOTS_PER_FRAME){
-                    Ok(_frame_ready)=>{},
+                    Ok(_frame_ready)=>{
+                        let next_rumble=game.rumble_enabled();
+                        if next_rumble!=rumble_state{rumble_state=next_rumble;send_event(if rumble_state{"EVENT|RUMBLE|ON"}else{"EVENT|RUMBLE|OFF"});}
+                    },
                     Err(error)=>{send_event(&format!("ERROR CPU fault: {error}"));let _=persist_battery(&game,&battery_path);running=false;return HostRunControl::Exit;}
                 }
                 if let Some(queue)=audio.as_ref(){queue_audio(queue,&mut game,mute);}
