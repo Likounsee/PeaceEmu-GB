@@ -26,8 +26,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: gb-core-${{ github.workflow }}-${{ github.sha }}
-  cancel-in-progress: false
+  group: gb-core-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
