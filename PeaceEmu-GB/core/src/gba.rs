@@ -1475,6 +1475,37 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn dma_dispatches_hblank_start_between_source_read_and_vram_write() {
+        let mut gba = test_gba();
+        let source = 0x0200_0000;
+        let destination = 0x0600_0000;
+        gba.sysbus.store_16(source, 0x5aa5, MemoryAccess::NonSeq);
+
+        // Configure one immediate 16-bit DMA0 unit, then queue it directly.
+        gba.sysbus.store_32(0x0400_00b0, source, MemoryAccess::NonSeq);
+        gba.sysbus.store_32(0x0400_00b4, destination, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_00b8, 1, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(0x0400_00ba, 1 << 15, MemoryAccess::NonSeq);
+        gba.io_devs.dmac.activate_channel(0);
+        gba.scheduler.cancel_pending(EventType::DmaActivateChannel(0));
+
+        assert!(!gba.io_devs.gpu.dispstat.hblank_flag);
+        // EWRAM's source read takes three cycles. Make HDraw (which begins
+        // HBlank) due after that read has started but before the VRAM write.
+        let event_time = gba.scheduler.timestamp().saturating_add(2);
+        gba.scheduler.schedule_at(EventType::Gpu(GpuEvent::HDraw), event_time);
+
+        gba.single_step();
+
+        assert!(gba.io_devs.gpu.dispstat.hblank_flag);
+        assert_eq!(
+            gba.sysbus.load_16(destination, MemoryAccess::NonSeq),
+            0x5aa5,
+            "the destination write must observe HBlank after the intervening GPU event",
+        );
+    }
+
+    #[test]
     fn invalid_restored_dma_and_timer_event_indices_are_discarded() {
         let mut gba = test_gba();
         let pending_before = gba.scheduler.num_pending_events();
