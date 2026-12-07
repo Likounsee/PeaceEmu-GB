@@ -176,6 +176,25 @@ impl Flash {
         bank * BANK_SIZE + (offset & 0xffff)
     }
 
+    pub(crate) fn sanitize_for_restore(&mut self) {
+        self.size = match self.size {
+            BANK_SIZE => BANK_SIZE,
+            size if size == 2 * BANK_SIZE => 2 * BANK_SIZE,
+            _ => BANK_SIZE,
+        };
+        self.chip_id = if self.size == 2 * BANK_SIZE {
+            MACRONIX_128K_CHIP_ID
+        } else {
+            MACRONIX_64K_CHIP_ID
+        };
+        self.bank = if self.size == 2 * BANK_SIZE {
+            self.bank.min(1)
+        } else {
+            0
+        };
+        self.memory.reset_in_memory(self.size);
+    }
+
     pub(crate) fn rebind_persistence_from(&mut self, active: &Self) {
         self.size = active.size;
         self.chip_id = active.chip_id;
