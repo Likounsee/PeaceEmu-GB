@@ -6,12 +6,12 @@ The `PeaceEmu-GB/gb` crate is the single shared machine family for DMG, CGB and 
 
 - Cartridge header parsing, CGB capability detection and DMG/CGB/CGB-compatibility selection; CGB-only ROMs are rejected on forced DMG hardware.
 - ROM-only, MBC1, MBC2, MBC3 and MBC5 banking, including MBC5 rumble bank semantics.
-- Cartridge RAM banking, MBC2 512 × 4-bit RAM, battery metadata and versioned persistent-data import/export.
+- Cartridge RAM banking, MBC2 512 × 4-bit RAM, battery metadata and versioned persistent-data import/export; version-2 battery images are bound to the exact ROM fingerprint (legacy version-1 images remain readable).
 - MBC3 RTC advances in O(1) from master-clock cycles (including very large cycle batches), supports halt/day overflow/carry, and persists with battery data.
 - Central 16-bit memory decoder, echo RAM, HRAM/OAM, CGB VRAM/WRAM banks and CGB palette RAM/auto-increment.
 - SM83 decoder for all 256 base opcodes and all 256 CB-prefixed opcodes; illegal opcodes are reported, with register/ALU/stack/interrupt/EI-delay/HALT-bug/STOP behavior and machine-cycle accounting.
 - DIV/TIMA/TMA/TAC timer with falling-edge clocking, overflow reload delay and timer interrupt.
-- Scanline PPU foundation: 456 dots/line, 154 lines/frame, mode/STAT/LY/LYC, VBlank interrupt, tile backgrounds, window, 8×8/8×16 sprites, DMG palettes, CGB RGB555 palettes and BG/OBJ priority handling.
+- Scanline PPU foundation: 456 dots/line, 154 lines/frame, mode/STAT/LY/LYC including the line-153 readback quirk, VBlank interrupt, tile backgrounds, window, 8×8/8×16 sprites, DMG palettes, CGB RGB555 palettes and BG/OBJ priority handling.
 - OAM DMA copy and 640 T-cycle CPU stall; CPU VRAM/OAM restrictions during PPU modes.
 - CGB GDMA and HBlank DMA block transfers (1–128 blocks), source/destination register progression, cancellation and CPU stall timing.
 - DMG/CGB boot ROM overlay mapping, FF50 one-way unmapping and a user-supplied boot ROM startup path.
@@ -21,7 +21,7 @@ The `PeaceEmu-GB/gb` crate is the single shared machine family for DMG, CGB and 
 - CGB KEY1 speed switching through STOP, with PPU/RTC master-dot scheduling.
 - Integrated `GameBoy` machine coordinating CPU, timer, PPU, APU, serial, joypad, cartridge RTC and persistence.
 - Versioned complete-machine save states using bounded binary decoding, ROM/hardware-mode checks and post-decode memory/device invariant validation.
-- GitHub Actions workflow runs the GB-core test suite. GitHub Actions validated **73 tests with 0 failures** at commit `9c27571` (2026-12-07). The same CI run compiled and executed the synthetic Release benchmark at **22.38× simulated real time** for 120 frames on the GitHub runner; this is not a game-ROM compatibility or host-integrated performance result.
+- GitHub Actions workflow runs the GB-core test suite. GitHub Actions validated **75 tests with 0 failures** at commit `8f897a9` (2026-12-07). The same CI run compiled and executed the synthetic Release benchmark at **12.59× simulated real time** for 120 frames on the GitHub runner; results vary with runner load and this is not a game-ROM compatibility or host-integrated performance result.
 
 ## Remaining work before calling the emulator complete
 
