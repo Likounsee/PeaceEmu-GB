@@ -150,9 +150,9 @@ fn build_machine(rom:&[u8],boot:Option<&[u8]>,model:ModelSelection)->Result<Game
 
 fn run()->Result<(),String>{
     let mut args=std::env::args().skip(1);
-    let first=args.next().ok_or("Usage: peaceemu-gb-desktop <game.gb|game.gbc> [--model auto|dmg|cgb] [--boot-rom <path>] [--keys <8 virtual-key-codes>]")?;
+    let first=args.next().ok_or("Usage: peaceemu-gb-desktop <game.gb|game.gbc> [--model auto|dmg|cgb|gba] [--boot-rom <path>] [--keys <8 virtual-key-codes>]")?;
     if first=="--help"||first=="-h"{
-        println!("PeaceEmu GB/GBC {}\n\nUsage: peaceemu-gb-desktop <game.gb|game.gbc> [OPTIONS]\n\nOptions:\n  --model auto|dmg|cgb\n  --boot-rom <path>\n  --keys <8 virtual-key-codes>\n  -h, --help\n  -V, --version",env!("CARGO_PKG_VERSION"));
+        println!("PeaceEmu GB/GBC {}\n\nUsage: peaceemu-gb-desktop <game.gb|game.gbc> [OPTIONS]\n\nOptions:\n  --model auto|dmg|cgb|gba\n  --boot-rom <path>\n  --keys <8 virtual-key-codes>\n  -h, --help\n  -V, --version",env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     if first=="--version"||first=="-V"{println!("PeaceEmu GB/GBC {}",env!("CARGO_PKG_VERSION"));return Ok(());}
@@ -162,9 +162,12 @@ fn run()->Result<(),String>{
     let rom=std::fs::read(&rom_path).map_err(|error|format!("Could not read ROM: {error}"))?;
     let rest=args.collect::<Vec<_>>();
     let model=match rest.iter().position(|v|v=="--model").and_then(|i|rest.get(i+1)).map(String::as_str).unwrap_or("auto"){
-        "auto"=>ModelSelection::Auto,"dmg"=>ModelSelection::Dmg,"cgb"=>ModelSelection::Cgb,
-        value=>return Err(format!("Unknown model '{value}'; use auto, dmg or cgb")),
+        "auto"=>ModelSelection::Auto,"dmg"=>ModelSelection::Dmg,"cgb"=>ModelSelection::Cgb,"gba"=>ModelSelection::GbaCompatibility,
+        value=>return Err(format!("Unknown model '{value}'; use auto, dmg, cgb or gba")),
     };
+    if model==ModelSelection::GbaCompatibility && rest.iter().any(|v|v=="--boot-rom") {
+        return Err("--boot-rom accepts only a 256-byte DMG or 2304-byte CGB boot ROM; GBA BIOS execution is not part of this legacy-mode host yet".into());
+    }
     let boot=if let Some(i)=rest.iter().position(|v|v=="--boot-rom"){
         let path=rest.get(i+1).ok_or("--boot-rom requires a path")?;
         Some(std::fs::read(path).map_err(|error|format!("Could not read boot ROM: {error}"))?)
@@ -204,9 +207,12 @@ fn run()->Result<(),String>{
     let mut deadline=Instant::now();
     let mut last_battery_save=Instant::now();
     let mut rumble_state=game.rumble_enabled();
-    let title=format!("PeaceEmu · {}",rom_path.file_name().and_then(|v|v.to_str()).unwrap_or("Game Boy"));
+    let gba_compatibility=game.is_gba_compatibility();
+    let (display_width,display_height)=game.display_dimensions();
+    let title=format!("PeaceEmu · {}{}",rom_path.file_name().and_then(|v|v.to_str()).unwrap_or("Game Boy"),
+        if gba_compatibility{" · GBA legacy mode"}else{""});
     send_event("EVENT|STATE|RUNNING");
-    DesktopHost::run_with_host_events_control(&title,WIDTH as u32*4,HEIGHT as u32*4,
+    DesktopHost::run_with_host_events_control(&title,display_width as u32*4,display_height as u32*4,
         move|framebuffer,events,_clipboard|{
             for event in events{
                 match event{
@@ -282,7 +288,7 @@ fn run()->Result<(),String>{
                     last_battery_save=Instant::now();
                 }
             }
-            present_frame(framebuffer,game.framebuffer());
+            present_frame(framebuffer,game.framebuffer(),gba_compatibility);
             if fullscreen{fullscreen=false;HostRunControl::ToggleFullscreen}
             else if paused{HostRunControl::RedrawAfter(Duration::from_millis(25))}
             else{let now=Instant::now();HostRunControl::RedrawAfter(next_frame_delay(&mut deadline,frame_period,now))}
