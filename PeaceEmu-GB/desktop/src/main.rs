@@ -7,11 +7,15 @@ use rustboyadvance_core::keypad::KEYINPUT_ALL_RELEASED;
 use rustboyadvance_utils::Consumer;
 use sdl2::audio::{AudioQueue, AudioSpecDesired};
 use std::collections::HashSet;
+use std::fs::OpenOptions;
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
+
+static NEXT_STATE_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 const DEFAULT_KEYS: [i32; 10] = [
     0x5a, // A
@@ -175,6 +179,45 @@ fn load_state_bytes(current: &Path, legacy: &Path) -> Result<Vec<u8>, String> {
             current.display()
         )),
     }
+}
+
+fn write_state_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)
+        .map_err(|error| format!("Could not create save-state directory: {error}"))?;
+
+    // Keep the temporary component short even when the ROM basename is near
+    // the filesystem's per-component length limit.
+    let temporary_path = parent.join(format!(
+        ".peaceemu-state-{}-{}.tmp",
+        std::process::id(),
+        NEXT_STATE_TEMP_ID.fetch_add(1, Ordering::Relaxed),
+    ));
+
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary_path)
+            .map_err(|error| format!("Could not create temporary save state: {error}"))?;
+        file.write_all(bytes)
+            .map_err(|error| format!("Could not write temporary save state: {error}"))?;
+        file.sync_all()
+            .map_err(|error| format!("Could not flush temporary save state: {error}"))?;
+        drop(file);
+
+        std::fs::rename(&temporary_path, path)
+            .map_err(|error| format!("Could not atomically replace save state: {error}"))?;
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary_path);
+    }
+    result
 }
 
 fn next_frame_delay(
@@ -434,14 +477,7 @@ fn run() -> Result<(), String> {
                         }
                     }
                     "SAVE_STATE" => match gba.save_state() {
-                        Ok(bytes) => match (|| {
-                            if let Some(parent) = save_state_path.parent() {
-                                std::fs::create_dir_all(parent)
-                                    .map_err(|error| format!("Could not create save-state directory: {error}"))?;
-                            }
-                            std::fs::write(&save_state_path, bytes)
-                                .map_err(|error| format!("Could not write save state {}: {error}", save_state_path.display()))
-                        })() {
+                        Ok(bytes) => match write_state_atomically(&save_state_path, &bytes) {
                             Ok(()) => send_event("EVENT|SAVE_STATE|OK"),
                             Err(error) => send_event(&format!("ERROR {error}")),
                         },
@@ -582,6 +618,22 @@ mod tests {
         assert!(parse_key_codes("1,2,3,4,5,6,7,8,9,nope").is_none());
         assert!(parse_key_codes("1,2,3,4,5,6,7,8,9,10,11").is_none());
     }
+    #[test]
+    fn save_state_writes_atomically_replace_existing_data_and_leave_no_temp_files() {
+        let root = temp_path("atomic-save-directory");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("game.state");
+
+        write_state_atomically(&path, b"old complete state").unwrap();
+        write_state_atomically(&path, b"new complete state").unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"new complete state");
+        let entries = std::fs::read_dir(&root).unwrap().count();
+        assert_eq!(entries, 1, "temporary state files must be removed after commit");
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn save_state_paths_separate_roms_with_the_same_filename() {
         let root = PathBuf::from("test-save-root");
