@@ -214,7 +214,7 @@ impl DmaChannel {
         if self.ctrl.is_triggering_irq() {
             interrupt::signal_irq(&self.interrupt_flags, self.irq);
         }
-        if dma_should_repeat(self.ctrl) {
+        if dma_should_repeat(&self.ctrl) {
             if self.ctrl.dst_adj() == 3 { self.internal.dst_addr = self.dst; }
         } else {
             self.running = false;
@@ -278,7 +278,7 @@ fn dma_control_mask(channel_id: usize) -> u16 {
 /// Repeat is meaningful only for triggered transfers (VBlank, HBlank or special).
 /// Immediate DMA completes once even if the repeat bit is set.
 #[inline]
-fn dma_should_repeat(ctrl: DmaChannelCtrl) -> bool {
+fn dma_should_repeat(ctrl: &DmaChannelCtrl) -> bool {
     ctrl.repeat() && ctrl.timing() != 0
 }
 
@@ -1025,11 +1025,11 @@ mod tests {
         let hblank = DmaChannelCtrl((1 << 15) | (1 << 9) | (2 << 12));
         let special = DmaChannelCtrl((1 << 15) | (1 << 9) | (3 << 12));
 
-        assert!(!dma_should_repeat(immediate));
-        assert!(dma_should_repeat(vblank));
-        assert!(dma_should_repeat(hblank));
-        assert!(dma_should_repeat(special));
-        assert!(!dma_should_repeat(DmaChannelCtrl((1 << 15) | (1 << 12))));
+        assert!(!dma_should_repeat(&immediate));
+        assert!(dma_should_repeat(&vblank));
+        assert!(dma_should_repeat(&hblank));
+        assert!(dma_should_repeat(&special));
+        assert!(!dma_should_repeat(&DmaChannelCtrl((1 << 15) | (1 << 12))));
     }
 
     #[test]
