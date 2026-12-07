@@ -70,6 +70,7 @@ impl Sm83 {
     #[inline] pub fn set_de(&mut self,v:u16) { [self.d,self.e]=v.to_be_bytes(); }
     #[inline] pub fn set_hl(&mut self,v:u16) { [self.h,self.l]=v.to_be_bytes(); }
     pub fn is_halted(&self)->bool { self.halted }
+    pub(crate) fn is_valid(&self)->bool { self.f&0x0F==0&&self.ime_delay<=2&&!(self.halted&&self.stopped) }
     pub fn is_stopped(&self)->bool { self.stopped }
     pub fn wake(&mut self) { self.halted=false; self.stopped=false; }
 
