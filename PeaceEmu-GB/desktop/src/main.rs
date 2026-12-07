@@ -149,10 +149,6 @@ fn state_path_in(root: &Path, rom: &Path, fingerprint: u64) -> Result<PathBuf, S
         .join(format!("{name}-{fingerprint:016x}.state")))
 }
 
-fn state_path(rom: &Path, fingerprint: u64) -> Result<PathBuf, String> {
-    state_path_in(&save_data_root()?, rom, fingerprint)
-}
-
 /// Path used by releases before ROM-specific save-state identities were added.
 fn legacy_state_path_in(root: &Path, rom: &Path) -> Result<PathBuf, String> {
     let name = rom
@@ -160,10 +156,6 @@ fn legacy_state_path_in(root: &Path, rom: &Path) -> Result<PathBuf, String> {
         .and_then(|name| name.to_str())
         .ok_or_else(|| "ROM filename is not valid UTF-8".to_owned())?;
     Ok(root.join("saves/gba").join(format!("{name}.state")))
-}
-
-fn legacy_state_path(rom: &Path) -> Result<PathBuf, String> {
-    legacy_state_path_in(&save_data_root()?, rom)
 }
 
 fn save_state_paths(
