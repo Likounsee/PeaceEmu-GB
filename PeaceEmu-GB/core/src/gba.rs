@@ -832,9 +832,15 @@ impl GameBoyAdvance {
         let dma_start_pc = decoded.dma_start_pc;
 
         let mut cartridge = decoded.cartridge;
+        // A modern snapshot owns its saved backup geometry and bytes. Legacy
+        // states without a snapshot keep the active cartridge's current save.
+        let preserve_decoded_memory = decoded.backup_save_snapshot.is_some();
         // Never trust the serialized path: restore through the active game's
         // already-open save handle and preserve its configured persistence target.
-        cartridge.rebind_backup_persistence_from(&self.sysbus.cartridge);
+        cartridge.rebind_backup_persistence_from(
+            &self.sysbus.cartridge,
+            preserve_decoded_memory,
+        );
         // Debug symbols are host metadata, not serialized machine state.
         cartridge.restore_debug_symbols_from(&self.sysbus.cartridge);
         if !cartridge.restore_backup_save_snapshot(decoded.backup_save_snapshot) {
