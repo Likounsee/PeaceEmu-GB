@@ -1,0 +1,59 @@
+name: GBA module
+
+on:
+  push:
+    branches: [main, feature/peaceemu-module-runner]
+    tags: ["gba-module-*"]
+    paths:
+      - "PeaceEmu-GB/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/gba-module.yml"
+  pull_request:
+    paths:
+      - "PeaceEmu-GB/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/gba-module.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-x86_64:
+    runs-on: windows-latest
+    env:
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Format workspace
+        run: cargo fmt --all
+      - name: Test workspace
+        run: cargo test --workspace --exclude peaceemu-gba-desktop
+      - name: Build GBA module
+        run: cargo build --release --package peaceemu-gba-desktop
+      - name: Prepare release assets
+        shell: pwsh
+        run: |
+          $source = "target/release/peaceemu-gba-desktop.exe"
+          $destination = "peaceemu-gba-desktop.exe"
+          Copy-Item $source $destination
+          $hash = (Get-FileHash $destination -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $destination" | Set-Content -NoNewline "peaceemu-gba-desktop.exe.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: peaceemu-gba-desktop-windows-x86_64
+          path: |
+            peaceemu-gba-desktop.exe
+            peaceemu-gba-desktop.exe.sha256
+      - name: Publish module release
+        if: startsWith(github.ref, 'refs/tags/gba-module-')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            peaceemu-gba-desktop.exe
+            peaceemu-gba-desktop.exe.sha256
