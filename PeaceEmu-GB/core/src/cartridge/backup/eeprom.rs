@@ -740,7 +740,8 @@ mod tests {
 
     #[test]
     fn rebinding_snapshot_preserves_saved_pending_detection_and_geometry() {
-        let active = EepromController::new_with_type(None, EepromType::Eeprom8k);
+        let mut active = EepromController::new_with_type(None, EepromType::Eeprom8k);
+        active.chip.borrow_mut().memory.write(0, 0x42);
         let mut decoded = EepromController::new(None);
 
         assert!(decoded.detect);
@@ -760,6 +761,19 @@ mod tests {
             EepromType::Eeprom512.size(),
             "snapshot rebinding must not replace the saved 512-byte geometry with the active 8-KiB geometry",
         );
+
+        let mut legacy_decoded = EepromController::new(None);
+        legacy_decoded.rebind_persistence_from(&active, false);
+        assert!(
+            legacy_decoded.detect,
+            "legacy rebinding must not discard the saved pending-detection state",
+        );
+        assert_eq!(
+            legacy_decoded.chip.borrow().memory.bytes().len(),
+            EepromType::Eeprom512.size(),
+            "legacy rebinding keeps saved geometry while seeding bytes from the active save",
+        );
+        assert_eq!(legacy_decoded.save_snapshot()[0], 0x42);
     }
 
     #[test]
