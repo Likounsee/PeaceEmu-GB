@@ -1702,6 +1702,68 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn repeated_hblank_dma_reloads_destination_address_between_bursts() {
+        let mut gba = test_gba();
+        let source = 0x0200_0040;
+        let destination = 0x0200_0100;
+        let values = [0x1357, 0x2468, 0x369a, 0x4bcd];
+
+        for (index, value) in values.into_iter().enumerate() {
+            gba.sysbus.store_16(
+                source + index as u32 * 2,
+                value,
+                MemoryAccess::NonSeq,
+            );
+        }
+
+        gba.io_devs.dmac.write_16(0, 0, source as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 2, (source >> 16) as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 4, destination as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 6, (destination >> 16) as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 8, 2, &mut gba.scheduler);
+
+        // HBlank-triggered repeated DMA, incrementing source and increment/reload
+        // destination. The second burst must start at the original destination.
+        let control = (1 << 15) | (1 << 9) | (2 << 12) | (3 << 5);
+        gba.io_devs.dmac.write_16(0, 10, control, &mut gba.scheduler);
+        gba.scheduler.cancel_pending(EventType::DmaActivateChannel(0));
+
+        gba.io_devs.dmac.notify_from_gpu(crate::dma::TIMING_HBLANK);
+        while gba.io_devs.dmac.is_active() {
+            gba.single_step();
+        }
+
+        assert!(gba.io_devs.dmac.channels[0].ctrl.is_enabled());
+        assert_eq!(
+            gba.sysbus.load_16(destination, MemoryAccess::NonSeq),
+            values[0],
+            "first burst must write its first halfword at the programmed destination",
+        );
+        assert_eq!(
+            gba.sysbus.load_16(destination + 2, MemoryAccess::NonSeq),
+            values[1],
+            "first burst must increment the destination within the burst",
+        );
+
+        gba.io_devs.dmac.notify_from_gpu(crate::dma::TIMING_HBLANK);
+        while gba.io_devs.dmac.is_active() {
+            gba.single_step();
+        }
+
+        assert_eq!(
+            gba.sysbus.load_16(destination, MemoryAccess::NonSeq),
+            values[2],
+            "second burst must reload the original destination address",
+        );
+        assert_eq!(
+            gba.sysbus.load_16(destination + 2, MemoryAccess::NonSeq),
+            values[3],
+            "second burst must increment from the reloaded destination",
+        );
+        assert!(gba.io_devs.dmac.channels[0].ctrl.is_enabled());
+    }
+
+    #[test]
     fn invalid_restored_dma_and_timer_event_indices_are_discarded() {
         let mut gba = test_gba();
         let pending_before = gba.scheduler.num_pending_events();
