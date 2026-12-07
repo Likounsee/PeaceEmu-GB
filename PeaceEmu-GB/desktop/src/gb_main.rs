@@ -102,7 +102,7 @@ fn persist_battery(game:&GameBoy,path:&Path)->Result<(),String>{
 }
 
 fn build_machine(rom:&[u8],boot:Option<&[u8]>,model:ModelSelection)->Result<GameBoy,String>{
-    let mut game=match boot{
+    let game=match boot{
         Some(bytes)=>GameBoy::from_rom_with_boot_rom(rom.to_vec(),model,bytes.to_vec()),
         None=>GameBoy::from_rom(rom.to_vec(),model),
     }.map_err(|error|format!("Could not initialize GB/GBC cartridge: {error}"))?;
@@ -113,7 +113,7 @@ fn run()->Result<(),String>{
     let mut args=std::env::args().skip(1);
     let first=args.next().ok_or("Usage: peaceemu-gb-desktop <game.gb|game.gbc> [--model auto|dmg|cgb] [--boot-rom <path>] [--keys <8 virtual-key-codes>]")?;
     if first=="--help"||first=="-h"{
-        println!("PeaceEmu GB/GBC {}\\n\\nUsage: peaceemu-gb-desktop <game.gb|game.gbc> [OPTIONS]\\n\\nOptions:\\n  --model auto|dmg|cgb\\n  --boot-rom <path>\\n  --keys <8 virtual-key-codes>\\n  -h, --help\\n  -V, --version",env!("CARGO_PKG_VERSION"));
+        println!("PeaceEmu GB/GBC {}\n\nUsage: peaceemu-gb-desktop <game.gb|game.gbc> [OPTIONS]\n\nOptions:\n  --model auto|dmg|cgb\n  --boot-rom <path>\n  --keys <8 virtual-key-codes>\n  -h, --help\n  -V, --version",env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     if first=="--version"||first=="-V"{println!("PeaceEmu GB/GBC {}",env!("CARGO_PKG_VERSION"));return Ok(());}
