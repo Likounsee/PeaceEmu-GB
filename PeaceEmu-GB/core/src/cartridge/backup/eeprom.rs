@@ -379,7 +379,6 @@ impl EepromController {
         // protocol state rather than stale RX/TX counters.
         chip.reset();
         chip.chip_ready = true;
-        self.detect = false;
     }
 
     pub(crate) fn rebind_persistence_from(&mut self, active: &Self) {
@@ -691,6 +690,22 @@ mod tests {
         let mut eeprom = EepromController::new(None);
         eeprom.on_dma3_transfer(0x0d00_0000, 0x0200_0000, 68);
         assert!(eeprom.detect);
+    }
+
+    #[test]
+    fn restore_sanitization_preserves_pending_eeprom_size_detection() {
+        let mut undetected = EepromController::new(None);
+        assert!(undetected.is_awaiting_size_detection());
+        undetected.sanitize_for_restore();
+        assert!(
+            undetected.is_awaiting_size_detection(),
+            "a save state captured before the first valid DMA must still detect 512-byte versus 8-KiB geometry",
+        );
+
+        let mut detected = EepromController::new_with_type(None, EepromType::Eeprom8k);
+        assert!(!detected.is_awaiting_size_detection());
+        detected.sanitize_for_restore();
+        assert!(!detected.is_awaiting_size_detection());
     }
 
     #[test]
