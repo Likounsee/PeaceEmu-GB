@@ -740,6 +740,30 @@ mod tests {
     }
 
     #[test]
+    fn rebinding_snapshot_preserves_saved_pending_detection_and_geometry() {
+        let active = EepromController::new_with_type(None, EepromType::Eeprom8k);
+        let mut decoded = EepromController::new(None);
+
+        assert!(decoded.detect);
+        assert_eq!(
+            decoded.chip.borrow().memory.bytes().len(),
+            EepromType::Eeprom512.size(),
+        );
+
+        decoded.rebind_persistence_from(&active, true);
+
+        assert!(
+            decoded.detect,
+            "a snapshot captured before size detection must retain its pending-detection state",
+        );
+        assert_eq!(
+            decoded.chip.borrow().memory.bytes().len(),
+            EepromType::Eeprom512.size(),
+            "snapshot rebinding must not replace the saved 512-byte geometry with the active 8-KiB geometry",
+        );
+    }
+
+    #[test]
     fn corrupted_eeprom_memory_geometry_is_normalized_from_address_width() {
         let mut eeprom = EepromController::new_with_type(None, EepromType::Eeprom8k);
         eeprom.chip.borrow_mut().addr_bits = EepromAddressBits::Eeprom6bit;
