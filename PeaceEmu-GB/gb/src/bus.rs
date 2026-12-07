@@ -140,7 +140,8 @@ impl MemoryBus {
             0xFF69 if self.mode.color_features_enabled() => self.bg_palette_ram[usize::from(self.bg_palette_index & 0x3F)],
             0xFF6A if self.mode.color_features_enabled() => 0x40 | self.obj_palette_index,
             0xFF6B if self.mode.color_features_enabled() => self.obj_palette_ram[usize::from(self.obj_palette_index & 0x3F)],
-            0xFF4D if self.mode.color_features_enabled() => 0x7E | (u8::from(self.double_speed) << 7) | u8::from(self.speed_switch_prepared),
+            0xFF4D if self.mode.supports_cgb_speed_switch() => 0x7E | (u8::from(self.double_speed) << 7) | u8::from(self.speed_switch_prepared),
+            0xFF4D => 0xFF,
             0xFF4D | 0xFF4F | 0xFF51..=0xFF56 | 0xFF68..=0xFF6B | 0xFF70..=0xFF75 if !self.mode.color_features_enabled() => 0xFF,
             0xFF55 if self.mode.color_features_enabled() => self.hdma_status(),
             0xFF10..=0xFF26 | 0xFF30..=0xFF3F => self.apu.read(address),
@@ -181,7 +182,8 @@ impl MemoryBus {
                 for offset in 0..0xA0u16 { let byte = self.read(source.wrapping_add(offset)); self.oam[usize::from(offset)] = byte; }
                 self.dma_cycles_remaining = 640 * if self.double_speed { 2 } else { 1 };
             },
-            0xFF4D if self.mode.color_features_enabled() => self.speed_switch_prepared = value & 1 != 0,
+            0xFF4D if self.mode.supports_cgb_speed_switch() => self.speed_switch_prepared = value & 1 != 0,
+            0xFF4D => {},
             0xFF4D | 0xFF4F | 0xFF51..=0xFF56 | 0xFF68..=0xFF6B | 0xFF70..=0xFF75 if !self.mode.color_features_enabled() => {},
             0xFF51 => { self.io[0x51]=value; self.hdma_source = (u16::from(value)<<8)|(self.hdma_source&0x00F0); },
             0xFF52 => { self.io[0x52]=value&0xF0; self.hdma_source = (self.hdma_source&0xFF00)|u16::from(value&0xF0); },
@@ -283,7 +285,7 @@ impl MemoryBus {
     #[inline] pub fn double_speed(&self) -> bool { self.double_speed }
     /// STOP toggles CGB speed only when KEY1 prepare was set; returns whether it switched.
     pub fn handle_stop(&mut self) -> bool {
-        if self.mode.color_features_enabled() && self.speed_switch_prepared {
+        if self.mode.supports_cgb_speed_switch() && self.speed_switch_prepared {
             self.double_speed = !self.double_speed;
             self.speed_switch_prepared = false;
             true
@@ -420,6 +422,17 @@ mod tests {
         let mut samples=[[0i16;2];16];
         assert_eq!(bus.drain_audio_samples(&mut samples),16);
     }
+    #[test]
+    fn gba_legacy_cgb_mode_keeps_color_features_but_disables_native_key1_speed_switch() {
+        let mut bus=MemoryBus::new(HardwareMode::GbaCompatibilityCgb,test_cart());
+        bus.write(0xFF4F,1);
+        assert_eq!(bus.read(0xFF4F),0xFF);
+        assert_eq!(bus.read(0xFF4D),0xFF);
+        bus.write(0xFF4D,1);
+        assert!(!bus.handle_stop());
+        assert!(!bus.double_speed());
+    }
+
     #[test] fn cgb_registers_are_unavailable_in_monochrome_compatibility_mode() {
         let mut bus=MemoryBus::new(HardwareMode::CgbCompatibility,test_cart());
         bus.write(0xFF4F,1);bus.write(0xFF70,7);bus.write(0xFF68,0x80);
