@@ -47,6 +47,27 @@ pub struct Cartridge {
     pub(crate) backup: BackupMedia,
 }
 
+impl BackupMedia {
+    pub(crate) fn rebind_persistence_from(&mut self, active: &Self) {
+        match (self, active) {
+            (Self::Sram(decoded), Self::Sram(current)) => {
+                decoded.rebind_persistence_from(current);
+            }
+            (Self::Flash(decoded), Self::Flash(current)) => {
+                decoded.rebind_persistence_from(current);
+            }
+            (Self::Eeprom(decoded), Self::Eeprom(current)) => {
+                decoded.rebind_persistence_from(current);
+            }
+            (Self::Undetected, Self::Undetected) => {}
+            _ => {
+                // A save-state with a different backup type must never supply
+                // a replacement filesystem path for the active cartridge.
+            }
+        }
+    }
+}
+
 impl Cartridge {
     pub fn get_symbols(&self) -> &Option<SymbolTable> {
         &self.symbols
@@ -58,6 +79,11 @@ impl Cartridge {
     pub fn set_rom_bytes(&mut self, bytes: Box<[u8]>) {
         self.size = bytes.len();
         self.bytes = bytes;
+    }
+
+    /// Rebind decoded backup persistence to the current ROM's already-open save.
+    pub(crate) fn rebind_backup_persistence_from(&mut self, active: &Cartridge) {
+        self.backup.rebind_persistence_from(&active.backup);
     }
 
     /// Capture the active cartridge save memory independently from its backing path.
