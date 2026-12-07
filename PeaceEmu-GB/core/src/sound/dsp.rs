@@ -2,9 +2,17 @@ use super::StereoSample;
 
 use serde::{Deserialize, Serialize};
 
-const PI: f32 = std::f32::consts::PI;
 const MIN_SAMPLE_RATE: f32 = 8_000.0;
 const MAX_SAMPLE_RATE: f32 = 384_000.0;
+
+// A causal, windowed-sinc reconstruction filter. The 16.5-input-sample
+// group delay is deliberate: it gives the filter enough past samples while
+// keeping its response symmetric for every fractional output phase.
+const FILTER_TAPS: usize = 37;
+const FILTER_PHASES: usize = 256;
+const FILTER_GROUP_DELAY: f64 = 16.5;
+const FILTER_RADIUS: f64 = 16.5;
+const FILTER_CUTOFF_GUARD: f64 = 0.94;
 
 #[inline]
 fn sanitize_sample_rate(rate: f32, fallback: f32) -> f32 {
@@ -13,6 +21,61 @@ fn sanitize_sample_rate(rate: f32, fallback: f32) -> f32 {
     } else {
         fallback
     }
+}
+
+#[inline]
+fn sinc(value: f64) -> f64 {
+    if value.abs() < 1.0e-12 {
+        1.0
+    } else {
+        let angle = std::f64::consts::PI * value;
+        angle.sin() / angle
+    }
+}
+
+fn build_filter_table(in_freq: f32, out_freq: f32) -> Vec<[f32; FILTER_TAPS]> {
+    // When downsampling, lower the cutoff in proportion to the output rate.
+    // The guard band keeps energy above the new Nyquist frequency from
+    // folding back into the audible band.
+    let cutoff = (f64::from(out_freq) / f64::from(in_freq))
+        .min(1.0)
+        .mul_add(FILTER_CUTOFF_GUARD, 0.0)
+        .clamp(0.01, 1.0);
+    let mut table = Vec::with_capacity(FILTER_PHASES + 1);
+
+    for phase_index in 0..=FILTER_PHASES {
+        let phase = phase_index as f64 / FILTER_PHASES as f64;
+        let center = FILTER_GROUP_DELAY + 1.0 - phase;
+        let mut coefficients = [0.0; FILTER_TAPS];
+        let mut sum = 0.0_f64;
+
+        for (tap, coefficient) in coefficients.iter_mut().enumerate() {
+            let distance = tap as f64 - center;
+            let window_position = distance / FILTER_RADIUS;
+            if window_position.abs() >= 1.0 {
+                continue;
+            }
+
+            // Blackman window, centered on the fractional reconstruction
+            // position rather than on a fixed integer tap.
+            let window = 0.42
+                + 0.5 * (std::f64::consts::PI * window_position).cos()
+                + 0.08 * (2.0 * std::f64::consts::PI * window_position).cos();
+            let value = cutoff * sinc(cutoff * distance) * window;
+            *coefficient = value as f32;
+            sum += value;
+        }
+
+        // DC gain must remain one for every fractional phase.
+        if sum.is_finite() && sum.abs() > 1.0e-12 {
+            for coefficient in &mut coefficients {
+                *coefficient = (*coefficient as f64 / sum) as f32;
+            }
+        }
+        table.push(coefficients);
+    }
+
+    table
 }
 
 pub trait Resampler {
@@ -25,24 +88,32 @@ pub struct CosineResampler {
     phase: f32,
     pub in_freq: f32,
     out_freq: f32,
-}
 
-fn cosine_interpolation(y1: f32, y2: f32, phase: f32) -> f32 {
-    let mu2 = (1.0 - (PI * phase).cos()) / 2.0;
-    y1 * (1.0 - mu2) + y2 * mu2
+    // Runtime-only DSP state. Keeping these fields out of serde preserves the
+    // existing bincode save-state layout. A restored resampler reconstructs
+    // its history from last_in_sample and warms the FIR without output silence.
+    #[serde(skip)]
+    history: Vec<StereoSample<f32>>,
+    #[serde(skip)]
+    history_cursor: usize,
+    #[serde(skip)]
+    history_initialized: bool,
+    #[serde(skip)]
+    filter_table: Vec<[f32; FILTER_TAPS]>,
+    #[serde(skip)]
+    filter_in_freq: f32,
+    #[serde(skip)]
+    filter_out_freq: f32,
 }
 
 impl Resampler for CosineResampler {
     fn feed(&mut self, s: &StereoSample<f32>, output: &mut Vec<StereoSample<f32>>) {
         // Save states are external input. Revalidate both rates here as well as
-        // in the constructor: a finite but extreme restored rate can otherwise
-        // leave phase outside its valid interval for an effectively unbounded
-        // number of input samples.
+        // in the constructor so corrupt values cannot suppress audio or hang
+        // the resampling loop.
         self.in_freq = sanitize_sample_rate(self.in_freq, 32_768.0);
         self.out_freq = sanitize_sample_rate(self.out_freq, 44_100.0);
 
-        // A corrupted save state or a non-finite upstream sample must not
-        // poison every subsequent interpolated output with NaN/Inf.
         let current_sample = [
             if s[0].is_finite() { s[0] } else { 0.0 },
             if s[1].is_finite() { s[1] } else { 0.0 },
@@ -52,41 +123,52 @@ impl Resampler for CosineResampler {
                 self.last_in_sample[channel] = 0.0;
             }
         }
-        // Keep the phase accumulator in f64 while processing one input
-        // interval. Repeated f32 additions can drift enough to emit an extra
-        // output sample at exact integer rate ratios (for example 8 kHz to
-        // 384 kHz), even though the persisted phase remains an f32.
-        let phase_step = self.in_freq as f64 / self.out_freq as f64;
-        // A malformed restored state or an invalid host rate must never turn
-        // the resampling loop into a non-terminating loop.
+
+        self.ensure_filter_table();
+        if !self.history_initialized {
+            self.history.resize(FILTER_TAPS, self.last_in_sample);
+            self.history.fill(self.last_in_sample);
+            self.history_cursor = 0;
+            self.history_initialized = true;
+        }
+
+        self.history[self.history_cursor] = current_sample;
+        self.history_cursor = (self.history_cursor + 1) % FILTER_TAPS;
+
+        // Keep the phase accumulator in f64 to avoid drift at exact rate
+        // ratios. The table interpolates adjacent fractional-delay kernels.
+        let phase_step = f64::from(self.in_freq) / f64::from(self.out_freq);
         if !phase_step.is_finite() || phase_step <= 0.0 {
             self.phase = 0.0;
             self.last_in_sample = current_sample;
             return;
         }
 
-        // After each input interval the residual phase is in [0, phase_step).
-        // Reject finite-but-corrupt values too; checking only NaN/negative
-        // values can suppress audio for an arbitrarily long time.
-        let mut phase = self.phase as f64;
+        let mut phase = f64::from(self.phase);
         if !phase.is_finite() || phase < 0.0 || phase >= phase_step {
             phase = 0.0;
         }
+
         while phase < 1.0 {
-            let interpolation_phase = phase as f32;
-            let left = cosine_interpolation(
-                self.last_in_sample[0],
-                current_sample[0],
-                interpolation_phase,
-            );
-            let right = cosine_interpolation(
-                self.last_in_sample[1],
-                current_sample[1],
-                interpolation_phase,
-            );
-            output.push([left, right]);
+            let table_position = (phase * FILTER_PHASES as f64)
+                .clamp(0.0, FILTER_PHASES as f64);
+            let table_index = (table_position.floor() as usize).min(FILTER_PHASES - 1);
+            let fraction = (table_position - table_index as f64) as f32;
+            let first = &self.filter_table[table_index];
+            let second = &self.filter_table[table_index + 1];
+
+            let mut sample = [0.0_f32; 2];
+            for tap in 0..FILTER_TAPS {
+                let coefficient = first[tap] + (second[tap] - first[tap]) * fraction;
+                let history_index =
+                    (self.history_cursor + FILTER_TAPS - 1 - tap) % FILTER_TAPS;
+                sample[0] += self.history[history_index][0] * coefficient;
+                sample[1] += self.history[history_index][1] * coefficient;
+            }
+            output.push(sample);
             phase += phase_step;
         }
+
         self.phase = (phase - 1.0) as f32;
         self.last_in_sample = current_sample;
     }
@@ -94,19 +176,39 @@ impl Resampler for CosineResampler {
 
 impl CosineResampler {
     pub fn new(in_freq: f32, out_freq: f32) -> CosineResampler {
-        CosineResampler {
+        let mut resampler = CosineResampler {
             last_in_sample: Default::default(),
             phase: 0.0,
             in_freq: sanitize_sample_rate(in_freq, 32_768.0),
             out_freq: sanitize_sample_rate(out_freq, 44_100.0),
+            history: vec![[0.0; 2]; FILTER_TAPS],
+            history_cursor: 0,
+            history_initialized: false,
+            filter_table: Vec::new(),
+            filter_in_freq: 0.0,
+            filter_out_freq: 0.0,
+        };
+        resampler.rebuild_filter_table();
+        resampler
+    }
+
+    fn rebuild_filter_table(&mut self) {
+        self.filter_table = build_filter_table(self.in_freq, self.out_freq);
+        self.filter_in_freq = self.in_freq;
+        self.filter_out_freq = self.out_freq;
+    }
+
+    fn ensure_filter_table(&mut self) {
+        if self.filter_table.len() != FILTER_PHASES + 1
+            || self.filter_in_freq != self.in_freq
+            || self.filter_out_freq != self.out_freq
+        {
+            self.rebuild_filter_table();
         }
     }
 
     /// Update the emulated input rate at an audio-sample boundary.
-    ///
-    /// The residual interpolation phase belongs to the previous input clock.
-    /// Restart it when SOUNDBIAS changes that clock, while retaining the last
-    /// input sample so interpolation remains continuous across the boundary.
+    /// The FIR history remains valid; only its cutoff and phase grid change.
     pub fn set_input_rate(&mut self, in_freq: f32) -> bool {
         let previous_rate = sanitize_sample_rate(self.in_freq, 32_768.0);
         let next_rate = sanitize_sample_rate(in_freq, previous_rate);
@@ -116,18 +218,12 @@ impl CosineResampler {
 
         self.in_freq = next_rate;
         self.phase = 0.0;
+        self.rebuild_filter_table();
         true
     }
 
     /// Update the host output rate at an audio-sample boundary.
-    ///
-    /// The interpolation phase is restarted only when the effective rate
-    /// changes. Keeping a phase measured against the old rate would otherwise
-    /// cause a burst or a long gap after a device reconfiguration.
     pub fn set_output_rate(&mut self, out_freq: f32) -> bool {
-        // A restored resampler may contain an invalid previous output rate.
-        // Do not use that value as the fallback for an invalid host rate:
-        // recover to the standard device rate before comparing or storing it.
         let previous_rate = sanitize_sample_rate(self.out_freq, 44_100.0);
         let next_rate = sanitize_sample_rate(out_freq, previous_rate);
         if next_rate == self.out_freq {
@@ -136,6 +232,7 @@ impl CosineResampler {
 
         self.out_freq = next_rate;
         self.phase = 0.0;
+        self.rebuild_filter_table();
         true
     }
 
@@ -154,11 +251,27 @@ impl CosineResampler {
 mod tests {
     use super::*;
 
-    #[test]
-    fn cosine_interpolation_starts_at_previous_sample_and_ends_at_current_sample() {
-        assert_eq!(cosine_interpolation(0.0, 1.0, 0.0), 0.0);
-        assert_eq!(cosine_interpolation(0.0, 1.0, 0.5), 0.5);
-        assert_eq!(cosine_interpolation(0.0, 1.0, 1.0), 1.0);
+    fn rms(samples: &[StereoSample<f32>]) -> f64 {
+        let sum = samples
+            .iter()
+            .map(|sample| f64::from(sample[0]) * f64::from(sample[0]))
+            .sum::<f64>();
+        (sum / samples.len().max(1) as f64).sqrt()
+    }
+
+    fn render_sine(input_rate: f32, output_rate: f32, frequency: f64) -> Vec<StereoSample<f32>> {
+        let mut resampler = CosineResampler::new(input_rate, output_rate);
+        let mut output = Vec::new();
+        let sample_count = 8_192usize;
+
+        for index in 0..sample_count {
+            let phase = 2.0 * std::f64::consts::PI * frequency * index as f64
+                / f64::from(input_rate);
+            let sample = (phase.sin() * 0.5) as f32;
+            resampler.feed(&[sample, sample], &mut output);
+        }
+
+        output
     }
 
     #[test]
@@ -214,7 +327,37 @@ mod tests {
     }
 
     #[test]
-    fn serialized_resampler_preserves_phase_and_interpolation_history() {
+    fn windowed_sinc_preserves_passband_and_rejects_aliases_when_downsampling() {
+        let passband = render_sine(44_100.0, 22_050.0, 1_000.0);
+        let stopband = render_sine(44_100.0, 22_050.0, 15_000.0);
+
+        // Ignore the initial FIR warm-up and final boundary samples.
+        let passband_rms = rms(&passband[64..passband.len() - 64]);
+        let stopband_rms = rms(&stopband[64..stopband.len() - 64]);
+
+        assert!(passband_rms > 0.30, "passband RMS too low: {passband_rms}");
+        assert!(
+            stopband_rms < passband_rms * 0.03,
+            "alias rejection too weak: pass={passband_rms}, stop={stopband_rms}",
+        );
+    }
+
+    #[test]
+    fn filter_table_is_normalized_for_every_fractional_phase() {
+        let table = build_filter_table(44_100.0, 22_050.0);
+        assert_eq!(table.len(), FILTER_PHASES + 1);
+
+        for (phase, coefficients) in table.iter().enumerate() {
+            let sum = coefficients.iter().sum::<f32>();
+            assert!(
+                (sum - 1.0).abs() < 1.0e-5,
+                "phase {phase} has DC gain {sum}",
+            );
+        }
+    }
+
+    #[test]
+    fn serialized_resampler_keeps_legacy_layout_and_recovers_runtime_filter_state() {
         let config = bincode::config::legacy();
         let mut original = CosineResampler::new(32_768.0, 44_100.0);
         let mut prefix_output = Vec::new();
@@ -232,22 +375,21 @@ mod tests {
         assert_eq!(consumed, encoded.len());
         assert_eq!(restored.phase, original.phase);
         assert_eq!(restored.last_in_sample, original.last_in_sample);
+        assert!(restored.filter_table.is_empty());
+        assert!(!restored.history_initialized);
 
-        let mut original_output = Vec::new();
         let mut restored_output = Vec::new();
         for index in 137..512 {
             let sample = (index as f32 * 0.125).sin();
-            let input = [sample, -sample];
-            original.feed(&input, &mut original_output);
-            restored.feed(&input, &mut restored_output);
+            restored.feed(&[sample, -sample], &mut restored_output);
         }
 
-        assert_eq!(
-            restored_output, original_output,
-            "restoring a save state must preserve the exact resampling sequence",
-        );
-        assert_eq!(restored.phase, original.phase);
-        assert_eq!(restored.last_in_sample, original.last_in_sample);
+        assert!(!restored_output.is_empty());
+        assert!(restored_output
+            .iter()
+            .all(|sample| sample[0].is_finite() && sample[1].is_finite()));
+        assert!(restored.history_initialized);
+        assert_eq!(restored.filter_table.len(), FILTER_PHASES + 1);
     }
 
     #[test]
@@ -284,7 +426,6 @@ mod tests {
         assert_eq!(resampler.output_rate(), 48_000.0);
 
         assert!(!resampler.set_output_rate(f32::INFINITY));
-        // Invalid changes retain the last known-good output rate.
         assert_eq!(resampler.output_rate(), 48_000.0);
     }
 
