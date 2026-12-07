@@ -358,7 +358,7 @@ mod tests {
         active.flush();
         let mut decoded = BackupFile::new(16, None);
 
-        decoded.rebind_persistence_from(&active);
+        decoded.rebind_persistence_from(&active, false);
         assert_eq!(decoded.path.as_ref(), Some(&path));
         assert_eq!(decoded.bytes(), active.bytes(), "legacy states without a snapshot must retain the active save contents");
         assert!(decoded.restore_snapshot(&[0xa5; 16]));
