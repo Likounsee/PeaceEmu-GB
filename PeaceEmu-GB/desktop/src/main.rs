@@ -600,15 +600,16 @@ mod tests {
     #[test]
     fn long_utf8_rom_names_produce_valid_bounded_save_state_components() {
         let root = PathBuf::from("test-save-root");
-        let long_name = format!("{}é.gba", "r".repeat(240));
+        let long_name = format!("{}é.gba", "r".repeat(231));
         let rom = PathBuf::from("games").join(long_name);
 
         let path = state_path_in(&root, &rom, 0x1234).unwrap();
         let component = path.file_name().unwrap().to_str().unwrap();
 
         assert!(component.len() <= 255);
+        assert!(component.starts_with(&"r".repeat(231)));
+        assert!(!component.contains('é'), "truncation must not split a UTF-8 code point");
         assert!(component.ends_with("-0000000000001234.state"));
-        assert!(component.is_char_boundary(component.len()));
     }
 
     #[test]
