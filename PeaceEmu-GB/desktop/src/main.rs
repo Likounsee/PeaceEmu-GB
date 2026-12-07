@@ -170,11 +170,27 @@ fn save_state_paths(
     ))
 }
 
+const MAX_SAVE_STATE_BYTES: usize = 16 * 1024 * 1024;
+
+fn read_save_state_file(path: &Path) -> std::io::Result<Vec<u8>> {
+    let file = std::fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take((MAX_SAVE_STATE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_SAVE_STATE_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("save state exceeds the {MAX_SAVE_STATE_BYTES}-byte limit"),
+        ));
+    }
+    Ok(bytes)
+}
+
 fn load_state_bytes(current: &Path, legacy: &Path) -> Result<Vec<u8>, String> {
-    match std::fs::read(current) {
+    match read_save_state_file(current) {
         Ok(bytes) => Ok(bytes),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::read(legacy).map_err(|error| {
+            read_save_state_file(legacy).map_err(|error| {
                 format!("Could not read save state {}: {error}", legacy.display())
             })
         }
@@ -734,6 +750,21 @@ mod tests {
         assert_ne!(first, second);
 
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn oversized_current_save_state_is_rejected_without_legacy_fallback() {
+        let current = temp_path("oversized-current.state");
+        let legacy = temp_path("oversized-legacy.state");
+        std::fs::write(&current, vec![0; MAX_SAVE_STATE_BYTES + 1]).unwrap();
+        std::fs::write(&legacy, b"legacy state").unwrap();
+
+        let error = load_state_bytes(&current, &legacy).unwrap_err();
+        assert!(error.contains("exceeds the"));
+        assert!(error.contains(&current.display().to_string()));
+
+        std::fs::remove_file(current).unwrap();
+        std::fs::remove_file(legacy).unwrap();
     }
 
     #[test]
