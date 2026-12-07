@@ -29,6 +29,7 @@ pub struct Ppu {
     bg_ids:Box<[u8]>,
     bg_priority:Box<[bool]>,
     transfer_end:u16,
+    lcd_enabled:bool,
 }
 impl Default for Ppu {
     fn default()->Self { Self::new() }
@@ -37,10 +38,11 @@ impl Ppu {
     pub fn new()->Self {
         Self { dot:0,line:0,mode:PpuMode::VBlank,stat_line:false,window_line:0,
             line_rendered:false,frame_count:0,framebuffer:Box::new([WHITE;SCREEN_WIDTH*SCREEN_HEIGHT]),
-            bg_ids:Box::new([0;SCREEN_WIDTH]),bg_priority:Box::new([false;SCREEN_WIDTH]),transfer_end:252 }
+            bg_ids:Box::new([0;SCREEN_WIDTH]),bg_priority:Box::new([false;SCREEN_WIDTH]),transfer_end:252,lcd_enabled:true }
     }
-    pub(crate) fn reset_for_boot(&mut self){self.dot=0;self.line=0;self.mode=PpuMode::HBlank;self.stat_line=false;self.window_line=0;self.line_rendered=false;self.transfer_end=252;}
+    pub(crate) fn reset_for_boot(&mut self){self.dot=0;self.line=0;self.mode=PpuMode::HBlank;self.stat_line=false;self.window_line=0;self.line_rendered=false;self.transfer_end=252;self.lcd_enabled=false;}
         pub(crate) fn is_valid(&self)->bool { self.dot<456&&self.line<154&&self.framebuffer.len()==SCREEN_WIDTH*SCREEN_HEIGHT&&self.bg_ids.len()==SCREEN_WIDTH&&self.bg_priority.len()==SCREEN_WIDTH&&self.window_line<=144&&(252..456).contains(&self.transfer_end) }
+    #[inline] pub fn lcd_enabled(&self)->bool { self.lcd_enabled }
     #[inline] pub fn dot(&self)->u16 { self.dot }
     #[inline] pub fn line(&self)->u8 { self.line }
     #[inline] pub fn mode(&self)->PpuMode { self.mode }
@@ -53,6 +55,8 @@ impl Ppu {
         for _ in 0..dots {
             let lcdc=bus.read(0xFF40);
             if lcdc&0x80==0 {
+                if self.lcd_enabled {self.framebuffer.fill(WHITE);}
+                self.lcd_enabled=false;
                 self.dot=0;self.line=0;self.mode=PpuMode::HBlank;self.window_line=0;
                 self.line_rendered=false;self.stat_line=false;self.transfer_end=252;
                 bus.ppu_set_ly(0);
@@ -60,6 +64,7 @@ impl Ppu {
                 bus.ppu_set_stat(stat);
                 continue;
             }
+            self.lcd_enabled=true;
             if self.dot==0 && self.line<144 {self.transfer_end=self.calculate_transfer_end(bus,lcdc);}
             let next_mode=if self.line>=144 {PpuMode::VBlank}
                 else if self.dot<80 {PpuMode::OamSearch}
@@ -255,6 +260,14 @@ mod tests {
         assert_eq!(ppu.line(),153);assert_eq!(bus.read(0xFF44),153);
         ppu.tick(&mut bus,3);assert_eq!(bus.read(0xFF44),153);
         ppu.tick(&mut bus,1);assert_eq!(bus.read(0xFF44),0);
+    }
+    #[test] fn disabling_lcd_clears_the_visible_framebuffer_to_white() {
+        let mut bus=bus();let mut ppu=Ppu::new();
+        ppu.framebuffer[0]=0xFF00_0000;
+        bus.write(0xFF40,0);
+        ppu.tick(&mut bus,1);
+        assert_eq!(ppu.framebuffer()[0],WHITE);
+        assert!(!ppu.lcd_enabled());
     }
     #[test] fn mode3_duration_includes_sprite_fetch_penalty() {
         let mut bus=bus();
