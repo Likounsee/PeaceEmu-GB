@@ -168,6 +168,15 @@ impl BackupFile {
         }
     }
 
+    /// Reset a decoded backup to bounded in-memory storage with known geometry.
+    /// Used by the constructor that restores a save-state without a host save path.
+    pub(crate) fn reset_in_memory(&mut self, size: usize) {
+        self.size = size;
+        self.path = None;
+        self.file = None;
+        self.buffer = vec![0xff; size];
+    }
+
     /// Rebind decoded save-state memory to the already-open backing file
     /// owned by the currently loaded cartridge. Serialized paths are never
     /// trusted for filesystem access.
