@@ -219,6 +219,7 @@ mod tests {
         let gb=GameBoy::from_rom_with_boot_rom(rom(true),ModelSelection::Auto,boot).unwrap();
         assert_eq!(gb.bus().read(0),0x11);assert_eq!(gb.bus().read(0x200),0x22);
         assert_eq!(gb.bus().read(0x100),0);
+        assert!(gb.save_state().is_ok());
     }
     #[test] fn complete_save_state_round_trips_cpu_memory_ppu_and_audio_phase() {
         let mut gb=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
