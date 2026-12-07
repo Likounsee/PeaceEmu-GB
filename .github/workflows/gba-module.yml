@@ -60,7 +60,23 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git commit -m "build: refresh GBA module lockfile"
-            git push
+            if ($LASTEXITCODE -ne 0) { throw "Could not commit the resolved Cargo.lock" }
+            $pushed = $false
+            for ($attempt = 0; $attempt -lt 3; $attempt++) {
+              git fetch origin main
+              if ($LASTEXITCODE -ne 0) { throw "Could not fetch the latest main branch" }
+              git rebase origin/main
+              if ($LASTEXITCODE -ne 0) {
+                git rebase --abort
+                throw "Could not rebase the resolved lockfile commit onto main"
+              }
+              git push origin HEAD:main
+              if ($LASTEXITCODE -eq 0) {
+                $pushed = $true
+                break
+              }
+            }
+            if (-not $pushed) { throw "Could not push the resolved Cargo.lock after three attempts" }
           }
       - name: Publish module release
         if: startsWith(github.ref, 'refs/tags/gba-module-') || (github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release-gba]'))
