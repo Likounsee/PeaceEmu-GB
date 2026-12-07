@@ -3971,6 +3971,30 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn incompatible_backup_snapshot_is_rejected_before_machine_mutation() {
+        let source = test_gba_with_sram(None);
+        let state = source.save_state().expect("save state should encode");
+        let mut decoded = decode_save_state(&state).expect("save state should decode");
+        decoded.backup_save_snapshot = Some(vec![0x55; 4]);
+        let malformed = bincode::serde::encode_to_vec(&*decoded, CONFIG)
+            .expect("malformed snapshot fixture should encode");
+
+        let mut target = test_gba_with_sram(None);
+        target.sysbus.store_8(0x0e00_0017, 0xa5, MemoryAccess::NonSeq);
+        assert!(matches!(
+            target.restore_state(&malformed),
+            Err(bincode::error::DecodeError::Other(
+                "save state cartridge backup snapshot is incompatible"
+            ))
+        ));
+        assert_eq!(
+            target.sysbus.load_8(0x0e00_0017, MemoryAccess::NonSeq),
+            0xa5,
+            "a rejected snapshot must not mutate the active cartridge save",
+        );
+    }
+
+    #[test]
     fn newly_created_save_states_do_not_embed_host_backup_paths() {
         let path = test_save_path("save-state-path-redaction");
         let gba = test_gba_with_sram(Some(&path));
