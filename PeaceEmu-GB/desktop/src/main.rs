@@ -2,7 +2,7 @@ use rustboyadvance_core::prelude::{
     DynAudioInterface, GameBoyAdvance, GamepakBuilder, SimpleAudioInterface, DISPLAY_HEIGHT,
     DISPLAY_WIDTH,
 };
-use rustboyadvance_core::keypad::{KEYINPUT_ALL_RELEASED, Keys};
+use rustboyadvance_core::keypad::KEYINPUT_ALL_RELEASED;
 use rustboyadvance_utils::Consumer;
 use sdl2::audio::{AudioQueue, AudioSpecDesired};
 use sdl2::event::Event;
@@ -86,7 +86,7 @@ fn state_path(rom: &Path) -> Result<PathBuf, String> {
 
 fn create_audio(
     audio: &sdl2::AudioSubsystem,
-) -> Result<(DynAudioInterface, AudioQueue<i16>), String> {
+) -> Result<(DynAudioInterface, AudioQueue<i16>, rustboyadvance_utils::audio::SampleConsumer), String> {
     let desired = AudioSpecDesired {
         freq: Some(44_100),
         channels: Some(2),
@@ -96,40 +96,27 @@ fn create_audio(
     let (interface, consumer) = SimpleAudioInterface::create_channel(44_100, Some(32_768));
     device.resume();
     let interface: DynAudioInterface = interface;
-    // The consumer is moved into the main loop via a small wrapper below.
-    AUDIO_CONSUMER.with(|slot| {
-        *slot.borrow_mut() = Some(consumer);
-    });
-    Ok((interface, device))
+    Ok((interface, device, consumer))
 }
 
-thread_local! {
-    static AUDIO_CONSUMER: std::cell::RefCell<Option<rustboyadvance_utils::audio::SampleConsumer>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-fn queue_audio(device: &AudioQueue<i16>) {
-    AUDIO_CONSUMER.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        let Some(consumer) = slot.as_mut() else { return };
-        let mut samples = Vec::with_capacity(4096);
-        while let Some(sample) = consumer.try_pop() {
-            samples.push(sample);
-            if samples.len() >= 8192 {
-                break;
-            }
+fn queue_audio(device: &AudioQueue<i16>, consumer: &mut rustboyadvance_utils::audio::SampleConsumer) {
+    let mut samples = Vec::with_capacity(4096);
+    while let Some(sample) = consumer.try_pop() {
+        samples.push(sample);
+        if samples.len() >= 8192 {
+            break;
         }
-        if !samples.is_empty() {
-            // Drop old queued samples if the host cannot keep up; bounded latency
-            // is more useful for interactive emulation than delayed audio.
-            if device.size() > 65_536 {
-                device.clear();
-            }
-            if let Err(error) = device.queue_audio(&samples) {
-                eprintln!("Could not queue GBA audio: {error}");
-            }
+    }
+    if !samples.is_empty() {
+        // Drop old queued samples if the host cannot keep up; bounded latency
+        // is more useful for interactive emulation than delayed audio.
+        if device.size() > 65_536 {
+            device.clear();
         }
-    });
+        if let Err(error) = device.queue_audio(&samples) {
+            eprintln!("Could not queue GBA audio: {error}");
+        }
+    }
 }
 
 fn send_event(event: &str) {
@@ -141,14 +128,14 @@ fn present_frame(
     canvas: &mut Canvas<Window>,
     texture: &mut Texture<'_>,
     pixels: &[u32],
+    rgb: &mut [u8],
 ) -> Result<(), String> {
-    let mut rgb = Vec::with_capacity(DISPLAY_WIDTH * DISPLAY_HEIGHT * 3);
-    for pixel in pixels {
-        rgb.push((pixel >> 16) as u8);
-        rgb.push((pixel >> 8) as u8);
-        rgb.push(*pixel as u8);
+    for (pixel, output) in pixels.iter().zip(rgb.chunks_exact_mut(3)) {
+        output[0] = (pixel >> 16) as u8;
+        output[1] = (pixel >> 8) as u8;
+        output[2] = *pixel as u8;
     }
-    texture.update(None, &rgb, DISPLAY_WIDTH * 3)?;
+    texture.update(None, rgb, DISPLAY_WIDTH * 3)?;
     canvas.clear();
     canvas.copy(texture, None, None)?;
     canvas.present();
@@ -194,7 +181,7 @@ fn run() -> Result<(), String> {
     let sdl = sdl2::init()?;
     let video = sdl.video()?;
     let audio_subsystem = sdl.audio()?;
-    let (audio, audio_device) = create_audio(&audio_subsystem)?;
+    let (audio, audio_device, mut audio_consumer) = create_audio(&audio_subsystem)?;
     let mut gba = GameBoyAdvance::new(bios, cartridge, audio);
     gba.skip_bios();
 
@@ -224,6 +211,7 @@ fn run() -> Result<(), String> {
         )
         .map_err(|error| format!("Could not create GBA frame texture: {error}"))?;
     let mut event_pump = sdl.event_pump()?;
+    let mut rgb_buffer = vec![0_u8; DISPLAY_WIDTH * DISPLAY_HEIGHT * 3];
 
     let (sender, receiver) = mpsc::channel::<String>();
     thread::spawn(move || {
@@ -362,14 +350,14 @@ fn run() -> Result<(), String> {
                     }
                 }
                 gba.frame();
-                queue_audio(&audio_device);
+                queue_audio(&audio_device, &mut audio_consumer);
                 last_frame = now;
             }
         } else {
             thread::sleep(Duration::from_millis(8));
         }
 
-        present_frame(&mut canvas, &mut texture, gba.get_frame_buffer())?;
+        present_frame(&mut canvas, &mut texture, gba.get_frame_buffer(), &mut rgb_buffer)?;
     }
 
     send_event("CLOSED");
