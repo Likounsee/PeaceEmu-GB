@@ -292,6 +292,10 @@ impl MemoryBus {
     /// Request one of the five hardware interrupts (VBlank, STAT, timer, serial, joypad).
     pub fn request_interrupt(&mut self, bit: u8) { if bit < 5 { self.io[0x0F] |= 1 << bit; } }
     #[inline] pub fn pending_interrupts(&self) -> u8 { self.interrupt_enable & self.io[0x0F] & 0x1F }
+    /// CPU interrupt sampling is deferred while OAM DMA owns the external bus.
+    #[inline] pub(crate) fn cpu_pending_interrupts(&self)->u8 { if self.dma_cycles_remaining!=0 {0}else{self.pending_interrupts()} }
+    /// Interrupt acknowledge is internal to the CPU/interrupt controller and bypasses bus gating.
+    #[inline] pub(crate) fn acknowledge_interrupt(&mut self,bit:u8) { if bit<5 {self.io[0x0F]&=!(1<<bit);} }
     #[inline] pub fn interrupt_flags(&self) -> u8 { self.io[0x0F] | 0xE0 }
     #[inline] pub fn interrupt_enable(&self) -> u8 { self.interrupt_enable }
     pub fn cartridge(&self) -> &Cartridge { &self.cartridge }
@@ -344,6 +348,26 @@ mod tests {
         assert_eq!(bus.cpu_read(0xFF80),0x5A);
         bus.tick(639);assert_eq!(bus.cpu_read(0xC000),0xFF);
         bus.tick(1);assert_eq!(bus.cpu_read(0xC000),0);
+    }
+    #[test] fn oam_dma_defers_interrupt_service_until_external_bus_is_released() {
+        use crate::Sm83;
+        let mut bus=MemoryBus::new(HardwareMode::Dmg,test_cart());
+        bus.write(0xFFFF,0x01);
+        bus.write(0xFF0F,0x01);
+        bus.write(0xFF80,0x00); // NOP in HRAM
+        bus.write(0xFF46,0xC0);
+        let mut cpu=Sm83::new();
+        cpu.pc=0xFF80;
+        cpu.ime=true;
+        assert_eq!(cpu.step(&mut bus).unwrap(),1);
+        assert_eq!(cpu.pc,0xFF81,"pending interrupt must not vector into an inaccessible ROM bus");
+        assert!(cpu.ime,"interrupt remains pending while OAM DMA is active");
+        assert_eq!(bus.interrupt_flags()&1,1);
+        bus.tick(636);
+        assert_eq!(bus.dma_cycles_remaining,0);
+        assert_eq!(cpu.step(&mut bus).unwrap(),5);
+        assert_eq!(cpu.pc,0x40);
+        assert_eq!(bus.interrupt_flags()&1,0);
     }
     #[test] fn cpu_executes_hram_instructions_during_oam_dma() {
         use crate::Sm83;
