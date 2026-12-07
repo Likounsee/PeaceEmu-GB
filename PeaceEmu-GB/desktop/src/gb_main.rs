@@ -163,6 +163,7 @@ fn run()->Result<(),String>{
     let mut mute=false;let mut fullscreen=false;
     let mut frame_period=Duration::from_secs_f64(1.0/FRAME_RATE);
     let mut deadline=Instant::now();
+    let mut last_battery_save=Instant::now();
     let title=format!("PeaceEmu · {}",rom_path.file_name().and_then(|v|v.to_str()).unwrap_or("Game Boy"));
     send_event("EVENT|STATE|RUNNING");
     DesktopHost::run_with_host_events_control(&title,WIDTH as u32*4,HEIGHT as u32*4,
@@ -204,7 +205,7 @@ fn run()->Result<(),String>{
                     "LOAD_STATE"=>match data_path(&rom_path,"state",game.rom_fingerprint()).and_then(|path|std::fs::read(path).map_err(|e|format!("Could not read state: {e}"))).and_then(|bytes|game.load_state(&bytes).map_err(|e|format!("Could not restore state: {e}"))){
                         Ok(())=>send_event("EVENT|LOAD_STATE|OK"),Err(error)=>send_event(&format!("ERROR {error}")),
                     },
-                    "RESET"=>match build_machine(&rom,boot.as_deref(),model){
+                    "RESET"=>{let _=persist_battery(&game,&battery_path);match build_machine(&rom,boot.as_deref(),model){
                         Ok(mut reset)=>{
                             if reset.has_battery()&&battery_path.is_file(){
                                 if let Ok(saved)=std::fs::read(&battery_path){let _=reset.load_persistent_data(&saved);}
@@ -212,7 +213,7 @@ fn run()->Result<(),String>{
                             game=reset;deadline=Instant::now();send_event("EVENT|RESET|OK");
                         },
                         Err(error)=>send_event(&format!("ERROR Reset failed: {error}")),
-                    },
+                    }},
                     _=>eprintln!("Ignoring unknown host command: {command}"),
                 }
             }
@@ -230,6 +231,10 @@ fn run()->Result<(),String>{
                     Err(error)=>{send_event(&format!("ERROR CPU fault: {error}"));let _=persist_battery(&game,&battery_path);running=false;return HostRunControl::Exit;}
                 }
                 if let Some(queue)=audio.as_ref(){queue_audio(queue,&mut game,mute);}
+                if last_battery_save.elapsed()>=Duration::from_secs(5){
+                    if let Err(error)=persist_battery(&game,&battery_path){send_event(&format!("ERROR {error}"));}
+                    last_battery_save=Instant::now();
+                }
             }
             present_frame(framebuffer,game.framebuffer());
             if fullscreen{fullscreen=false;HostRunControl::ToggleFullscreen}
