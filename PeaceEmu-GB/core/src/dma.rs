@@ -528,6 +528,11 @@ impl DmaController {
                     // that was already accepted by the hardware.
                     sched.cancel_pending(EventType::DmaActivateChannel(channel_id));
                     self.deactivate_channel(channel_id);
+                } else if self.channels[channel_id].ctrl.timing() != 0 {
+                    // A pending activation belongs only to an immediate-start request.
+                    // If software changes the timing before its 3-cycle delay expires,
+                    // do not let the stale event start an HBlank/VBlank/FIFO channel.
+                    sched.cancel_pending(EventType::DmaActivateChannel(channel_id));
                 }
             }
             _ => log::warn!("ignored write to invalid DMA register offset {ofs:#x}"),
@@ -886,6 +891,22 @@ mod tests {
         assert_eq!(dmac.highest_priority_pending_channel(), None);
 
         dmac.pending_set = 0xf5;
+        assert!(dmac.is_active());
+        assert_eq!(dmac.highest_priority_pending_channel(), Some(0));
+    }
+
+    #[test]
+    fn changing_immediate_dma_to_timed_mode_cancels_delayed_activation() {
+        let mut dmac = DmaController::new(interrupt_flags());
+        let mut scheduler = Scheduler::new();
+
+        dmac.write_16(0, 10, 1 << 15, &mut scheduler);
+        assert_eq!(scheduler.num_pending_events(), 1);
+
+        dmac.write_16(0, 10, (1 << 15) | (TIMING_HBLANK << 12), &mut scheduler);
+
+        assert_eq!(scheduler.num_pending_events(), 0);
+        dmac.notify_from_gpu(TIMING_HBLANK);
         assert!(dmac.is_active());
         assert_eq!(dmac.highest_priority_pending_channel(), Some(0));
     }
