@@ -542,7 +542,7 @@ fn run() -> Result<(), String> {
 mod tests {
     use super::{
         key_from_vk, legacy_state_path_in, load_state_bytes, next_frame_delay, parse_key_codes,
-        rom_fingerprint, state_path_in, DEFAULT_KEYS,
+        rom_fingerprint, state_path_in, write_state_atomically, DEFAULT_KEYS,
     };
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
