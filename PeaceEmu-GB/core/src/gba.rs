@@ -1480,7 +1480,7 @@ mod dma_execution_tests {
     }
 
     #[test]
-    fn dma_dispatches_hblank_start_between_source_read_and_vram_write() {
+    fn dma_dispatches_hblank_before_vram_write_when_run_limit_is_due() {
         let mut gba = test_gba();
         let source = 0x0200_0000;
         let destination = 0x0600_0000;
@@ -1500,8 +1500,12 @@ mod dma_execution_tests {
         let event_time = gba.scheduler.timestamp().saturating_add(2);
         gba.scheduler.schedule_at(EventType::Gpu(GpuEvent::HDraw), event_time);
 
-        gba.single_step();
+        // Both HDraw and the run-limit marker become due while the source
+        // read is in flight. The GPU event must still run before the VRAM write,
+        // and the destination transaction must commit before run() exits.
+        let elapsed = gba.run::<false>(2);
 
+        assert_eq!(elapsed, 4, "the DMA unit must finish after the run budget");
         assert!(gba.io_devs.gpu.dispstat.hblank_flag);
         assert_eq!(
             gba.sysbus.load_16(destination, MemoryAccess::NonSeq),
