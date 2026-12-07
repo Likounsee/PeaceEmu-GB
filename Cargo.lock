@@ -1779,6 +1779,7 @@ dependencies = [
  "rustboyadvance-core",
  "rustboyadvance-utils",
  "sdl2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
