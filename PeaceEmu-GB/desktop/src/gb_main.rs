@@ -95,10 +95,30 @@ fn queue_audio(queue:&AudioQueue<i16>,game:&mut GameBoy,muted:bool){
 
 fn send_event(message:&str){println!("{message}");let _=std::io::stdout().flush();}
 
+fn atomic_write(path:&Path,bytes:&[u8])->Result<(),String>{
+    let parent=path.parent().unwrap_or_else(||Path::new("."));
+    std::fs::create_dir_all(parent).map_err(|e|format!("Could not create save directory: {e}"))?;
+    let name=path.file_name().and_then(|v|v.to_str()).ok_or("Save filename is not valid UTF-8")?;
+    let temporary=parent.join(format!(".{name}.{}.tmp",std::process::id()));
+    let _=std::fs::remove_file(&temporary);
+    let result=(||{
+        let mut file=std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary)
+            .map_err(|e|format!("Could not create temporary save file: {e}"))?;
+        file.write_all(bytes).map_err(|e|format!("Could not write temporary save file: {e}"))?;
+        file.sync_all().map_err(|e|format!("Could not flush temporary save file: {e}"))?;
+        #[cfg(windows)]
+        if path.exists(){std::fs::remove_file(path).map_err(|e|format!("Could not replace old save file: {e}"))?;}
+        std::fs::rename(&temporary,path).map_err(|e|format!("Could not commit save file: {e}"))?;
+        if let Ok(directory)=std::fs::File::open(parent){let _=directory.sync_all();}
+        Ok(())
+    })();
+    if result.is_err(){let _=std::fs::remove_file(&temporary);}
+    result
+}
+
 fn persist_battery(game:&GameBoy,path:&Path)->Result<(),String>{
     if !game.has_battery(){return Ok(());}
-    if let Some(parent)=path.parent(){std::fs::create_dir_all(parent).map_err(|e|format!("Could not create save directory: {e}"))?;}
-    std::fs::write(path,game.save_persistent_data()).map_err(|e|format!("Could not persist battery data: {e}"))
+    atomic_write(path,&game.save_persistent_data()).map_err(|e|format!("Could not persist battery data: {e}"))
 }
 
 fn build_machine(rom:&[u8],boot:Option<&[u8]>,model:ModelSelection)->Result<GameBoy,String>{
@@ -197,8 +217,7 @@ fn run()->Result<(),String>{
                     "KEYS"=>if let Some(value)=parts.next(){if let Some(keys)=parse_keys(value){mapped_keys=keys.map(key_from_vk);}},
                     "SAVE_STATE"=>match game.save_state().and_then(|bytes|{
                         let path=data_path(&rom_path,"state",game.rom_fingerprint()).map_err(peaceemu_gb_core::SaveStateError::Codec)?;
-                        if let Some(parent)=path.parent(){std::fs::create_dir_all(parent).map_err(|e|peaceemu_gb_core::SaveStateError::Codec(e.to_string()))?;}
-                        std::fs::write(path,bytes).map_err(|e|peaceemu_gb_core::SaveStateError::Codec(e.to_string()))
+                        atomic_write(&path,&bytes).map_err(peaceemu_gb_core::SaveStateError::Codec)
                     }){
                         Ok(())=>send_event("EVENT|SAVE_STATE|OK"),Err(error)=>send_event(&format!("ERROR Save state: {error}")),
                     },
