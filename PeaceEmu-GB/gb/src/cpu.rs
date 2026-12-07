@@ -280,9 +280,10 @@ mod tests {
         let mut cpu = Sm83::new();
         for (opcode, uses_carry, subtract) in cases {
             bus.mem[0x0100] = opcode;
+            let carry_max = if uses_carry { 1u16 } else { 0u16 };
             for a in 0u16..=255 {
                 for b in 0u16..=255 {
-                    for carry_in in 0u16..=u16::from(uses_carry) {
+                    for carry_in in 0u16..=carry_max {
                         cpu.a = a as u8;
                         cpu.b = b as u8;
                         cpu.f = if carry_in != 0 { C } else { 0 };
@@ -309,9 +310,9 @@ mod tests {
                             let sum = a + b + carry;
                             let result = sum as u8;
                             let half_carry = (a & 0x0F) + (b & 0x0F) + carry > 0x0F;
-                            let flags = if result == 0 { Z } else { 0 }
-                                | if half_carry { H } else { 0 }
-                                | if sum > 0xFF { C } else { 0 };
+                            let flags = (if result == 0 { Z } else { 0 })
+                                | (if half_carry { H } else { 0 })
+                                | (if sum > 0xFF { C } else { 0 });
                             (result, flags)
                         };
                         if opcode == 0xB8 {
