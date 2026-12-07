@@ -7,6 +7,8 @@ on:
       - "PeaceEmu-GB/gb/**"
       - "PeaceEmu-GB/desktop/Cargo.toml"
       - "PeaceEmu-GB/desktop/src/gb_main.rs"
+      - "PeaceEmu-GB/desktop/src/gb_host.rs"
+      - "PeaceEmu-GB/desktop/src/main.rs"
       - "Cargo.toml"
       - ".github/workflows/gb-core.yml"
   pull_request:
@@ -42,6 +44,10 @@ jobs:
         run: cargo test --manifest-path PeaceEmu-GB/gb/Cargo.toml --all-targets
       - name: Build the playable GhostEngine GB/GBC desktop host in Release mode
         run: cargo build --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gb-desktop
+      - name: Build the unified PeaceEmu GBA + GB/GBC module in Release mode
+        run: cargo build --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gba-desktop
+      - name: Smoke-test unified module CLI startup
+        run: cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gba-desktop -- --help
       - name: Smoke-test desktop host CLI startup
         run: cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gb-desktop -- --help
       - name: Measure synthetic release throughput
