@@ -23,7 +23,7 @@ The `PeaceEmu-GB/gb` crate is the single shared machine family for DMG, CGB and 
 - Playable standalone GhostEngine GB/GBC desktop host with ROM/model/boot-ROM selection, eight-button input, frame presentation, SDL2 stereo audio, pause/resume/reset, turbo, fullscreen, battery persistence and complete save-state commands.
 - Host frame pacing uses master LCD dots so LCD-off games and CGB double-speed transitions do not distort emulated time.
 - Versioned complete-machine save states using bounded binary decoding, ROM/hardware-mode checks and post-decode memory/device invariant validation.
-- GitHub Actions workflow runs the GB-core test suite. GitHub Actions validated **81 tests with 0 failures** at commit `d3d036e` (2026-12-07). Ubuntu also compiled the GhostEngine GB/GBC desktop host and measured **17.34× simulated real time** for 120 synthetic frames in Release mode; this is a runner-specific synthetic result, not a game-ROM compatibility or end-user performance result. Windows and macOS matrix jobs are still being checked.
+- GitHub Actions workflow runs the GB-core test suite. GitHub Actions validated **81 tests with 0 failures** at commit `d3d036e` (2026-12-07). Ubuntu and Windows both passed the 81-test suite and compiled the GhostEngine GB/GBC desktop host. The synthetic Release benchmark measured **17.34× on Ubuntu** and **16.73× on Windows** for 120 frames; these are runner-specific synthetic results, not game-ROM compatibility or end-user performance results. The macOS matrix job remains pending.
 
 ## Remaining work before calling the emulator complete
 
