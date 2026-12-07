@@ -51,4 +51,4 @@ This reports a synthetic instruction-loop throughput ratio; it is not a substitu
 
 ## Current limitations
 
-This is an actively developed core, not yet a compatibility-complete emulator. See [GB_CORE_ROADMAP.md](../../GB_CORE_ROADMAP.md) for missing boot ROM mapping, full bus-cycle accuracy, PPU FIFO timing, CGB HDMA arbitration edge cases, peripheral quirks, public test ROM suites and PeaceEmu host integration. No full-speed or game-compatibility claim is made until those are measured.
+This is an actively developed core, not yet a compatibility-complete emulator. See [GB_CORE_ROADMAP.md](../../GB_CORE_ROADMAP.md) for the remaining work: boot ROM conformance tests, full bus-cycle accuracy, a PPU FIFO pipeline, CGB HDMA arbitration edge cases, APU quirks, additional cartridge controllers, public test-ROM suites and PeaceEmu host integration. No full-speed or game-compatibility claim is made until those are measured.
