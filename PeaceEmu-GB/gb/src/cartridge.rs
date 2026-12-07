@@ -199,7 +199,7 @@ impl Cartridge {
 
     fn fixed_rom_bank(&self) -> usize {
         match &self.mapper {
-            Mapper::Mbc1 { bank_high, banking_mode: true, .. } => usize::from(*bank_high) << 5,
+            Mapper::Mbc1 { bank_high, banking_mode: true, .. } => (usize::from(*bank_high) << 5) % self.rom_bank_count(),
             _ => 0,
         }
     }
@@ -212,8 +212,10 @@ impl Cartridge {
             Mapper::Mbc3 { rom_bank, .. } => usize::from(*rom_bank),
             Mapper::Mbc5 { rom_bank, .. } => usize::from(*rom_bank),
         };
-        bank % self.rom.len().div_ceil(0x4000).max(1)
+        bank % self.rom_bank_count()
     }
+
+    #[inline] fn rom_bank_count(&self)->usize { match self.header.rom_size { RomSize::Banks(count)=>usize::from(count),RomSize::Bytes(bytes)=>bytes.div_ceil(0x4000) } }
 
     fn rom_byte(&self, index: usize) -> u8 { self.rom.get(index).copied().unwrap_or(0xFF) }
     #[inline]
@@ -445,6 +447,14 @@ mod tests {
         assert_eq!(cart.read(0xA800), 0x6C);
         cart.write(0xA800, 0x91);
         assert_eq!(cart.read(0xA000), 0x91);
+    }
+
+    #[test]
+    fn mapper_banking_uses_header_declared_rom_size_not_trailing_file_data() {
+        let mut bytes=rom(0x01,0x00,0x00);bytes.extend(vec![0xA5;0x8000]);
+        let mut cart=Cartridge::from_bytes(bytes).unwrap();
+        cart.write(0x2000,2);
+        assert_eq!(cart.read(0x4000),0);
     }
 
     #[test]
