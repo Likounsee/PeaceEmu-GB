@@ -93,7 +93,7 @@ pub struct CosineResampler {
     // existing bincode save-state layout. A restored resampler reconstructs
     // its history from last_in_sample and warms the FIR without output silence.
     #[serde(skip)]
-    history: [StereoSample<f32>; FILTER_TAPS],
+    history: Vec<StereoSample<f32>>,
     #[serde(skip)]
     history_cursor: usize,
     #[serde(skip)]
@@ -126,6 +126,7 @@ impl Resampler for CosineResampler {
 
         self.ensure_filter_table();
         if !self.history_initialized {
+            self.history.resize(FILTER_TAPS, self.last_in_sample);
             self.history.fill(self.last_in_sample);
             self.history_cursor = 0;
             self.history_initialized = true;
@@ -180,7 +181,7 @@ impl CosineResampler {
             phase: 0.0,
             in_freq: sanitize_sample_rate(in_freq, 32_768.0),
             out_freq: sanitize_sample_rate(out_freq, 44_100.0),
-            history: [[0.0; 2]; FILTER_TAPS],
+            history: vec![[0.0; 2]; FILTER_TAPS],
             history_cursor: 0,
             history_initialized: false,
             filter_table: Vec::new(),
