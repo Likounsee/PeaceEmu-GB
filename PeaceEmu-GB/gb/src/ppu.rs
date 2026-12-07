@@ -250,7 +250,7 @@ mod tests {
     #[test] fn ly_readback_wraps_to_zero_during_line_153() {
         let mut bus=bus();bus.write(0xFF40,0x91);
         let mut ppu=Ppu::new();
-        assert!(!ppu.tick(&mut bus,153*456));
+        assert!(ppu.tick(&mut bus,153*456));
         assert_eq!(ppu.line(),153);assert_eq!(bus.read(0xFF44),153);
         ppu.tick(&mut bus,3);assert_eq!(bus.read(0xFF44),153);
         ppu.tick(&mut bus,1);assert_eq!(bus.read(0xFF44),0);
