@@ -202,13 +202,29 @@ fn run() -> Result<(), String> {
     let rom = args
         .next()
         .map(PathBuf::from)
-        .ok_or_else(|| "Usage: peaceemu-gba-desktop <rom.gba> [--keys <10 virtual-key-codes>]".to_owned())?;
+        .ok_or_else(|| "Usage: peaceemu-gba-desktop <rom.gba> --bios <bios.bin> [--keys <10 virtual-key-codes>]".to_owned())?;
     if !rom.is_file() {
         return Err(format!("ROM not found: {}", rom.display()));
     }
 
-    let mut key_codes = DEFAULT_KEYS;
     let rest = args.collect::<Vec<_>>();
+    let bios_index = rest.iter().position(|arg| arg == "--bios")
+        .ok_or_else(|| "A user-supplied GBA BIOS is required (--bios <path>)".to_owned())?;
+    let bios_path = rest.get(bios_index + 1)
+        .map(PathBuf::from)
+        .ok_or_else(|| "--bios requires a file path".to_owned())?;
+    let bios_metadata = std::fs::metadata(&bios_path)
+        .map_err(|error| format!("Could not inspect GBA BIOS: {error}"))?;
+    if !bios_metadata.is_file() || bios_metadata.len() != 16 * 1024 {
+        return Err("Invalid GBA BIOS: expected a regular 16 KiB file.".to_owned());
+    }
+    let bios = std::fs::read(&bios_path)
+        .map_err(|error| format!("Could not read GBA BIOS: {error}"))?;
+    if bios.len() != 16 * 1024 {
+        return Err("Invalid GBA BIOS: expected exactly 16384 bytes.".to_owned());
+    }
+
+    let mut key_codes = DEFAULT_KEYS;
     if let Some(index) = rest.iter().position(|arg| arg == "--keys") {
         if let Some(value) = rest.get(index + 1) {
             key_codes = parse_key_codes(value)
@@ -222,9 +238,7 @@ fn run() -> Result<(), String> {
         .build()
         .map_err(|error| format!("Could not load GBA cartridge: {error}"))?;
 
-    // Commercial BIOS firmware is not redistributed. The core supports BIOS-less
-    // startup, so the module uses its documented skip_bios path instead.
-    let bios = vec![0_u8; 16 * 1024].into_boxed_slice();
+    // The BIOS is supplied by the user and is never bundled or transmitted.
     let sdl = sdl2::init()?;
     let audio_subsystem = sdl.audio().ok();
     let (audio, mut audio_output) = match audio_subsystem.as_ref() {
@@ -234,8 +248,7 @@ fn run() -> Result<(), String> {
             (silent_audio(), None)
         }
     };
-    let mut gba = GameBoyAdvance::new(bios, cartridge, audio);
-    gba.skip_bios();
+    let mut gba = GameBoyAdvance::new(bios.into_boxed_slice(), cartridge, audio);
 
     let (sender, receiver) = mpsc::channel::<String>();
     thread::spawn(move || {
@@ -348,8 +361,8 @@ fn run() -> Result<(), String> {
                         Err(error) => send_event(&format!("ERROR {error}")),
                     },
                     "RESET" => {
+                        // Reset the CPU so it restarts through the imported BIOS.
                         gba.soft_reset();
-                        gba.skip_bios();
                         send_event("EVENT|RESET|OK");
                     }
                     "TURBO_MUTE_AUDIO" => {
