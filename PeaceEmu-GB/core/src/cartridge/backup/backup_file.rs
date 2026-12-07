@@ -18,16 +18,14 @@ pub struct BackupFile {
 
 impl Clone for BackupFile {
     fn clone(&self) -> Self {
-        // Cloning is an in-memory operation: it must never write a possibly stale
-        // buffer back to the shared save path. Re-open the existing file directly
-        // (without BackupFile::new, which normalizes and writes the file).
-        let file = self.path.as_ref().and_then(|path| {
-            OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(path)
+        // Clone the already-open handle instead of reopening its path. This
+        // preserves the exact active file even if the directory entry is
+        // replaced after the cartridge was loaded, and never flushes a stale
+        // buffer as a side effect of cloning.
+        let file = self.file.as_ref().and_then(|file| {
+            file.try_clone()
                 .map_err(|error| {
-                    log::error!("failed to reopen cartridge save {} while cloning: {error}", path.display());
+                    log::error!("failed to clone active cartridge save handle: {error}");
                     error
                 })
                 .ok()
@@ -75,16 +73,17 @@ impl<'de> Deserialize<'de> for BackupFile {
                 let size = seq
                     .next_element()?
                     .ok_or_else(|| de::Error::invalid_length(0, &self))?;
-                // A save-state is untrusted input. Never open or create the
-                // path serialized inside it. Backup memory is capped at the
-                // largest supported GBA device (128 KiB) before allocation.
-                let _serialized_path: Option<PathBuf> = seq
-                    .next_element()?
-                    .ok_or_else(|| de::Error::invalid_length(1, &self))?;
+                // Validate the allocation size before decoding the serialized
+                // path, which is also untrusted and may otherwise allocate.
                 const MAX_BACKUP_MEMORY_SIZE: usize = 0x2_0000;
                 if size == 0 || size > MAX_BACKUP_MEMORY_SIZE {
                     return Err(de::Error::custom("invalid cartridge backup memory size"));
                 }
+                // A save-state path is never opened or trusted. Consume it only
+                // to preserve the legacy serialized struct layout.
+                let _serialized_path: Option<PathBuf> = seq
+                    .next_element()?
+                    .ok_or_else(|| de::Error::invalid_length(1, &self))?;
                 Ok(BackupFile {
                     size,
                     path: None,
