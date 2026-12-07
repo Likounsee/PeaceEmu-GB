@@ -14,6 +14,18 @@ fn is_eeprom_dma_address(rom_size: usize, address: u32) -> bool {
         && (rom_size <= 16 * 1024 * 1024 || address >= EEPROM_BASE_ADDR)
 }
 
+/// A source read held until its matching destination bus transaction.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DmaTransfer {
+    channel_id: usize,
+    destination: u32,
+    access: MemoryAccess,
+    word_size: u32,
+    src_delta: u32,
+    dst_delta: u32,
+    value: u32,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct DmaChannel {
     id: usize,
@@ -133,28 +145,19 @@ impl DmaChannel {
         start_immediately
     }
 
-    /// Execute one DMA transfer unit. Returns true when the current request is complete.
-    fn transfer_unit(&mut self, sb: &mut SysBus) -> bool {
+    /// Read one DMA transfer unit from its source. The destination write is
+    /// deferred so the scheduler can dispatch events between bus transactions.
+    fn begin_transfer_unit(&mut self, sb: &mut SysBus) -> DmaTransfer {
         debug_assert!(self.internal.remaining > 0);
-
         let word_size = if self.fifo_mode || self.ctrl.is_32bit() { 4 } else { 2 };
-        let access = if self.internal.sequential {
-            MemoryAccess::Seq
-        } else {
-            MemoryAccess::NonSeq
-        };
+        let access = if self.internal.sequential { MemoryAccess::Seq } else { MemoryAccess::NonSeq };
 
-        // EEPROM is mapped throughout WS2 only for ROMs up to 16 MiB.
-        // Larger cartridges expose it solely in the final 256 bytes of WS2;
-        // do not let an unrelated ROM DMA accidentally lock in EEPROM geometry.
         if !self.internal.eeprom_notified && self.id == 3 && word_size == 2 {
             let rom_size = sb.cartridge.get_rom_bytes().len();
             if is_eeprom_dma_address(rom_size, self.internal.src_addr)
                 || is_eeprom_dma_address(rom_size, self.internal.dst_addr)
             {
                 if let BackupMedia::Eeprom(eeprom) = &mut sb.cartridge.backup {
-                    // Use the latched transfer length, not the remaining count:
-                    // a DMA may enter the EEPROM window after starting outside it.
                     eeprom.on_dma3_transfer(
                         self.internal.src_addr,
                         self.internal.dst_addr,
@@ -165,37 +168,54 @@ impl DmaChannel {
             }
         }
 
-        if self.fifo_mode {
-            let value = sb.dma_load_32(self.id, self.internal.src_addr & !3, access);
-            sb.dma_store_32(self.id, self.internal.dst_addr & !3, value, access);
-            self.internal.src_addr = self.internal.src_addr.wrapping_add(4) & dma_source_address_mask(self.id);
+        let (destination, src_delta, dst_delta, value) = if self.fifo_mode {
+            let source = self.internal.src_addr & !3;
+            let destination = self.internal.dst_addr & !3;
+            let value = sb.dma_load_32(self.id, source, access);
+            (destination, 4, 0, value)
         } else {
-            let src_adj = dma_address_delta(self.ctrl.src_adj() as u32, word_size, false);
-            let dst_adj = dma_address_delta(self.ctrl.dst_adj() as u32, word_size, true);
-            if word_size == 4 {
-                let value = sb.dma_load_32(self.id, self.internal.src_addr & !3, access);
-                sb.dma_store_32(self.id, self.internal.dst_addr & !3, value, access);
+            let src_delta = dma_address_delta(self.ctrl.src_adj() as u32, word_size, false);
+            let dst_delta = dma_address_delta(self.ctrl.dst_adj() as u32, word_size, true);
+            let source = self.internal.src_addr & !(word_size - 1);
+            let destination = self.internal.dst_addr & !(word_size - 1);
+            let value = if word_size == 4 {
+                sb.dma_load_32(self.id, source, access)
             } else {
-                let value = sb.dma_load_16(self.id, self.internal.src_addr & !1, access);
-                sb.dma_store_16(self.id, self.internal.dst_addr & !1, value, access);
-            }
-            self.internal.src_addr = self.internal.src_addr.wrapping_add(src_adj) & dma_source_address_mask(self.id);
-            self.internal.dst_addr = self.internal.dst_addr.wrapping_add(dst_adj) & dma_destination_address_mask(self.id);
+                sb.dma_load_16(self.id, source, access) as u32
+            };
+            (destination, src_delta, dst_delta, value)
+        };
+
+        DmaTransfer {
+            channel_id: self.id, destination, access, word_size,
+            src_delta, dst_delta, value,
+        }
+    }
+
+    /// Commit the destination half of a DMA transfer and advance its latched
+    /// addresses/count. This must follow begin_transfer_unit exactly once.
+    fn finish_transfer_unit(&mut self, sb: &mut SysBus, transfer: DmaTransfer) -> bool {
+        debug_assert_eq!(self.id, transfer.channel_id);
+        debug_assert!(self.internal.remaining > 0);
+        if transfer.word_size == 4 {
+            sb.dma_store_32(self.id, transfer.destination, transfer.value, transfer.access);
+        } else {
+            sb.dma_store_16(self.id, transfer.destination, transfer.value as u16, transfer.access);
         }
 
+        self.internal.src_addr = self.internal.src_addr.wrapping_add(transfer.src_delta)
+            & dma_source_address_mask(self.id);
+        self.internal.dst_addr = self.internal.dst_addr.wrapping_add(transfer.dst_delta)
+            & dma_destination_address_mask(self.id);
         self.internal.sequential = true;
         self.internal.remaining -= 1;
-        if self.internal.remaining != 0 {
-            return false;
-        }
+        if self.internal.remaining != 0 { return false; }
 
         if self.ctrl.is_triggering_irq() {
             interrupt::signal_irq(&self.interrupt_flags, self.irq);
         }
         if self.ctrl.repeat() {
-            if 3 == self.ctrl.dst_adj() {
-                self.internal.dst_addr = self.dst;
-            }
+            if self.ctrl.dst_adj() == 3 { self.internal.dst_addr = self.dst; }
         } else {
             self.running = false;
             self.ctrl.set_enabled(false);
@@ -408,27 +428,34 @@ impl DmaController {
         (0..4).find(|id| self.pending_set & (1 << id) != 0)
     }
 
-    /// Perform one unit from the highest-priority pending channel.
-    /// The main scheduler can dispatch hardware events between bus accesses.
-    pub fn perform_work(&mut self, sb: &mut SysBus) {
-        let Some(id) = self.highest_priority_pending_channel() else {
-            return;
-        };
-
+    /// Begin the source half of one unit from the highest-priority request.
+    pub(crate) fn begin_work(&mut self, sb: &mut SysBus) -> Option<DmaTransfer> {
+        let id = self.highest_priority_pending_channel()?;
         if !has_valid_pending_request(&self.channels[id], id) {
             log::warn!(
                 "discarding invalid restored DMA{} request (enabled={}, running={}, remaining={})",
-                id,
-                self.channels[id].ctrl.is_enabled(),
-                self.channels[id].running,
+                id, self.channels[id].ctrl.is_enabled(), self.channels[id].running,
                 self.channels[id].internal.remaining
             );
             self.pending_set &= !(1 << id);
-            return;
+            return None;
         }
+        Some(self.channels[id].begin_transfer_unit(sb))
+    }
 
-        if self.channels[id].transfer_unit(sb) {
+    /// Finish the destination half of a previously begun DMA unit.
+    pub(crate) fn finish_work(&mut self, sb: &mut SysBus, transfer: DmaTransfer) {
+        let id = transfer.channel_id;
+        if id < self.channels.len() && self.channels[id].finish_transfer_unit(sb, transfer) {
             self.pending_set &= !(1 << id);
+        }
+    }
+
+    /// Synchronous helper for callers that do not dispatch events between bus
+    /// transactions. The system execution loop uses begin_work/finish_work.
+    pub fn perform_work(&mut self, sb: &mut SysBus) {
+        if let Some(transfer) = self.begin_work(sb) {
+            self.finish_work(sb, transfer);
         }
     }
 
