@@ -154,7 +154,9 @@ impl GameBoy {
             .map_err(|error|SaveStateError::Codec(error.to_string()))?;
         if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
         if restored.mode!=self.mode{return Err(SaveStateError::WrongHardwareMode);}
-        if restored.bus.mode()!=restored.mode||!restored.bus.is_valid()||!restored.ppu.is_valid()||!restored.cpu.is_valid(){return Err(SaveStateError::InvalidHeader);}
+        let visible_ly=if restored.ppu.line()==153&&restored.ppu.dot()>=4{0}else{restored.ppu.line()};
+        if restored.bus.mode()!=restored.mode||!restored.bus.is_valid()||!restored.ppu.is_valid()||!restored.cpu.is_valid()
+            ||restored.bus.read(0xFF44)!=visible_ly||restored.bus.read(0xFF41)&3!=restored.ppu.mode() as u8{return Err(SaveStateError::InvalidHeader);}
         if restored.bus.cartridge().rom_fingerprint()!=self.bus.cartridge().rom_fingerprint(){return Err(SaveStateError::WrongRom);}
         *self=restored;
         Ok(())
