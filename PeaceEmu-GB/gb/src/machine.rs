@@ -12,7 +12,7 @@ pub struct StepOutcome {
 
 /// Errors while encoding or restoring a complete emulator save state.
 #[derive(Debug,Clone,PartialEq,Eq)]
-pub enum SaveStateError { InvalidHeader, UnsupportedVersion(u16), TooLarge, Codec(String), WrongRom, WrongHardwareMode }
+pub enum SaveStateError { InvalidHeader, UnsupportedVersion(u16), TooLarge, Codec(String), WrongRom, WrongHardwareMode, GbaModeDoesNotUseGbBootRom }
 impl core::fmt::Display for SaveStateError {
     fn fmt(&self,f:&mut core::fmt::Formatter<'_>)->core::fmt::Result {
         match self {
@@ -22,6 +22,7 @@ impl core::fmt::Display for SaveStateError {
             Self::Codec(message)=>write!(f,"save-state codec error: {message}"),
             Self::WrongRom=>write!(f,"save state belongs to a different ROM"),
             Self::WrongHardwareMode=>write!(f,"save state belongs to a different hardware mode"),
+            Self::GbaModeDoesNotUseGbBootRom=>write!(f,"GBA backward-compatibility mode uses the GBA BIOS path, not a DMG/CGB boot ROM"),
         }
     }
 }
@@ -47,6 +48,9 @@ impl GameBoy {
     /// Construct a machine with a user-supplied DMG/CGB boot ROM.
     pub fn from_rom_with_boot_rom(rom:Vec<u8>,selection:ModelSelection,boot_rom:Vec<u8>)->Result<Self,CartridgeError> {
         let cartridge=Cartridge::from_bytes(rom)?;
+        if selection == ModelSelection::GbaCompatibility {
+            return Err(CartridgeError::InvalidBootRomSize { expected: 0, actual: boot_rom.len() });
+        }
         let mut machine=Self::from_cartridge(cartridge,selection)?;
         machine.bus.set_boot_rom(boot_rom)?;
         machine.ppu.reset_for_boot();
@@ -61,6 +65,11 @@ impl GameBoy {
         Ok(Self { mode,cpu:Sm83::new_for_mode(mode),bus:MemoryBus::new(mode,cartridge),ppu:Ppu::new() })
     }
     #[inline] pub fn mode(&self)->HardwareMode {self.mode}
+    #[inline] pub fn is_gba_compatibility(&self)->bool {self.mode.is_gba_compatibility()}
+    /// Native logical output size for the selected console display.
+    #[inline] pub fn display_dimensions(&self)->(usize,usize) {
+        if self.is_gba_compatibility() {(240,160)} else {(crate::SCREEN_WIDTH,crate::SCREEN_HEIGHT)}
+    }
     #[inline] pub fn cpu(&self)->&Sm83 {&self.cpu}
     #[inline] pub fn cpu_mut(&mut self)->&mut Sm83 {&mut self.cpu}
     #[inline] pub fn bus(&self)->&MemoryBus {&self.bus}
@@ -272,6 +281,39 @@ mod tests {
         assert_eq!(source.load_state(&state[..state.len()-1]),Err(SaveStateError::InvalidHeader));
         let mut bad=state.clone();bad[8]=2;
         assert_eq!(source.load_state(&bad),Err(SaveStateError::UnsupportedVersion(2)));
+    }
+
+    #[test]
+    fn gba_compatibility_mode_runs_dmg_and_cgb_carts_with_distinct_feature_sets() {
+        let dmg = GameBoy::from_rom(rom(false), ModelSelection::GbaCompatibility).unwrap();
+        assert_eq!(dmg.mode(), HardwareMode::GbaCompatibilityDmg);
+        assert!(dmg.is_gba_compatibility());
+        assert_eq!(dmg.display_dimensions(), (240, 160));
+        assert_eq!(dmg.bus().read(0xFF4F), 0xFF);
+
+        let cgb = GameBoy::from_rom(rom(true), ModelSelection::GbaCompatibility).unwrap();
+        assert_eq!(cgb.mode(), HardwareMode::GbaCompatibilityCgb);
+        assert!(cgb.is_gba_compatibility());
+        assert_eq!(cgb.bus().read(0xFF4F), 0xFE);
+        assert!(!cgb.bus().double_speed());
+    }
+
+    #[test]
+    fn gba_compatibility_mode_rejects_a_game_boy_boot_rom() {
+        let error = GameBoy::from_rom_with_boot_rom(
+            rom(false),
+            ModelSelection::GbaCompatibility,
+            vec![0; 0x100],
+        ).unwrap_err();
+        assert!(matches!(error, CartridgeError::InvalidBootRomSize { expected: 0, actual: 0x100 }));
+    }
+
+    #[test]
+    fn gba_compatibility_save_states_are_not_interchangeable_with_gb_modes() {
+        let source = GameBoy::from_rom(rom(false), ModelSelection::GbaCompatibility).unwrap();
+        let state = source.save_state().unwrap();
+        let mut target = GameBoy::from_rom(rom(false), ModelSelection::Auto).unwrap();
+        assert_eq!(target.load_state(&state), Err(SaveStateError::WrongHardwareMode));
     }
 
     #[test] fn cgb_only_cartridges_reject_forced_dmg_hardware() {
