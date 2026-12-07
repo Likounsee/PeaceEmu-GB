@@ -808,6 +808,7 @@ impl GameBoyAdvance {
 
     pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), bincode::error::DecodeError> {
         let mut decoded = decode_save_state(bytes)?;
+        decoded.cartridge.sanitize_backup_state();
         if decoded.cartridge.header.game_code != self.sysbus.cartridge.header.game_code {
             return Err(bincode::error::DecodeError::Other(
                 "save state belongs to a different GBA cartridge",
