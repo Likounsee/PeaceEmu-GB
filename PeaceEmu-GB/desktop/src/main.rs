@@ -429,7 +429,7 @@ fn run() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{key_from_vk, parse_key_codes, DEFAULT_KEYS};
+    use super::{key_from_vk, next_frame_delay, parse_key_codes, DEFAULT_KEYS};
     use std::time::{Duration, Instant};
 
     #[test]
