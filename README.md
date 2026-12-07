@@ -78,6 +78,12 @@ cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml -- path/to/ga
 
 Optional controller mapping uses ten comma-separated virtual-key codes in this order: A, B, Select, Start, Right, Left, Up, Down, R, L. Defaults are Z, X, Space, Enter, arrow keys, S and A. The host uses GhostEngine for window presentation and input/fullscreen events; SDL2 provides audio output, with silent fallback if no audio device is available.
 
+### Save-state safety and compatibility
+
+Desktop save states are stored separately per ROM content fingerprint, so two ROMs with the same filename do not overwrite each other's states. New state files are written through a same-directory temporary file and atomically replaced, including the Windows replacement path. Reads and core decoding are capped at 16 MiB to reject oversized or malformed local state files before unbounded deserialization.
+
+New snapshots do not embed host cartridge-save paths. Restoring a state rebinds cartridge persistence to the currently loaded ROM's active .sav file, rather than trusting a path contained in the state. Legacy state-file locations are used only when no ROM-specific state exists, and older serialized core layouts remain supported.
+
 ## Measuring GBA core performance
 
 A ROM-driven benchmark is available without bundling copyrighted games or BIOS files. It runs the CPU, memory, timers, PPU and APU for a fixed number of frames, using a null host-audio device and no window. It does not create or modify a cartridge `.sav` file.
@@ -92,7 +98,7 @@ The final two arguments are the measured frame count and warm-up frame count (bo
 
 ## GhostEngine integration
 
-A first GhostEngine host is implemented in `PeaceEmu-GB/desktop/`. It drives the GBA core, forwards input, presents the 240×160 framebuffer, coordinates frame pacing and fullscreen through GhostEngine, and connects the core's audio stream to an SDL2 host device. This is a functional integration boundary, not yet proof of release readiness or full integration into the parent PeaceEmu application. Remaining work includes broader game compatibility validation, robust host lifecycle/save-state handling, packaging, and end-to-end testing with real ROMs and BIOS files supplied by the user.
+A first GhostEngine host is implemented in `PeaceEmu-GB/desktop/`. It drives the GBA core, forwards input, presents the 240×160 framebuffer, coordinates frame pacing and fullscreen through GhostEngine, and connects the core's audio stream to an SDL2 host device. This is a functional integration boundary, not yet proof of release readiness or full integration into the parent PeaceEmu application. Remaining work includes broader game compatibility validation, host lifecycle stress testing, packaging, and end-to-end testing with real ROMs and BIOS files supplied by the user.
 
 ## Licensing
 
