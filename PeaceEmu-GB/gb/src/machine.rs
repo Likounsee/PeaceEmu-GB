@@ -49,6 +49,7 @@ impl GameBoy {
         let cartridge=Cartridge::from_bytes(rom)?;
         let mut machine=Self::from_cartridge(cartridge,selection)?;
         machine.bus.set_boot_rom(boot_rom)?;
+        machine.ppu.reset_for_boot();
         machine.cpu=Sm83::with_boot_rom();
         Ok(machine)
     }
