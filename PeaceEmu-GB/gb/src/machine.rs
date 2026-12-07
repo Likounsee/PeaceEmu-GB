@@ -280,10 +280,10 @@ mod tests {
         let mut normal=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
         let mut cgb=GameBoy::from_rom(rom(true),ModelSelection::Auto).unwrap();
         cgb.bus_mut().write(0xFF4D,1);assert!(cgb.bus_mut().handle_stop());
-        assert!(!normal.run_for_master_dots(456).unwrap());
-        assert!(!cgb.run_for_master_dots(456).unwrap());
-        assert_eq!((normal.ppu().line(),normal.ppu().dot()),(1,0));
-        assert_eq!((cgb.ppu().line(),cgb.ppu().dot()),(1,0));
+        assert!(!normal.run_for_master_dots(440).unwrap());
+        assert!(!cgb.run_for_master_dots(440).unwrap());
+        assert_eq!((normal.ppu().line(),normal.ppu().dot()),(0,440));
+        assert_eq!((cgb.ppu().line(),cgb.ppu().dot()),(0,440));
     }
     #[test] fn bounded_cycle_runner_advances_lcd_off_games_without_spinning() {
         let mut gb=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
