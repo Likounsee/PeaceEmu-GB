@@ -1597,7 +1597,15 @@ mod dma_fifo_trigger_tests {
             assert_eq!(sound.cycles_per_sample, expected_cycles);
             assert_eq!(sound.sample_rate, (32_768usize << resolution) as f32);
             assert_eq!(sound.resampler.in_freq, sound.sample_rate);
-            assert_eq!(sound.resampler.phase(), 0.0);
+            // on_sample feeds one fresh input interval after rebuilding the
+            // restored clock, so the accumulator now contains that interval's
+            // residual phase at the default 44.1 kHz host rate.
+            let expected_phase = sound.sample_rate / 44_100.0 * 2.0 - 1.0;
+            assert!(
+                (sound.resampler.phase() - expected_phase).abs() < 0.0001,
+                "resolution {resolution}: phase {} != {expected_phase}",
+                sound.resampler.phase(),
+            );
             assert_eq!(sound.sound_bias, ((resolution << 14) | 0x03fe));
         }
     }
