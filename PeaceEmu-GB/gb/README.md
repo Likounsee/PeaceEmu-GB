@@ -39,6 +39,8 @@ The host owns input polling, frame pacing and audio-device scheduling. The core 
 - Use `rumble_enabled()` to forward MBC5 rumble state to the host.
 - Two machines can exchange an externally-clocked serial byte by configuring both serial ports for external clock and calling `clock_link_edge(&mut peer)` for each cable edge.
 
+Battery images use a versioned format. Current images include a ROM fingerprint so a save from a different game with the same mapper and RAM size is rejected; legacy version-1 images remain importable.
+
 ## Throughput benchmark
 
 Run a release-mode synthetic workload with the PPU and APU active:
