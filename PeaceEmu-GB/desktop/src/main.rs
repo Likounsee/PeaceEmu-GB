@@ -13,6 +13,9 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[path = "gb_host.rs"]
+mod gb_host;
+
 const DEFAULT_KEYS: [i32; 10] = [
     0x5a, // A
     0x58, // B
@@ -204,6 +207,22 @@ fn present_frame(target: &mut Framebuffer, pixels: &[u32]) {
 }
 
 fn main() {
+    // The installed PeaceEmu GBA module is also the GB/GBC module entry point.
+    // Dispatch by cartridge extension before requiring an ARM7TDMI BIOS.
+    let is_gb_rom = std::env::args_os().nth(1).is_some_and(|argument| {
+        let path = PathBuf::from(argument);
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                extension.eq_ignore_ascii_case("gb")
+                    || extension.eq_ignore_ascii_case("gbc")
+            })
+    });
+    if is_gb_rom {
+        gb_host::run_entry();
+        return;
+    }
+
     if let Err(error) = run() {
         eprintln!("PeaceEmu GBA module: {error}");
         send_event(&format!("ERROR {error}"));
