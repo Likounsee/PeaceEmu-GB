@@ -288,6 +288,22 @@ mod tests {
         bus.write(0xFF6A,0x80);bus.write(0xFF6B,0x00);bus.write(0xFF6B,0x7C);
         assert_eq!(bus.ppu_palette_color(true,0,0),0xFF0000FF);
     }
+    #[test]
+    fn gba_legacy_cgb_mode_renders_native_cgb_palette_data() {
+        let mut rom=vec![0;0x8000];
+        rom[0x143]=0x80;rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
+        let mut bus=MemoryBus::new(
+            HardwareMode::GbaCompatibilityCgb,
+            Cartridge::from_bytes(rom).unwrap(),
+        );
+        bus.write(0xFF68,0x80);
+        bus.write(0xFF69,0x1F);
+        bus.write(0xFF69,0x00);
+        assert_eq!(bus.ppu_palette_color(false,0,0),0xFFFF0000);
+        let mut ppu=Ppu::new();
+        assert_eq!(ppu.background_pixel(&bus,0x91,0,0).1,0xFFFF0000);
+    }
+
     #[test] fn vblank_starts_at_line_144_and_requests_interrupt() {
         let mut bus=bus();let mut ppu=Ppu::new();bus.write(0xFF40,0x80);
         assert!(!ppu.tick(&mut bus,456*143));
