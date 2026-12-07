@@ -76,18 +76,20 @@ impl<'de> Deserialize<'de> for BackupFile {
                     .next_element()?
                     .ok_or_else(|| de::Error::invalid_length(0, &self))?;
                 // A save-state is untrusted input. Never open or create the
-                // path serialized inside it: the active cartridge will rebind
-                // persistence to its already configured save file after decode.
+                // path serialized inside it. Backup memory is capped at the
+                // largest supported GBA device (128 KiB) before allocation.
                 let _serialized_path: Option<PathBuf> = seq
                     .next_element()?
                     .ok_or_else(|| de::Error::invalid_length(1, &self))?;
+                const MAX_BACKUP_MEMORY_SIZE: usize = 0x2_0000;
+                if size == 0 || size > MAX_BACKUP_MEMORY_SIZE {
+                    return Err(de::Error::custom("invalid cartridge backup memory size"));
+                }
                 Ok(BackupFile {
                     size,
                     path: None,
                     file: None,
-                    // Geometry is rebound from the active cartridge after decode;
-                    // do not allocate from an untrusted serialized size.
-                    buffer: Vec::new(),
+                    buffer: vec![0xff; size],
                 })
             }
         }
@@ -289,7 +291,7 @@ mod tests {
         // Simulate a crafted save-state whose BackupFile path targets an
         // unrelated user file. The serialized path must be consumed but ignored.
         let encoded_state = BackupFile {
-            size: usize::MAX,
+            size: 16,
             path: Some(path.clone()),
             file: None,
             buffer: vec![0x42; 16],
@@ -300,13 +302,27 @@ mod tests {
             bincode::serde::decode_from_slice(&bytes, config).unwrap();
 
         assert_eq!(consumed, bytes.len());
-        assert_eq!(decoded.size, usize::MAX);
+        assert_eq!(decoded.size, 16);
         assert!(decoded.path.is_none());
         assert!(decoded.file.is_none());
-        assert!(decoded.bytes().is_empty(), "decoded geometry is allocated only after active-cartridge rebinding");
+        assert_eq!(decoded.bytes(), &[0xff; 16]);
         assert_eq!(fs::read(&path).unwrap(), original);
 
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn deserialization_rejects_untrusted_backup_sizes_before_allocation() {
+        let encoded_state = BackupFile {
+            size: usize::MAX,
+            path: None,
+            file: None,
+            buffer: Vec::new(),
+        };
+        let config = bincode::config::standard();
+        let bytes = bincode::serde::encode_to_vec(&encoded_state, config).unwrap();
+
+        assert!(bincode::serde::decode_from_slice::<BackupFile, _>(&bytes, config).is_err());
     }
 
     #[test]
