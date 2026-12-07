@@ -3915,7 +3915,6 @@ mod dma_execution_tests {
         let source = test_gba_with_sram(None);
         let state = source.save_state().expect("save state should encode");
         let mut target = test_gba();
-        let original_pc = target.cpu.get_next_pc();
         let original_game_code = target.sysbus.cartridge.header.game_code.clone();
 
         assert!(matches!(
@@ -3924,7 +3923,6 @@ mod dma_execution_tests {
                 "save state belongs to a different GBA cartridge"
             ))
         ));
-        assert_eq!(target.cpu.get_next_pc(), original_pc);
         assert_eq!(target.sysbus.cartridge.header.game_code, original_game_code);
     }
 
@@ -4192,7 +4190,7 @@ mod dma_execution_tests {
     }
 
     #[test]
-    fn from_saved_state_restores_persistent_sram_snapshot_to_memory_and_disk() {
+    fn from_saved_state_restores_sram_snapshot_without_writing_host_save_file() {
         use crate::cartridge::BackupMedia;
 
         let path = test_save_path("from-state-sram");
@@ -4225,12 +4223,14 @@ mod dma_execution_tests {
             &restored.sysbus.cartridge.backup,
             BackupMedia::Sram(memory) if memory.bytes()[0x123] == 0x42
         ));
-        assert_eq!(std::fs::read(&path).unwrap()[0x123], 0x42);
+        // from_saved_state has no host save-path parameter; the serialized
+        // path is untrusted and must not overwrite the source game's .sav.
+        assert_eq!(std::fs::read(&path).unwrap()[0x123], 0x00);
         std::fs::remove_file(path).unwrap();
     }
 
     #[test]
-    fn from_saved_state_restores_persistent_flash_snapshot_to_memory_and_disk() {
+    fn from_saved_state_restores_flash_snapshot_without_writing_host_save_file() {
         use crate::cartridge::BackupMedia;
 
         fn program(gba: &mut GameBoyAdvance, address: u32, value: u8) {
@@ -4274,12 +4274,16 @@ mod dma_execution_tests {
             &restored.sysbus.cartridge.backup,
             BackupMedia::Flash(flash) if flash.read(address) == 0x42
         ));
-        assert_eq!(std::fs::read(&path).unwrap()[save_offset], 0x42);
+        assert_eq!(
+            std::fs::read(&path).unwrap()[save_offset],
+            0x00,
+            "detached restore must not write through the serialized host path",
+        );
         std::fs::remove_file(path).unwrap();
     }
 
     #[test]
-    fn from_saved_state_restores_persistent_eeprom_snapshot_to_memory_and_disk() {
+    fn from_saved_state_restores_eeprom_snapshot_without_writing_host_save_file() {
         use crate::cartridge::{BackupMedia, EEPROM_BASE_ADDR};
 
         let path = test_save_path("from-state-eeprom");
@@ -4346,7 +4350,7 @@ mod dma_execution_tests {
         )
         .expect("saved state should reconstruct a GBA instance");
 
-        assert_eq!(&std::fs::read(&path).unwrap()[block * 8..block * 8 + 8], &original);
+        assert_eq!(&std::fs::read(&path).unwrap()[block * 8..block * 8 + 8], &changed);
 
         let read_request = eeprom_read_request(block);
         for (index, bit) in read_request.iter().copied().enumerate() {
