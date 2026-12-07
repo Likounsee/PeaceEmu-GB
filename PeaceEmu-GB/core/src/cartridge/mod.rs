@@ -96,6 +96,15 @@ impl Cartridge {
         self.backup.rebind_persistence_from(&active.backup);
     }
 
+    pub(crate) fn detach_backup_persistence(&mut self) {
+        match &mut self.backup {
+            BackupMedia::Sram(memory) => memory.detach_persistence(),
+            BackupMedia::Flash(flash) => flash.detach_persistence(),
+            BackupMedia::Eeprom(eeprom) => eeprom.detach_persistence(),
+            BackupMedia::Undetected => {}
+        }
+    }
+
     /// Normalize decoded backup state to supported in-memory geometry without
     /// retaining or opening any serialized host filesystem path.
     pub(crate) fn sanitize_backup_state(&mut self) {
