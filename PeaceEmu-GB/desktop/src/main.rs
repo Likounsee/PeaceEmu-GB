@@ -491,8 +491,20 @@ fn run() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{key_from_vk, next_frame_delay, parse_key_codes, DEFAULT_KEYS};
+    use super::{
+        key_from_vk, legacy_state_path_in, load_state_bytes, next_frame_delay, parse_key_codes,
+        rom_fingerprint, state_path_in, DEFAULT_KEYS,
+    };
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
+
+    static NEXT_TEST_FILE: AtomicUsize = AtomicUsize::new(0);
+
+    fn temp_path(label: &str) -> PathBuf {
+        let id = NEXT_TEST_FILE.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!("peaceemu-gba-desktop-{label}-{}-{id}", std::process::id()))
+    }
 
     #[test]
     fn frame_deadline_subtracts_work_time_instead_of_waiting_a_full_period() {
@@ -557,4 +569,52 @@ mod tests {
         assert!(parse_key_codes("1,2,3,4,5,6,7,8,9,nope").is_none());
         assert!(parse_key_codes("1,2,3,4,5,6,7,8,9,10,11").is_none());
     }
+    #[test]
+    fn save_state_paths_separate_roms_with_the_same_filename() {
+        let root = PathBuf::from("test-save-root");
+        let rom = PathBuf::from("games/overlap/game.gba");
+
+        let first = state_path_in(&root, &rom, 0x1111).unwrap();
+        let second = state_path_in(&root, &rom, 0x2222).unwrap();
+        let legacy = legacy_state_path_in(&root, &rom).unwrap();
+
+        assert_ne!(first, second);
+        assert!(first.ends_with("game.gba-0000000000001111.state"));
+        assert!(second.ends_with("game.gba-0000000000002222.state"));
+        assert!(legacy.ends_with("game.gba.state"));
+    }
+
+    #[test]
+    fn rom_fingerprint_is_deterministic_and_changes_with_rom_content() {
+        let path = temp_path("fingerprint.gba");
+        std::fs::write(&path, b"first ROM contents").unwrap();
+
+        let first = rom_fingerprint(&path).unwrap();
+        assert_eq!(first, rom_fingerprint(&path).unwrap());
+
+        std::fs::write(&path, b"different ROM contents").unwrap();
+        let second = rom_fingerprint(&path).unwrap();
+        assert_ne!(first, second);
+
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn save_state_loading_prefers_rom_specific_file_then_falls_back_to_legacy() {
+        let current = temp_path("current.state");
+        let legacy = temp_path("legacy.state");
+        std::fs::write(&legacy, b"legacy state").unwrap();
+
+        assert_eq!(load_state_bytes(&current, &legacy).unwrap(), b"legacy state");
+
+        std::fs::write(&current, b"rom-specific state").unwrap();
+        assert_eq!(
+            load_state_bytes(&current, &legacy).unwrap(),
+            b"rom-specific state",
+        );
+
+        std::fs::remove_file(current).unwrap();
+        std::fs::remove_file(legacy).unwrap();
+    }
+
 }
