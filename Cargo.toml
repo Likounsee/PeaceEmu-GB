@@ -6,7 +6,7 @@ members = [
     "PeaceEmu-GB/desktop",
 ]
 default-members = ["PeaceEmu-GB/core"]
-resolver = "1"
+resolver = "3"
 
 [profile.dev]
 opt-level = 2
