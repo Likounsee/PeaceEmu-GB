@@ -177,6 +177,13 @@ impl Flash {
     }
 
     pub(crate) fn rebind_persistence_from(&mut self, active: &Self) {
+        self.size = active.size;
+        self.chip_id = active.chip_id;
+        self.bank = if active.size > BANK_SIZE {
+            self.bank.min(1)
+        } else {
+            0
+        };
         self.memory.rebind_persistence_from(&active.memory);
     }
 
