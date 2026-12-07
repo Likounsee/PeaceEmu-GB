@@ -99,10 +99,14 @@ fn create_audio(
     Ok((interface, device, consumer))
 }
 
-fn queue_audio(device: &AudioQueue<i16>, consumer: &mut rustboyadvance_utils::audio::SampleConsumer) {
+fn queue_audio(
+    device: &AudioQueue<i16>,
+    consumer: &mut rustboyadvance_utils::audio::SampleConsumer,
+    muted: bool,
+) {
     let mut samples = Vec::with_capacity(4096);
     while let Some(sample) = consumer.try_pop() {
-        samples.push(sample);
+        samples.push(if muted { 0 } else { sample });
         if samples.len() >= 8192 {
             break;
         }
@@ -236,10 +240,11 @@ fn run() -> Result<(), String> {
     let mut running = true;
     let mut fullscreen = false;
     let mut turbo_speed = 1.0_f32;
+    let mut turbo_mute_audio = false;
     let mut last_frame = Instant::now();
     let mut frame_due = Duration::from_secs_f64(1.0 / 59.7275);
 
-    send_event("READY");
+    send_event("EVENT|STATE|RUNNING");
     while running {
         for event in event_pump.poll_iter() {
             match event {
@@ -272,16 +277,16 @@ fn run() -> Result<(), String> {
             match parts.next().unwrap_or("") {
                 "PAUSE" => {
                     paused = true;
-                    send_event("PAUSED");
+                    send_event("EVENT|STATE|PAUSED");
                 }
                 "RESUME" => {
                     paused = false;
-                    send_event("RESUMED");
+                    send_event("EVENT|STATE|RUNNING");
                     last_frame = Instant::now();
                 }
                 "QUIT" => {
                     running = false;
-                    send_event("CLOSED");
+                    send_event("EVENT|STATE|CLOSED");
                 }
                 "FULLSCREEN" => {
                     fullscreen = !fullscreen;
@@ -291,6 +296,10 @@ fn run() -> Result<(), String> {
                         FullscreenType::Off
                     })?;
                     send_event(if fullscreen { "FULLSCREEN 1" } else { "FULLSCREEN 0" });
+                }
+                "TOGGLE_TURBO" => {
+                    turbo_speed = if turbo_speed > 1.0 { 1.0 } else { 4.0 };
+                    frame_due = Duration::from_secs_f64(1.0 / (59.7275 * f64::from(turbo_speed)));
                 }
                 "TURBO_SPEED" => {
                     if let Some(value) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
@@ -315,7 +324,7 @@ fn run() -> Result<(), String> {
                         std::fs::write(path, bytes)
                             .map_err(|error| format!("Could not write save state: {error}"))
                     }) {
-                        Ok(()) => send_event("SAVE_STATE_OK"),
+                        Ok(()) => send_event("EVENT|SAVE_STATE|OK"),
                         Err(error) => send_event(&format!("ERROR {error}")),
                     },
                     Err(error) => send_event(&format!("ERROR Could not encode save state: {error}")),
@@ -324,14 +333,16 @@ fn run() -> Result<(), String> {
                     .and_then(|path| std::fs::read(path).map_err(|error| format!("Could not read save state: {error}")))
                     .and_then(|bytes| gba.restore_state(&bytes).map_err(|error| format!("Could not restore save state: {error}")))
                 {
-                    Ok(()) => send_event("LOAD_STATE_OK"),
+                    Ok(()) => send_event("EVENT|LOAD_STATE|OK"),
                     Err(error) => send_event(&format!("ERROR {error}")),
                 },
                 "RESET" => {
                     gba.soft_reset();
                     send_event("RESET_OK");
                 }
-                "TURBO_MUTE_AUDIO" => {}
+                "TURBO_MUTE_AUDIO" => {
+                    turbo_mute_audio = parts.next().is_some_and(|value| value == "1");
+                }
                 _ => eprintln!("Ignoring unknown host command: {command}"),
             }
         }
@@ -350,7 +361,7 @@ fn run() -> Result<(), String> {
                     }
                 }
                 gba.frame();
-                queue_audio(&audio_device, &mut audio_consumer);
+                queue_audio(&audio_device, &mut audio_consumer, turbo_mute_audio);
                 last_frame = now;
             }
         } else {
@@ -360,6 +371,6 @@ fn run() -> Result<(), String> {
         present_frame(&mut canvas, &mut texture, gba.get_frame_buffer(), &mut rgb_buffer)?;
     }
 
-    send_event("CLOSED");
+    send_event("EVENT|STATE|CLOSED");
     Ok(())
 }
