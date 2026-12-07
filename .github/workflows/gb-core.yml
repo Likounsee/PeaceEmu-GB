@@ -16,6 +16,8 @@ on:
       - "PeaceEmu-GB/gb/**"
       - "PeaceEmu-GB/desktop/Cargo.toml"
       - "PeaceEmu-GB/desktop/src/gb_main.rs"
+      - "PeaceEmu-GB/desktop/src/gb_host.rs"
+      - "PeaceEmu-GB/desktop/src/main.rs"
       - "Cargo.toml"
       - ".github/workflows/gb-core.yml"
   workflow_dispatch:
