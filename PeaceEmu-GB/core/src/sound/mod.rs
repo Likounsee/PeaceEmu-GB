@@ -1346,7 +1346,7 @@ impl SoundController {
         let resolution = self.sound_bias.bit_range(14..16) as u32;
         self.sample_rate = (32_768u32 << resolution) as f32;
         self.cycles_per_sample = 512usize >> resolution;
-        self.resampler.in_freq = self.sample_rate;
+        self.resampler.set_input_rate(self.sample_rate);
     }
 
     #[inline]
@@ -1548,6 +1548,7 @@ mod dma_fifo_trigger_tests {
             sound.cycles_per_sample = 0;
             sound.sample_rate = f32::NAN;
             sound.resampler.in_freq = 0.0;
+            sound.resampler.phase = 0.75;
 
             let mut audio: DynAudioInterface = NullAudio::new();
             let next_event = sound.on_sample(&mut audio);
@@ -1556,6 +1557,7 @@ mod dma_fifo_trigger_tests {
             assert_eq!(sound.cycles_per_sample, expected_cycles);
             assert_eq!(sound.sample_rate, (32_768usize << resolution) as f32);
             assert_eq!(sound.resampler.in_freq, sound.sample_rate);
+            assert_eq!(sound.resampler.phase, 0.0);
             assert_eq!(sound.sound_bias, ((resolution << 14) | 0x03fe));
         }
     }
