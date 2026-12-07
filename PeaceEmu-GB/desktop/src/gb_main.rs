@@ -1,5 +1,5 @@
 use ghostengine::prelude::{Color, DesktopHost, Framebuffer, HostEvent, HostRunControl};
-use peaceemu_gb_core::{GameBoy, JoypadButton, ModelSelection};
+use peaceemu_gb_core::{GameBoy, JoypadButton, ModelSelection, DOTS_PER_FRAME};
 use sdl2::audio::{AudioQueue, AudioSpecDesired};
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
@@ -225,8 +225,7 @@ fn run()->Result<(),String>{
                     let down=mapped_keys[index].is_some_and(|key|pressed.contains(key));
                     game.set_button(*button,down);
                 }
-                let cycle_budget=if game.double_speed(){35_112}else{17_556};
-                match game.run_for_machine_cycles(cycle_budget){
+                match game.run_for_master_dots(DOTS_PER_FRAME){
                     Ok(_frame_ready)=>{},
                     Err(error)=>{send_event(&format!("ERROR CPU fault: {error}"));let _=persist_battery(&game,&battery_path);running=false;return HostRunControl::Exit;}
                 }
