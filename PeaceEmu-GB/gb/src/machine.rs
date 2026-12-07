@@ -79,6 +79,22 @@ impl GameBoy {
         Ok(StepOutcome {machine_cycles,frame_ready})
     }
 
+    /// Advance a bounded number of CPU machine cycles, returning true on a VBlank edge.
+    ///
+    /// Unlike `run_until_frame`, this keeps games with LCD disabled progressing at
+    /// the correct emulated rate. The budget is in SM83 machine cycles and scales
+    /// with CGB double speed at the host layer.
+    pub fn run_for_machine_cycles(&mut self,cycle_budget:u32)->Result<bool,CpuFault>{
+        let mut elapsed=0u32;
+        while elapsed<cycle_budget{
+            let outcome=self.step()?;
+            if outcome.frame_ready{return Ok(true);}
+            if outcome.machine_cycles==0{return Ok(false);}
+            elapsed+=u32::from(outcome.machine_cycles);
+        }
+        Ok(false)
+    }
+
     /// Run until VBlank or until the instruction budget is exhausted.
     /// Returns false if LCD is disabled or the game does not reach a frame in time.
     pub fn run_until_frame(&mut self,instruction_budget:u64)->Result<bool,CpuFault> {
@@ -242,6 +258,14 @@ mod tests {
         gb.set_button(JoypadButton::A,true);
         assert!(!gb.cpu().is_stopped());
         gb.step().unwrap();assert_eq!(gb.cpu().pc,0x103);assert_eq!(gb.ppu().dot(),4);
+    }
+    #[test] fn bounded_cycle_runner_advances_lcd_off_games_without_spinning() {
+        let mut gb=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
+        gb.bus_mut().write(0xFF40,0);
+        let before=gb.cpu().instructions;
+        assert!(!gb.run_for_machine_cycles(128).unwrap());
+        assert!(gb.cpu().instructions>before);
+        assert_eq!(gb.ppu().dot(),0);
     }
     #[test] fn integrated_machine_reaches_vblank_with_a_real_instruction_loop() {
         let mut gb=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
