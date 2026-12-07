@@ -3873,7 +3873,7 @@ mod dma_execution_tests {
         let state = source.save_state().expect("save state should encode");
         let rom = source.sysbus.cartridge.get_rom_bytes().to_vec().into_boxed_slice();
 
-        let restored = GameBoyAdvance::from_saved_state(
+        let mut restored = GameBoyAdvance::from_saved_state(
             &state,
             vec![0; 0x4000].into_boxed_slice(),
             rom,
