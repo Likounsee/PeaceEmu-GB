@@ -3948,6 +3948,23 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn newly_created_save_states_do_not_embed_host_backup_paths() {
+        let path = test_save_path("save-state-path-redaction");
+        let gba = test_gba_with_sram(Some(&path));
+        let state = gba.save_state().expect("save state should encode");
+        let path_bytes = path.to_string_lossy();
+
+        assert!(
+            !state
+                .windows(path_bytes.len())
+                .any(|window| window == path_bytes.as_bytes()),
+            "save-state bytes must not disclose the host .sav path",
+        );
+
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn restoring_save_state_never_writes_to_its_serialized_backup_path() {
         let untrusted_path = test_save_path("untrusted-backup-path");
         let active_path = test_save_path("active-backup-path");
