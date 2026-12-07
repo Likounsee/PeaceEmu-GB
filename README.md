@@ -65,6 +65,18 @@ cargo check -p rustboyadvance-core --features debugger
 
 GitHub Actions runs these checks automatically.
 
+## Measuring GBA core performance
+
+A ROM-driven benchmark is available without bundling copyrighted games or BIOS files. It runs the CPU, memory, timers, PPU and APU for a fixed number of frames, using a null host-audio device and no window. It does not create or modify a cartridge `.sav` file.
+
+From the repository root, provide a ROM and a legally obtained 16 KiB GBA BIOS:
+
+```sh
+cargo run --release -p rustboyadvance-core --example gba-perf -- path/to/game.gba path/to/bios.bin 600 120
+```
+
+The final two arguments are the measured frame count and warm-up frame count (both optional; defaults are 600 and 120). The reported real-time factor compares measured core FPS with the nominal 59.7275 Hz GBA frame rate: `1.00x` means the core keeps up with native speed. This is a core-only measurement; GhostEngine presentation and physical audio-device overhead are excluded. Compare runs using the same ROM, BIOS, build profile and machine conditions.
+
 ## GhostEngine integration
 
 GhostEngine is the intended production frontend. This repository provides the emulation backend and its frame data; it does not include the upstream user interfaces. PeaceEmu will use an internal integration layer to pass ROM data, emulation steps, audio, input, save data, and frames between the core and GhostEngine. This is an internal project boundary, not a developer-facing public API.
