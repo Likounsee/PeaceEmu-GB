@@ -45,7 +45,7 @@ fn try_load_zip(data: &[u8]) -> LoadRomResult {
     let mut archive = ZipArchive::new(reader)?;
     for i in 0..archive.len() {
         let mut file = archive.by_index(i)?;
-        if file.name().ends_with(".gba") {
+        if file.name()?.ends_with(".gba") {
             let mut buf = Vec::new();
             file.read_to_end(&mut buf)?;
             return Ok(LoadRom::Raw(buf));
