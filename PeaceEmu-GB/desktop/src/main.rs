@@ -1,11 +1,16 @@
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use minifb::{Key, Scale, Window, WindowOptions};
 use rustboyadvance_core::prelude::{
-    DynAudioInterface, GameBoyAdvance, GamepakBuilder, NullAudio, SimpleAudioInterface,
-    DISPLAY_HEIGHT, DISPLAY_WIDTH,
+    DynAudioInterface, GameBoyAdvance, GamepakBuilder, SimpleAudioInterface, DISPLAY_HEIGHT,
+    DISPLAY_WIDTH,
 };
 use rustboyadvance_core::keypad::{KEYINPUT_ALL_RELEASED, Keys};
 use rustboyadvance_utils::Consumer;
+use sdl2::audio::{AudioQueue, AudioSpecDesired};
+use sdl2::event::Event;
+use sdl2::keyboard::Keycode;
+use sdl2::pixels::PixelFormatEnum;
+use sdl2::render::{Canvas, Texture};
+use sdl2::video::{FullscreenType, Window};
+use std::collections::HashSet;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -25,29 +30,29 @@ const DEFAULT_KEYS: [i32; 10] = [
     0x41, // L
 ];
 
-fn key_from_vk(code: i32) -> Option<Key> {
+fn key_from_vk(code: i32) -> Option<Keycode> {
     Some(match code {
-        0x25 => Key::Left,
-        0x26 => Key::Up,
-        0x27 => Key::Right,
-        0x28 => Key::Down,
-        0x20 => Key::Space,
-        0x0d => Key::Enter,
-        0x1b => Key::Escape,
-        0x30 => Key::Key0, 0x31 => Key::Key1, 0x32 => Key::Key2,
-        0x33 => Key::Key3, 0x34 => Key::Key4, 0x35 => Key::Key5,
-        0x36 => Key::Key6, 0x37 => Key::Key7, 0x38 => Key::Key8,
-        0x39 => Key::Key9,
-        0x41 => Key::A, 0x42 => Key::B, 0x43 => Key::C, 0x44 => Key::D,
-        0x45 => Key::E, 0x46 => Key::F, 0x47 => Key::G, 0x48 => Key::H,
-        0x49 => Key::I, 0x4a => Key::J, 0x4b => Key::K, 0x4c => Key::L,
-        0x4d => Key::M, 0x4e => Key::N, 0x4f => Key::O, 0x50 => Key::P,
-        0x51 => Key::Q, 0x52 => Key::R, 0x53 => Key::S, 0x54 => Key::T,
-        0x55 => Key::U, 0x56 => Key::V, 0x57 => Key::W, 0x58 => Key::X,
-        0x59 => Key::Y, 0x5a => Key::Z,
-        0x70 => Key::F1, 0x71 => Key::F2, 0x72 => Key::F3, 0x73 => Key::F4,
-        0x74 => Key::F5, 0x75 => Key::F6, 0x76 => Key::F7, 0x77 => Key::F8,
-        0x78 => Key::F9, 0x79 => Key::F10, 0x7a => Key::F11, 0x7b => Key::F12,
+        0x25 => Keycode::Left,
+        0x26 => Keycode::Up,
+        0x27 => Keycode::Right,
+        0x28 => Keycode::Down,
+        0x20 => Keycode::Space,
+        0x0d => Keycode::Return,
+        0x1b => Keycode::Escape,
+        0x30 => Keycode::Num0, 0x31 => Keycode::Num1, 0x32 => Keycode::Num2,
+        0x33 => Keycode::Num3, 0x34 => Keycode::Num4, 0x35 => Keycode::Num5,
+        0x36 => Keycode::Num6, 0x37 => Keycode::Num7, 0x38 => Keycode::Num8,
+        0x39 => Keycode::Num9,
+        0x41 => Keycode::A, 0x42 => Keycode::B, 0x43 => Keycode::C, 0x44 => Keycode::D,
+        0x45 => Keycode::E, 0x46 => Keycode::F, 0x47 => Keycode::G, 0x48 => Keycode::H,
+        0x49 => Keycode::I, 0x4a => Keycode::J, 0x4b => Keycode::K, 0x4c => Keycode::L,
+        0x4d => Keycode::M, 0x4e => Keycode::N, 0x4f => Keycode::O, 0x50 => Keycode::P,
+        0x51 => Keycode::Q, 0x52 => Keycode::R, 0x53 => Keycode::S, 0x54 => Keycode::T,
+        0x55 => Keycode::U, 0x56 => Keycode::V, 0x57 => Keycode::W, 0x58 => Keycode::X,
+        0x59 => Keycode::Y, 0x5a => Keycode::Z,
+        0x70 => Keycode::F1, 0x71 => Keycode::F2, 0x72 => Keycode::F3, 0x73 => Keycode::F4,
+        0x74 => Keycode::F5, 0x75 => Keycode::F6, 0x76 => Keycode::F7, 0x77 => Keycode::F8,
+        0x78 => Keycode::F9, 0x79 => Keycode::F10, 0x7a => Keycode::F11, 0x7b => Keycode::F12,
         _ => return None,
     })
 }
@@ -79,54 +84,75 @@ fn state_path(rom: &Path) -> Result<PathBuf, String> {
     Ok(root.join("saves/gba").join(format!("{name}.state")))
 }
 
-fn create_audio() -> (DynAudioInterface, Option<cpal::Stream>) {
-    let host = cpal::default_host();
-    let Some(device) = host.default_output_device() else {
-        eprintln!("No audio output device; using silent audio.");
-        return (NullAudio::new(), None);
+fn create_audio(
+    audio: &sdl2::AudioSubsystem,
+) -> Result<(DynAudioInterface, AudioQueue<i16>), String> {
+    let desired = AudioSpecDesired {
+        freq: Some(44_100),
+        channels: Some(2),
+        samples: Some(1024),
     };
-    let Ok(config) = device.default_output_config() else {
-        eprintln!("No supported audio output config; using silent audio.");
-        return (NullAudio::new(), None);
-    };
-    if config.sample_format() != cpal::SampleFormat::F32 || config.channels() != 2 {
-        eprintln!("Audio device must expose stereo f32 output; using silent audio.");
-        return (NullAudio::new(), None);
-    }
+    let device = audio.open_queue::<i16, _>(None, &desired)?;
+    let (interface, consumer) = SimpleAudioInterface::create_channel(44_100, Some(32_768));
+    device.resume();
+    let interface: DynAudioInterface = interface;
+    // The consumer is moved into the main loop via a small wrapper below.
+    AUDIO_CONSUMER.with(|slot| {
+        *slot.borrow_mut() = Some(consumer);
+    });
+    Ok((interface, device))
+}
 
-    let (audio, mut consumer) =
-        SimpleAudioInterface::create_channel(config.sample_rate().0 as i32, Some(16_384));
-    let stream_config = config.config();
-    let stream = device.build_output_stream(
-        &stream_config,
-        move |output: &mut [f32], _| {
-            for sample in output {
-                *sample = consumer.try_pop().unwrap_or(0) as f32 / 32_768.0;
-            }
-        },
-        |error| eprintln!("GBA audio stream error: {error}"),
-        None,
-    );
-    match stream {
-        Ok(stream) => {
-            let audio: DynAudioInterface = audio;
-            if let Err(error) = stream.play() {
-                eprintln!("Could not start GBA audio stream: {error}");
-                (NullAudio::new(), None)
-            } else {
-                (audio, Some(stream))
+thread_local! {
+    static AUDIO_CONSUMER: std::cell::RefCell<Option<rustboyadvance_utils::audio::SampleConsumer>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn queue_audio(device: &AudioQueue<i16>) {
+    AUDIO_CONSUMER.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let Some(consumer) = slot.as_mut() else { return };
+        let mut samples = Vec::with_capacity(4096);
+        while let Some(sample) = consumer.try_pop() {
+            samples.push(sample);
+            if samples.len() >= 8192 {
+                break;
             }
         }
-        Err(error) => {
-            eprintln!("Could not create GBA audio stream: {error}");
-            (NullAudio::new(), None)
+        if !samples.is_empty() {
+            // Drop old queued samples if the host cannot keep up; bounded latency
+            // is more useful for interactive emulation than delayed audio.
+            if device.size() > 65_536 {
+                device.clear();
+            }
+            if let Err(error) = device.queue_audio(&samples) {
+                eprintln!("Could not queue GBA audio: {error}");
+            }
         }
-    }
+    });
 }
 
 fn send_event(event: &str) {
     println!("{event}");
     let _ = std::io::stdout().flush();
+}
+
+fn present_frame(
+    canvas: &mut Canvas<Window>,
+    texture: &mut Texture<'_>,
+    pixels: &[u32],
+) -> Result<(), String> {
+    let mut rgb = Vec::with_capacity(DISPLAY_WIDTH * DISPLAY_HEIGHT * 3);
+    for pixel in pixels {
+        rgb.push((pixel >> 16) as u8);
+        rgb.push((pixel >> 8) as u8);
+        rgb.push(*pixel as u8);
+    }
+    texture.update(None, &rgb, DISPLAY_WIDTH * 3)?;
+    canvas.clear();
+    canvas.copy(texture, None, None)?;
+    canvas.present();
+    Ok(())
 }
 
 fn main() {
@@ -165,22 +191,39 @@ fn run() -> Result<(), String> {
     // Commercial BIOS firmware is not redistributed. The core supports BIOS-less
     // startup, so the module uses its documented skip_bios path instead.
     let bios = vec![0_u8; 16 * 1024].into_boxed_slice();
-    let (audio, audio_stream) = create_audio();
+    let sdl = sdl2::init()?;
+    let video = sdl.video()?;
+    let audio_subsystem = sdl.audio()?;
+    let (audio, audio_device) = create_audio(&audio_subsystem)?;
     let mut gba = GameBoyAdvance::new(bios, cartridge, audio);
     gba.skip_bios();
 
-    let mut window = Window::new(
-        "PeaceEmu · Game Boy Advance",
-        DISPLAY_WIDTH,
-        DISPLAY_HEIGHT,
-        WindowOptions {
-            resize: true,
-            scale: Scale::X2,
-            ..WindowOptions::default()
-        },
-    )
-    .map_err(|error| format!("Could not create GBA window: {error}"))?;
-    window.limit_update_rate(Some(Duration::from_micros(16_742)));
+    let window = video
+        .window(
+            "PeaceEmu · Game Boy Advance",
+            DISPLAY_WIDTH as u32 * 3,
+            DISPLAY_HEIGHT as u32 * 3,
+        )
+        .position_centered()
+        .resizable()
+        .build()
+        .map_err(|error| format!("Could not create GBA window: {error}"))?;
+    let mut canvas = window
+        .into_canvas()
+        .build()
+        .map_err(|error| format!("Could not create GBA renderer: {error}"))?;
+    canvas
+        .set_logical_size(DISPLAY_WIDTH as u32, DISPLAY_HEIGHT as u32)
+        .map_err(|error| format!("Could not set GBA display scaling: {error}"))?;
+    let texture_creator = canvas.texture_creator();
+    let mut texture = texture_creator
+        .create_texture_streaming(
+            PixelFormatEnum::RGB24,
+            DISPLAY_WIDTH as u32,
+            DISPLAY_HEIGHT as u32,
+        )
+        .map_err(|error| format!("Could not create GBA frame texture: {error}"))?;
+    let mut event_pump = sdl.event_pump()?;
 
     let (sender, receiver) = mpsc::channel::<String>();
     thread::spawn(move || {
@@ -200,14 +243,42 @@ fn run() -> Result<(), String> {
         }
     });
 
+    let mut pressed_keys = HashSet::new();
     let mut paused = false;
     let mut running = true;
     let mut fullscreen = false;
     let mut turbo_speed = 1.0_f32;
     let mut last_frame = Instant::now();
+    let mut frame_due = Duration::from_secs_f64(1.0 / 59.7275);
 
     send_event("READY");
-    while running && window.is_open() {
+    while running {
+        for event in event_pump.poll_iter() {
+            match event {
+                Event::Quit { .. } => running = false,
+                Event::KeyDown { keycode: Some(key), repeat: false, .. } => {
+                    if key == Keycode::F11 {
+                        fullscreen = !fullscreen;
+                        canvas.window_mut().set_fullscreen(if fullscreen {
+                            FullscreenType::Desktop
+                        } else {
+                            FullscreenType::Off
+                        })?;
+                        send_event(if fullscreen { "FULLSCREEN 1" } else { "FULLSCREEN 0" });
+                    } else {
+                        pressed_keys.insert(key);
+                    }
+                }
+                Event::KeyUp { keycode: Some(key), .. } => {
+                    pressed_keys.remove(&key);
+                }
+                Event::Window { win_event: sdl2::event::WindowEvent::FocusLost, .. } => {
+                    pressed_keys.clear();
+                }
+                _ => {}
+            }
+        }
+
         while let Ok(command) = receiver.try_recv() {
             let mut parts = command.split_whitespace();
             match parts.next().unwrap_or("") {
@@ -218,6 +289,7 @@ fn run() -> Result<(), String> {
                 "RESUME" => {
                     paused = false;
                     send_event("RESUMED");
+                    last_frame = Instant::now();
                 }
                 "QUIT" => {
                     running = false;
@@ -225,12 +297,17 @@ fn run() -> Result<(), String> {
                 }
                 "FULLSCREEN" => {
                     fullscreen = !fullscreen;
-                    window.set_fullscreen(fullscreen);
+                    canvas.window_mut().set_fullscreen(if fullscreen {
+                        FullscreenType::Desktop
+                    } else {
+                        FullscreenType::Off
+                    })?;
                     send_event(if fullscreen { "FULLSCREEN 1" } else { "FULLSCREEN 0" });
                 }
                 "TURBO_SPEED" => {
                     if let Some(value) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
                         turbo_speed = value.clamp(0.5, 4.0);
+                        frame_due = Duration::from_secs_f64(1.0 / (59.7275 * f64::from(turbo_speed)));
                     }
                 }
                 "KEYS" => {
@@ -276,28 +353,23 @@ fn run() -> Result<(), String> {
         }
         if !paused {
             let now = Instant::now();
-            let frame_duration = Duration::from_secs_f64(1.0 / (59.7275 * f64::from(turbo_speed)));
-            if now.duration_since(last_frame) >= frame_duration {
+            if now.duration_since(last_frame) >= frame_due {
                 let key_state = gba.get_key_state_mut();
                 *key_state = KEYINPUT_ALL_RELEASED;
                 for (index, key) in mapped_keys.iter().enumerate() {
-                    if let Some(key) = key {
-                        if window.is_key_down(*key) {
-                            *key_state &= !(1 << index);
-                        }
+                    if key.is_some_and(|key| pressed_keys.contains(&key)) {
+                        *key_state &= !(1 << index);
                     }
                 }
                 gba.frame();
+                queue_audio(&audio_device);
                 last_frame = now;
             }
         } else {
             thread::sleep(Duration::from_millis(8));
         }
 
-        window
-            .update_with_buffer(gba.get_frame_buffer(), DISPLAY_WIDTH, DISPLAY_HEIGHT)
-            .map_err(|error| format!("Could not update GBA frame: {error}"))?;
-        let _ = &audio_stream;
+        present_frame(&mut canvas, &mut texture, gba.get_frame_buffer())?;
     }
 
     send_event("CLOSED");
