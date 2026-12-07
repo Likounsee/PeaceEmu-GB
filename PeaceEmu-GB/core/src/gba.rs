@@ -3872,6 +3872,47 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn from_saved_state_never_writes_to_the_serialized_backup_path() {
+        let untrusted_path = test_save_path("constructor-untrusted-path");
+        let sentinel = b"keep this unrelated file unchanged";
+        let source = test_gba_with_sram(Some(&untrusted_path));
+        std::fs::write(&untrusted_path, sentinel).unwrap();
+        let state = source.save_state().expect("save state should encode");
+        let rom = source.sysbus.cartridge.get_rom_bytes().to_vec().into_boxed_slice();
+
+        let restored = GameBoyAdvance::from_saved_state(
+            &state,
+            vec![0; 0x4000].into_boxed_slice(),
+            rom,
+            NullAudio::new(),
+        )
+        .expect("save state should restore against its supplied ROM");
+
+        assert_eq!(restored.get_game_code(), "SRAM");
+        assert_eq!(std::fs::read(&untrusted_path).unwrap(), sentinel);
+        std::fs::remove_file(untrusted_path).unwrap();
+    }
+
+    #[test]
+    fn from_saved_state_rejects_a_different_rom_before_constructing_machine() {
+        let source = test_gba_with_sram(None);
+        let state = source.save_state().expect("save state should encode");
+        let other_rom = test_gba().sysbus.cartridge.get_rom_bytes().to_vec().into_boxed_slice();
+
+        assert!(matches!(
+            GameBoyAdvance::from_saved_state(
+                &state,
+                vec![0; 0x4000].into_boxed_slice(),
+                other_rom,
+                NullAudio::new(),
+            ),
+            Err(bincode::error::DecodeError::Other(
+                "save state belongs to a different GBA cartridge"
+            ))
+        ));
+    }
+
+    #[test]
     fn save_state_from_a_different_cartridge_is_rejected_before_mutation() {
         let source = test_gba_with_sram(None);
         let state = source.save_state().expect("save state should encode");
