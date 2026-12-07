@@ -4017,6 +4017,72 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn restore_state_resumes_an_in_flight_eeprom_dma3_transfer() {
+        use crate::cartridge::BackupMedia;
+
+        let path = test_save_path("restore-mid-eeprom-dma");
+        let mut gba = test_gba_with_eeprom_save_path(Some(&path));
+        let block = 3;
+        let payload = [0x31, 0x42, 0x53, 0x64, 0x75, 0x86, 0x97, 0xa8];
+        let request = eeprom_write_request(block, payload);
+        let source_address = 0x0200_0400;
+        for (index, bit) in request.iter().copied().enumerate() {
+            gba.sysbus.store_16(
+                source_address + index as u32 * 2,
+                bit,
+                MemoryAccess::NonSeq,
+            );
+        }
+
+        start_dma3(
+            &mut gba,
+            source_address,
+            crate::cartridge::EEPROM_BASE_ADDR,
+            request.len() as u16,
+            1 << 6,
+        );
+        let completed_units = 20;
+        for _ in 0..completed_units {
+            gba.single_step();
+        }
+        assert!(gba.io_devs.dmac.is_active());
+
+        let state = gba.save_state().expect("mid-transfer state should encode");
+        let remaining_units = request.len() as u16 - completed_units;
+        finish_dma3(&mut gba, remaining_units);
+        assert!(!gba.io_devs.dmac.is_active());
+
+        let expected = match &gba.sysbus.cartridge.backup {
+            BackupMedia::Eeprom(eeprom) => eeprom.save_snapshot(),
+            _ => panic!("test cartridge must use EEPROM backup"),
+        };
+        assert_eq!(&expected[block * 8..block * 8 + 8], &payload);
+
+        gba.restore_state(&state)
+            .expect("mid-transfer EEPROM state should restore");
+        assert!(
+            gba.io_devs.dmac.is_active(),
+            "the saved DMA3 cursor must resume with the remaining transfer units",
+        );
+        finish_dma3(&mut gba, remaining_units);
+        assert!(!gba.io_devs.dmac.is_active());
+
+        let actual = match &gba.sysbus.cartridge.backup {
+            BackupMedia::Eeprom(eeprom) => eeprom.save_snapshot(),
+            _ => panic!("test cartridge must retain EEPROM backup"),
+        };
+        assert_eq!(actual, expected);
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            expected,
+            "the resumed EEPROM transfer must persist the same bytes",
+        );
+
+        drop(gba);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn restoring_pre_detection_eeprom_state_preserves_pending_8k_detection() {
         use crate::cartridge::BackupMedia;
 
