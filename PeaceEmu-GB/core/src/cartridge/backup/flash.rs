@@ -176,6 +176,40 @@ impl Flash {
         bank * BANK_SIZE + (offset & 0xffff)
     }
 
+    pub(crate) fn detach_persistence(&mut self) {
+        self.memory.detach_persistence();
+    }
+
+    pub(crate) fn sanitize_for_restore(&mut self) {
+        self.size = match self.size {
+            BANK_SIZE => BANK_SIZE,
+            size if size == 2 * BANK_SIZE => 2 * BANK_SIZE,
+            _ => BANK_SIZE,
+        };
+        self.chip_id = if self.size == 2 * BANK_SIZE {
+            MACRONIX_128K_CHIP_ID
+        } else {
+            MACRONIX_64K_CHIP_ID
+        };
+        self.bank = if self.size == 2 * BANK_SIZE {
+            self.bank.min(1)
+        } else {
+            0
+        };
+        self.memory.reset_in_memory(self.size);
+    }
+
+    pub(crate) fn rebind_persistence_from(
+        &mut self,
+        active: &Self,
+        preserve_decoded_memory: bool,
+    ) {
+        // Geometry and command state come from the decoded machine snapshot;
+        // only legacy states without a memory snapshot borrow active save bytes.
+        self.memory
+            .rebind_persistence_from(&active.memory, preserve_decoded_memory);
+    }
+
     pub(crate) fn save_snapshot(&self) -> Vec<u8> {
         self.memory.bytes().to_vec()
     }
@@ -397,6 +431,28 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap()[0x1_2345], 0x68);
 
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn corrupted_flash_geometry_and_bank_are_normalized_for_restore() {
+        let mut flash = Flash::new(None, FlashSize::Flash64k);
+        flash.size = usize::MAX;
+        flash.chip_id = 0;
+        flash.bank = usize::MAX;
+
+        flash.sanitize_for_restore();
+
+        assert_eq!(flash.size, BANK_SIZE);
+        assert_eq!(flash.chip_id, MACRONIX_64K_CHIP_ID);
+        assert_eq!(flash.bank, 0);
+        assert_eq!(flash.memory.bytes().len(), BANK_SIZE);
+
+        let mut flash128 = Flash::new(None, FlashSize::Flash128k);
+        flash128.bank = usize::MAX;
+        flash128.sanitize_for_restore();
+        assert_eq!(flash128.size, 2 * BANK_SIZE);
+        assert_eq!(flash128.chip_id, MACRONIX_128K_CHIP_ID);
+        assert_eq!(flash128.bank, 1);
     }
 
     #[test]

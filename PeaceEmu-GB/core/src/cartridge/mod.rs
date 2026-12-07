@@ -47,6 +47,41 @@ pub struct Cartridge {
     pub(crate) backup: BackupMedia,
 }
 
+impl BackupMedia {
+    pub(crate) fn matches_type(&self, other: &Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Sram(_), Self::Sram(_))
+                | (Self::Flash(_), Self::Flash(_))
+                | (Self::Eeprom(_), Self::Eeprom(_))
+                | (Self::Undetected, Self::Undetected)
+        )
+    }
+
+    pub(crate) fn rebind_persistence_from(
+        &mut self,
+        active: &Self,
+        preserve_decoded_memory: bool,
+    ) {
+        match (self, active) {
+            (Self::Sram(decoded), Self::Sram(current)) => {
+                decoded.rebind_persistence_from(current, preserve_decoded_memory);
+            }
+            (Self::Flash(decoded), Self::Flash(current)) => {
+                decoded.rebind_persistence_from(current, preserve_decoded_memory);
+            }
+            (Self::Eeprom(decoded), Self::Eeprom(current)) => {
+                decoded.rebind_persistence_from(current, preserve_decoded_memory);
+            }
+            (Self::Undetected, Self::Undetected) => {}
+            _ => {
+                // A save-state with a different backup type must never supply
+                // a replacement filesystem path for the active cartridge.
+            }
+        }
+    }
+}
+
 impl Cartridge {
     pub fn get_symbols(&self) -> &Option<SymbolTable> {
         &self.symbols
@@ -58,6 +93,42 @@ impl Cartridge {
     pub fn set_rom_bytes(&mut self, bytes: Box<[u8]>) {
         self.size = bytes.len();
         self.bytes = bytes;
+    }
+
+    /// Rebind decoded backup persistence to the current ROM's already-open save.
+    pub(crate) fn rebind_backup_persistence_from(
+        &mut self,
+        active: &Cartridge,
+        preserve_decoded_memory: bool,
+    ) {
+        self.backup
+            .rebind_persistence_from(&active.backup, preserve_decoded_memory);
+    }
+
+    /// Debug symbols belong to the loaded ROM/debug session, not machine state.
+    /// Restore them from the active cartridge instead of serializing them.
+    pub(crate) fn restore_debug_symbols_from(&mut self, active: &Cartridge) {
+        self.symbols = active.symbols.clone();
+    }
+
+    pub(crate) fn detach_backup_persistence(&mut self) {
+        match &mut self.backup {
+            BackupMedia::Sram(memory) => memory.detach_persistence(),
+            BackupMedia::Flash(flash) => flash.detach_persistence(),
+            BackupMedia::Eeprom(eeprom) => eeprom.detach_persistence(),
+            BackupMedia::Undetected => {}
+        }
+    }
+
+    /// Normalize decoded backup state to supported in-memory geometry without
+    /// retaining or opening any serialized host filesystem path.
+    pub(crate) fn sanitize_backup_state(&mut self) {
+        match &mut self.backup {
+            BackupMedia::Sram(memory) => memory.reset_in_memory(0x8000),
+            BackupMedia::Flash(flash) => flash.sanitize_for_restore(),
+            BackupMedia::Eeprom(eeprom) => eeprom.sanitize_for_restore(),
+            BackupMedia::Undetected => {}
+        }
     }
 
     /// Capture the active cartridge save memory independently from its backing path.
@@ -74,9 +145,9 @@ impl Cartridge {
 
     /// Restore the save-memory bytes captured alongside a save state.
     /// Each backend validates its existing geometry before accepting the snapshot.
-    pub(crate) fn restore_backup_save_snapshot(&mut self, snapshot: Option<Vec<u8>>) {
+    pub(crate) fn restore_backup_save_snapshot(&mut self, snapshot: Option<Vec<u8>>) -> bool {
         let Some(snapshot) = snapshot else {
-            return;
+            return true;
         };
 
         let restored = match &mut self.backup {
@@ -84,14 +155,15 @@ impl Cartridge {
             BackupMedia::Flash(flash) => flash.restore_snapshot(&snapshot),
             BackupMedia::Eeprom(eeprom) => eeprom.restore_snapshot(&snapshot),
             BackupMedia::Undetected => {
-                log::warn!("ignored cartridge save-state snapshot without detected backup media");
+                log::warn!("rejected cartridge save-state snapshot without detected backup media");
                 false
             }
         };
 
         if !restored {
-            log::warn!("cartridge save-state snapshot was not applied");
+            log::warn!("rejected incompatible cartridge save-state snapshot");
         }
+        restored
     }
 
     pub fn get_rom_bytes(&self) -> &[u8] {
@@ -100,14 +172,19 @@ impl Cartridge {
 
     // 'Clones' the cartridge without the ROM buffer
     pub fn thin_copy(&self) -> Cartridge {
-        Cartridge {
+        let mut cartridge = Cartridge {
             header: self.header.clone(),
             bytes: Default::default(),
             size: 0,
             gpio: self.gpio.clone(),
-            symbols: self.symbols.clone(),
+            // ELF/debug symbols are host-side metadata and can be very large.
+            // They are not emulated machine state and are rebound from the
+            // active cartridge when restoring into an existing machine.
+            symbols: None,
             backup: self.backup.clone(),
-        }
+        };
+        cartridge.detach_backup_persistence();
+        cartridge
     }
 
     pub fn update_from(&mut self, other: Cartridge) {
@@ -267,6 +344,24 @@ mod gpio_bus_tests {
         // the device rather than from the underlying ROM image.
         assert_eq!(cartridge.read_16(0x0800_00c8), 1);
         assert_eq!(cartridge.read_16(0x0800_00c6), 0x000f);
+    }
+
+    #[test]
+    fn thin_copy_omits_debug_symbols_and_restore_rebinds_them() {
+        let mut active = cartridge_with_rtc_gpio();
+        active.symbols = Some(HashMap::from([
+            ("entry".to_owned(), 0x0800_0000),
+            ("loop".to_owned(), 0x0800_0100),
+        ]));
+
+        let mut decoded = active.thin_copy();
+        assert!(
+            decoded.symbols.is_none(),
+            "debug symbols must not inflate serialized machine state",
+        );
+
+        decoded.restore_debug_symbols_from(&active);
+        assert_eq!(decoded.symbols, active.symbols);
     }
 
     #[test]

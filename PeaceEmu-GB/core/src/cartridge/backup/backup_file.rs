@@ -18,16 +18,14 @@ pub struct BackupFile {
 
 impl Clone for BackupFile {
     fn clone(&self) -> Self {
-        // Cloning is an in-memory operation: it must never write a possibly stale
-        // buffer back to the shared save path. Re-open the existing file directly
-        // (without BackupFile::new, which normalizes and writes the file).
-        let file = self.path.as_ref().and_then(|path| {
-            OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(path)
+        // Clone the already-open handle instead of reopening its path. This
+        // preserves the exact active file even if the directory entry is
+        // replaced after the cartridge was loaded, and never flushes a stale
+        // buffer as a side effect of cloning.
+        let file = self.file.as_ref().and_then(|file| {
+            file.try_clone()
                 .map_err(|error| {
-                    log::error!("failed to reopen cartridge save {} while cloning: {error}", path.display());
+                    log::error!("failed to clone active cartridge save handle: {error}");
                     error
                 })
                 .ok()
@@ -75,10 +73,23 @@ impl<'de> Deserialize<'de> for BackupFile {
                 let size = seq
                     .next_element()?
                     .ok_or_else(|| de::Error::invalid_length(0, &self))?;
-                let path: Option<PathBuf> = seq
+                // Validate the allocation size before decoding the serialized
+                // path, which is also untrusted and may otherwise allocate.
+                const MAX_BACKUP_MEMORY_SIZE: usize = 0x2_0000;
+                if size == 0 || size > MAX_BACKUP_MEMORY_SIZE {
+                    return Err(de::Error::custom("invalid cartridge backup memory size"));
+                }
+                // A save-state path is never opened or trusted. Consume it only
+                // to preserve the legacy serialized struct layout.
+                let _serialized_path: Option<PathBuf> = seq
                     .next_element()?
                     .ok_or_else(|| de::Error::invalid_length(1, &self))?;
-                Ok(BackupFile::new(size, path))
+                Ok(BackupFile {
+                    size,
+                    path: None,
+                    file: None,
+                    buffer: vec![0xff; size],
+                })
             }
         }
 
@@ -154,6 +165,49 @@ impl BackupFile {
             file,
             buffer,
         }
+    }
+
+    /// Remove host filesystem ownership from a save-state copy while retaining
+    /// the in-memory backup bytes.
+    pub(crate) fn detach_persistence(&mut self) {
+        self.path = None;
+        self.file = None;
+    }
+
+    /// Reset a decoded backup to bounded in-memory storage with known geometry.
+    /// Used by the constructor that restores a save-state without a host save path.
+    pub(crate) fn reset_in_memory(&mut self, size: usize) {
+        self.size = size;
+        self.path = None;
+        self.file = None;
+        self.buffer = vec![0xff; size];
+    }
+
+    /// Rebind decoded save-state memory to the already-open backing file
+    /// owned by the currently loaded cartridge. Serialized paths are never
+    /// trusted for filesystem access.
+    pub(crate) fn rebind_persistence_from(
+        &mut self,
+        active: &Self,
+        preserve_decoded_memory: bool,
+    ) {
+        if !preserve_decoded_memory {
+            // Legacy states have no independent backup snapshot. Keep the
+            // decoded geometry, but seed it from the currently active save so
+            // older states do not replace user data with deserializer defaults.
+            self.buffer.fill(0xff);
+            let copy_len = self.buffer.len().min(active.buffer.len());
+            self.buffer[..copy_len].copy_from_slice(&active.buffer[..copy_len]);
+        }
+        self.path = active.path.clone();
+        self.file = active.file.as_ref().and_then(|file| {
+            file.try_clone()
+                .map_err(|error| {
+                    log::error!("failed to clone active cartridge save handle: {error}");
+                    error
+                })
+                .ok()
+        });
     }
 
     pub fn bytes(&self) -> &[u8] {
@@ -251,6 +305,66 @@ mod tests {
             "peaceemu-gba-backup-file-{}-{id}.sav",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn deserialization_never_opens_or_modifies_the_serialized_path() {
+        let path = test_save_path();
+        let original = [0x5a; 8];
+        fs::write(&path, original).unwrap();
+
+        // Simulate a crafted save-state whose BackupFile path targets an
+        // unrelated user file. The serialized path must be consumed but ignored.
+        let encoded_state = BackupFile {
+            size: 16,
+            path: Some(path.clone()),
+            file: None,
+            buffer: vec![0x42; 16],
+        };
+        let config = bincode::config::standard();
+        let bytes = bincode::serde::encode_to_vec(&encoded_state, config).unwrap();
+        let (decoded, consumed): (BackupFile, usize) =
+            bincode::serde::decode_from_slice(&bytes, config).unwrap();
+
+        assert_eq!(consumed, bytes.len());
+        assert_eq!(decoded.size, 16);
+        assert!(decoded.path.is_none());
+        assert!(decoded.file.is_none());
+        assert_eq!(decoded.bytes(), &[0xff; 16]);
+        assert_eq!(fs::read(&path).unwrap(), original);
+
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn deserialization_rejects_untrusted_backup_sizes_before_allocation() {
+        let encoded_state = BackupFile {
+            size: usize::MAX,
+            path: None,
+            file: None,
+            buffer: Vec::new(),
+        };
+        let config = bincode::config::standard();
+        let bytes = bincode::serde::encode_to_vec(&encoded_state, config).unwrap();
+
+        assert!(bincode::serde::decode_from_slice::<BackupFile, _>(&bytes, config).is_err());
+    }
+
+    #[test]
+    fn decoded_save_memory_rebinds_only_to_the_active_cartridge_file() {
+        let path = test_save_path();
+        let mut active = BackupFile::new(16, Some(path.clone()));
+        active.bytes_mut().fill(0x37);
+        active.flush();
+        let mut decoded = BackupFile::new(16, None);
+
+        decoded.rebind_persistence_from(&active, false);
+        assert_eq!(decoded.path.as_ref(), Some(&path));
+        assert_eq!(decoded.bytes(), active.bytes(), "legacy states without a snapshot must retain the active save contents");
+        assert!(decoded.restore_snapshot(&[0xa5; 16]));
+        assert_eq!(fs::read(&path).unwrap(), &[0xa5; 16]);
+
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

@@ -361,6 +361,38 @@ impl EepromController {
         self.detect
     }
 
+    pub(crate) fn detach_persistence(&mut self) {
+        self.chip.borrow_mut().memory.detach_persistence();
+    }
+
+    pub(crate) fn sanitize_for_restore(&mut self) {
+        let mut chip = self.chip.borrow_mut();
+        let size = match chip.addr_bits {
+            EepromAddressBits::Eeprom6bit => EepromType::Eeprom512.size(),
+            EepromAddressBits::Eeprom14bit => EepromType::Eeprom8k.size(),
+        };
+        chip.memory.reset_in_memory(size);
+
+        // Keep the serialized SPI state, RX/TX counters and ready flag intact.
+        // A save-state may be captured in the middle of DMA3; the DMA cursor and
+        // EEPROM serial protocol must resume at the same bit after restoration.
+    }
+
+    pub(crate) fn rebind_persistence_from(
+        &mut self,
+        active: &Self,
+        preserve_decoded_memory: bool,
+    ) {
+        let active_chip = active.chip.borrow();
+        let mut decoded_chip = self.chip.borrow_mut();
+        // Keep the decoded address width and pending-detection flag. Legacy
+        // states borrow active save bytes, but the next DMA must still resume
+        // the size-detection state captured by the machine snapshot.
+        decoded_chip
+            .memory
+            .rebind_persistence_from(&active_chip.memory, preserve_decoded_memory);
+    }
+
     pub(crate) fn save_snapshot(&self) -> Vec<u8> {
         self.chip.borrow().memory.bytes().to_vec()
     }
@@ -660,6 +692,103 @@ mod tests {
         let mut eeprom = EepromController::new(None);
         eeprom.on_dma3_transfer(0x0d00_0000, 0x0200_0000, 68);
         assert!(eeprom.detect);
+    }
+
+    #[test]
+    fn restore_sanitization_preserves_pending_eeprom_size_detection() {
+        let mut undetected = EepromController::new(None);
+        assert!(undetected.is_awaiting_size_detection());
+        undetected.sanitize_for_restore();
+        assert!(
+            undetected.is_awaiting_size_detection(),
+            "a save state captured before the first valid DMA must still detect 512-byte versus 8-KiB geometry",
+        );
+
+        let mut detected = EepromController::new_with_type(None, EepromType::Eeprom8k);
+        assert!(!detected.is_awaiting_size_detection());
+        detected.chip.borrow_mut().chip_ready = false;
+        detected.sanitize_for_restore();
+        assert!(!detected.is_awaiting_size_detection());
+        assert!(
+            !detected.chip.borrow().chip_ready,
+            "restore sanitization must preserve the EEPROM's serialized busy/ready state",
+        );
+    }
+
+    #[test]
+    fn restore_sanitization_preserves_in_flight_serial_protocol_state() {
+        let mut eeprom = EepromController::new_with_type(None, EepromType::Eeprom8k);
+        {
+            let mut chip = eeprom.chip.borrow_mut();
+            chip.state = SpiState::RxData;
+            chip.rx_buffer = 0x1234_5678;
+            chip.rx_count = 29;
+            chip.tx_buffer = 0x8765_4321;
+            chip.tx_count = 11;
+            chip.chip_ready = false;
+        }
+
+        eeprom.sanitize_for_restore();
+        let chip = eeprom.chip.borrow();
+        assert!(matches!(chip.state, SpiState::RxData));
+        assert_eq!(chip.rx_buffer, 0x1234_5678);
+        assert_eq!(chip.rx_count, 29);
+        assert_eq!(chip.tx_buffer, 0x8765_4321);
+        assert_eq!(chip.tx_count, 11);
+        assert!(!chip.chip_ready);
+    }
+
+    #[test]
+    fn rebinding_snapshot_preserves_saved_pending_detection_and_geometry() {
+        let mut active = EepromController::new_with_type(None, EepromType::Eeprom8k);
+        active.chip.borrow_mut().memory.write(0, 0x42);
+        let mut decoded = EepromController::new(None);
+
+        assert!(decoded.detect);
+        assert_eq!(
+            decoded.chip.borrow().memory.bytes().len(),
+            EepromType::Eeprom512.size(),
+        );
+
+        decoded.rebind_persistence_from(&active, true);
+
+        assert!(
+            decoded.detect,
+            "a snapshot captured before size detection must retain its pending-detection state",
+        );
+        assert_eq!(
+            decoded.chip.borrow().memory.bytes().len(),
+            EepromType::Eeprom512.size(),
+            "snapshot rebinding must not replace the saved 512-byte geometry with the active 8-KiB geometry",
+        );
+
+        let mut legacy_decoded = EepromController::new(None);
+        legacy_decoded.rebind_persistence_from(&active, false);
+        assert!(
+            legacy_decoded.detect,
+            "legacy rebinding must not discard the saved pending-detection state",
+        );
+        assert_eq!(
+            legacy_decoded.chip.borrow().memory.bytes().len(),
+            EepromType::Eeprom512.size(),
+            "legacy rebinding keeps saved geometry while seeding bytes from the active save",
+        );
+        assert_eq!(legacy_decoded.save_snapshot()[0], 0x42);
+    }
+
+    #[test]
+    fn corrupted_eeprom_memory_geometry_is_normalized_from_address_width() {
+        let mut eeprom = EepromController::new_with_type(None, EepromType::Eeprom8k);
+        eeprom.chip.borrow_mut().addr_bits = EepromAddressBits::Eeprom6bit;
+
+        eeprom.sanitize_for_restore();
+
+        assert_eq!(eeprom.chip.borrow().memory.bytes().len(), EepromType::Eeprom512.size());
+
+        let mut eeprom8k = EepromController::new_with_type(None, EepromType::Eeprom512);
+        eeprom8k.chip.borrow_mut().addr_bits = EepromAddressBits::Eeprom14bit;
+        eeprom8k.sanitize_for_restore();
+        assert_eq!(eeprom8k.chip.borrow().memory.bytes().len(), EepromType::Eeprom8k.size());
     }
 
     #[test]

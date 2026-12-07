@@ -28,6 +28,10 @@ pub const CONFIG: bincode::config::Configuration<
     bincode::config::Fixint,
 > = bincode::config::legacy();
 
+/// Save states contain fixed-size GBA memory and bounded peripheral state.
+/// Reject oversized input before bincode can allocate from attacker-controlled lengths.
+pub(crate) const MAX_SAVE_STATE_SIZE: usize = 16 * 1024 * 1024;
+
 pub struct GameBoyAdvance {
     pub cpu: Box<Arm7tdmiCore<SysBus>>,
     pub(crate) sysbus: Shared<SysBus>,
@@ -577,9 +581,20 @@ impl From<LegacySaveState> for SaveState {
 fn decode_save_state(
     bytes: &[u8],
 ) -> Result<Box<SaveState>, bincode::error::DecodeError> {
+    if bytes.len() > MAX_SAVE_STATE_SIZE {
+        return Err(bincode::error::DecodeError::Other(
+            "save state exceeds the maximum supported size",
+        ));
+    }
+
+    let decode_config = CONFIG.with_limit::<MAX_SAVE_STATE_SIZE>();
+
     macro_rules! decode_previous {
         ($previous:ty) => {
-            match bincode::serde::borrow_decode_from_slice::<Box<$previous>, _>(bytes, CONFIG) {
+            match bincode::serde::borrow_decode_from_slice::<Box<$previous>, _>(
+                bytes,
+                decode_config,
+            ) {
                 Ok((previous, consumed)) if consumed == bytes.len() => {
                     return Ok(Box::new((*previous).into()));
                 }
@@ -593,7 +608,7 @@ fn decode_save_state(
         };
     }
 
-    match bincode::serde::borrow_decode_from_slice::<Box<SaveState>, _>(bytes, CONFIG) {
+    match bincode::serde::borrow_decode_from_slice::<Box<SaveState>, _>(bytes, decode_config) {
         Ok((decoded, consumed)) if consumed == bytes.len() => Ok(decoded),
         Ok(_) => Err(bincode::error::DecodeError::Other(
             "trailing bytes in save state",
@@ -700,6 +715,16 @@ impl GameBoyAdvance {
         audio_interface: DynAudioInterface,
     ) -> Result<GameBoyAdvance, bincode::error::DecodeError> {
         let mut decoded = decode_save_state(savestate)?;
+        decoded.cartridge.sanitize_backup_state();
+        let rom_header = crate::cartridge::header::parse(&rom).map_err(|error| {
+            log::error!("could not parse ROM while restoring save state: {error}");
+            bincode::error::DecodeError::Other("save state ROM could not be parsed")
+        })?;
+        if decoded.cartridge.header.game_code != rom_header.game_code {
+            return Err(bincode::error::DecodeError::Other(
+                "save state belongs to a different GBA cartridge",
+            ));
+        }
         decoded.io_devs.extended_waitcnt = decoded.extended_waitcnt;
         decoded.io_devs.gpu.green_swap = decoded.green_swap;
         decoded.io_devs.serial = decoded.serial;
@@ -713,7 +738,14 @@ impl GameBoyAdvance {
         let scheduler = decoded.scheduler.make_shared();
         let mut io_devs = Shared::new(decoded.io_devs);
         let mut cartridge = decoded.cartridge;
-        cartridge.restore_backup_save_snapshot(decoded.backup_save_snapshot);
+        // This constructor has no persistent host save path. Deserialization
+        // already created bounded in-memory backup storage and discarded the
+        // serialized path, so restoring the snapshot cannot touch the filesystem.
+        if !cartridge.restore_backup_save_snapshot(decoded.backup_save_snapshot) {
+            return Err(bincode::error::DecodeError::Other(
+                "save state cartridge backup snapshot is incompatible",
+            ));
+        }
         cartridge.set_rom_bytes(rom);
         io_devs.connect_irq(interrupts.clone());
         io_devs.connect_scheduler(scheduler.clone());
@@ -771,11 +803,32 @@ impl GameBoyAdvance {
             serial: self.io_devs.serial.snapshot(),
         };
 
-        bincode::serde::encode_to_vec(&s, CONFIG)
+        let bytes = bincode::serde::encode_to_vec(&s, CONFIG)?;
+        if bytes.len() > MAX_SAVE_STATE_SIZE {
+            return Err(bincode::error::EncodeError::Other(
+                "save state exceeds the maximum supported size",
+            ));
+        }
+        Ok(bytes)
     }
 
     pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), bincode::error::DecodeError> {
         let mut decoded = decode_save_state(bytes)?;
+        decoded.cartridge.sanitize_backup_state();
+        if decoded.cartridge.header.game_code != self.sysbus.cartridge.header.game_code {
+            return Err(bincode::error::DecodeError::Other(
+                "save state belongs to a different GBA cartridge",
+            ));
+        }
+        if !decoded
+            .cartridge
+            .backup
+            .matches_type(&self.sysbus.cartridge.backup)
+        {
+            return Err(bincode::error::DecodeError::Other(
+                "save state backup media does not match the active cartridge",
+            ));
+        }
         decoded.io_devs.extended_waitcnt = decoded.extended_waitcnt;
         decoded.io_devs.gpu.green_swap = decoded.green_swap;
         decoded.io_devs.serial = decoded.serial;
@@ -786,7 +839,22 @@ impl GameBoyAdvance {
         let dma_start_pc = decoded.dma_start_pc;
 
         let mut cartridge = decoded.cartridge;
-        cartridge.restore_backup_save_snapshot(decoded.backup_save_snapshot);
+        // A modern snapshot owns its saved backup geometry and bytes. Legacy
+        // states without a snapshot keep the active cartridge's current save.
+        let preserve_decoded_memory = decoded.backup_save_snapshot.is_some();
+        // Never trust the serialized path: restore through the active game's
+        // already-open save handle and preserve its configured persistence target.
+        cartridge.rebind_backup_persistence_from(
+            &self.sysbus.cartridge,
+            preserve_decoded_memory,
+        );
+        // Debug symbols are host metadata, not serialized machine state.
+        cartridge.restore_debug_symbols_from(&self.sysbus.cartridge);
+        if !cartridge.restore_backup_save_snapshot(decoded.backup_save_snapshot) {
+            return Err(bincode::error::DecodeError::Other(
+                "save state cartridge backup snapshot is incompatible",
+            ));
+        }
         self.cpu.restore_state(decoded.cpu_state);
         // The serialized format does not yet carry host frame-phase bookkeeping.
         // Reset it rather than leaking timing from the state that was just replaced.
@@ -3483,7 +3551,7 @@ mod dma_execution_tests {
         GameBoyAdvance::new(vec![0; 0x4000].into_boxed_slice(), cartridge, NullAudio::new())
     }
 
-    fn run_dma3(
+    fn start_dma3(
         gba: &mut GameBoyAdvance,
         source: u32,
         destination: u32,
@@ -3500,10 +3568,23 @@ mod dma_execution_tests {
         gba.scheduler.update(3);
         assert!(!gba.handle_events());
         assert!(gba.io_devs.dmac.is_active());
+    }
 
-        for _ in 0..count {
+    fn finish_dma3(gba: &mut GameBoyAdvance, units: u16) {
+        for _ in 0..units {
             gba.single_step();
         }
+    }
+
+    fn run_dma3(
+        gba: &mut GameBoyAdvance,
+        source: u32,
+        destination: u32,
+        count: u16,
+        control: u16,
+    ) {
+        start_dma3(gba, source, destination, count, control);
+        finish_dma3(gba, count);
         assert!(!gba.io_devs.dmac.is_active());
     }
 
@@ -3834,6 +3915,297 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn from_saved_state_never_writes_to_the_serialized_backup_path() {
+        let untrusted_path = test_save_path("constructor-untrusted-path");
+        let sentinel = b"keep this unrelated file unchanged";
+        let mut source = test_gba_with_sram(Some(&untrusted_path));
+        source.sysbus.store_8(0x0e00_0017, 0x42, MemoryAccess::NonSeq);
+        std::fs::write(&untrusted_path, sentinel).unwrap();
+        let state = source.save_state().expect("save state should encode");
+        let rom = source.sysbus.cartridge.get_rom_bytes().to_vec().into_boxed_slice();
+
+        let mut restored = GameBoyAdvance::from_saved_state(
+            &state,
+            vec![0; 0x4000].into_boxed_slice(),
+            rom,
+            NullAudio::new(),
+        )
+        .expect("save state should restore against its supplied ROM");
+
+        assert_eq!(restored.get_game_code(), "SRAM");
+        assert_eq!(
+            restored.sysbus.load_8(0x0e00_0017, MemoryAccess::NonSeq),
+            0x42,
+            "the backup snapshot must be restored into detached in-memory storage",
+        );
+        assert_eq!(std::fs::read(&untrusted_path).unwrap(), sentinel);
+        std::fs::remove_file(untrusted_path).unwrap();
+    }
+
+    #[test]
+    fn from_saved_state_rejects_a_different_rom_before_constructing_machine() {
+        let source = test_gba_with_sram(None);
+        let state = source.save_state().expect("save state should encode");
+        let other_rom = test_gba().sysbus.cartridge.get_rom_bytes().to_vec().into_boxed_slice();
+
+        assert!(matches!(
+            GameBoyAdvance::from_saved_state(
+                &state,
+                vec![0; 0x4000].into_boxed_slice(),
+                other_rom,
+                NullAudio::new(),
+            ),
+            Err(bincode::error::DecodeError::Other(
+                "save state belongs to a different GBA cartridge"
+            ))
+        ));
+    }
+
+    #[test]
+    fn save_state_from_a_different_cartridge_is_rejected_before_mutation() {
+        let source = test_gba_with_sram(None);
+        let state = source.save_state().expect("save state should encode");
+        let mut target = test_gba();
+        let original_game_code = target.sysbus.cartridge.header.game_code.clone();
+
+        assert!(matches!(
+            target.restore_state(&state),
+            Err(bincode::error::DecodeError::Other(
+                "save state belongs to a different GBA cartridge"
+            ))
+        ));
+        assert_eq!(target.sysbus.cartridge.header.game_code, original_game_code);
+    }
+
+    #[test]
+    fn save_state_with_different_backup_media_is_rejected_before_mutation() {
+        let source = test_gba_with_sram(None);
+        let state = source.save_state().expect("save state should encode");
+        let mut target = test_gba();
+        // Keep the game-code check equal to exercise the independent media check.
+        target.sysbus.cartridge.header.game_code =
+            source.sysbus.cartridge.header.game_code.clone();
+
+        assert!(matches!(
+            target.restore_state(&state),
+            Err(bincode::error::DecodeError::Other(
+                "save state backup media does not match the active cartridge"
+            ))
+        ));
+        assert!(matches!(
+            &target.sysbus.cartridge.backup,
+            crate::cartridge::BackupMedia::Undetected
+        ));
+    }
+
+    #[test]
+    fn incompatible_backup_snapshot_is_rejected_before_machine_mutation() {
+        let source = test_gba_with_sram(None);
+        let state = source.save_state().expect("save state should encode");
+        let mut decoded = decode_save_state(&state).expect("save state should decode");
+        decoded.backup_save_snapshot = Some(vec![0x55; 4]);
+        let malformed = bincode::serde::encode_to_vec(&*decoded, CONFIG)
+            .expect("malformed snapshot fixture should encode");
+
+        let mut target = test_gba_with_sram(None);
+        target.sysbus.store_8(0x0e00_0017, 0xa5, MemoryAccess::NonSeq);
+        assert!(matches!(
+            target.restore_state(&malformed),
+            Err(bincode::error::DecodeError::Other(
+                "save state cartridge backup snapshot is incompatible"
+            ))
+        ));
+        assert_eq!(
+            target.sysbus.load_8(0x0e00_0017, MemoryAccess::NonSeq),
+            0xa5,
+            "a rejected snapshot must not mutate the active cartridge save",
+        );
+    }
+
+    #[test]
+    fn restore_state_resumes_an_in_flight_eeprom_dma3_transfer() {
+        use crate::cartridge::BackupMedia;
+
+        let path = test_save_path("restore-mid-eeprom-dma");
+        let mut gba = test_gba_with_eeprom_save_path(Some(&path));
+        let block = 3;
+        let payload = [0x31, 0x42, 0x53, 0x64, 0x75, 0x86, 0x97, 0xa8];
+        let request = eeprom_write_request(block, payload);
+        let source_address = 0x0200_0400;
+        for (index, bit) in request.iter().copied().enumerate() {
+            gba.sysbus.store_16(
+                source_address + index as u32 * 2,
+                bit,
+                MemoryAccess::NonSeq,
+            );
+        }
+
+        start_dma3(
+            &mut gba,
+            source_address,
+            crate::cartridge::EEPROM_BASE_ADDR,
+            request.len() as u16,
+            1 << 6,
+        );
+        let completed_units = 20;
+        for _ in 0..completed_units {
+            gba.single_step();
+        }
+        assert!(gba.io_devs.dmac.is_active());
+
+        let state = gba.save_state().expect("mid-transfer state should encode");
+        let remaining_units = request.len() as u16 - completed_units;
+        finish_dma3(&mut gba, remaining_units);
+        assert!(!gba.io_devs.dmac.is_active());
+
+        let expected = match &gba.sysbus.cartridge.backup {
+            BackupMedia::Eeprom(eeprom) => eeprom.save_snapshot(),
+            _ => panic!("test cartridge must use EEPROM backup"),
+        };
+        assert_eq!(&expected[block * 8..block * 8 + 8], &payload);
+
+        gba.restore_state(&state)
+            .expect("mid-transfer EEPROM state should restore");
+        assert!(
+            gba.io_devs.dmac.is_active(),
+            "the saved DMA3 cursor must resume with the remaining transfer units",
+        );
+        finish_dma3(&mut gba, remaining_units);
+        assert!(!gba.io_devs.dmac.is_active());
+
+        let actual = match &gba.sysbus.cartridge.backup {
+            BackupMedia::Eeprom(eeprom) => eeprom.save_snapshot(),
+            _ => panic!("test cartridge must retain EEPROM backup"),
+        };
+        assert_eq!(actual, expected);
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            expected,
+            "the resumed EEPROM transfer must persist the same bytes",
+        );
+
+        drop(gba);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn restoring_pre_detection_eeprom_state_preserves_pending_8k_detection() {
+        use crate::cartridge::BackupMedia;
+
+        let source = test_gba_with_eeprom();
+        let state = source.save_state().expect("pre-detection state should encode");
+        let path = test_save_path("restore-pending-eeprom-detection");
+        let mut target = test_gba_with_eeprom_save_path(Some(&path));
+
+        // Advance the active instance to 8-KiB EEPROM geometry before loading
+        // the earlier state, reproducing a restore across a later detection.
+        let detection_request = eeprom_read_request_8k(0);
+        let source_address = 0x0200_0200;
+        for (index, bit) in detection_request.iter().copied().enumerate() {
+            target.sysbus.store_16(
+                source_address + index as u32 * 2,
+                bit,
+                MemoryAccess::NonSeq,
+            );
+        }
+        run_dma3(
+            &mut target,
+            source_address,
+            crate::cartridge::EEPROM_BASE_ADDR,
+            detection_request.len() as u16,
+            1 << 6,
+        );
+        assert!(matches!(
+            &target.sysbus.cartridge.backup,
+            BackupMedia::Eeprom(eeprom) if !eeprom.is_awaiting_size_detection()
+        ));
+
+        target
+            .restore_state(&state)
+            .expect("pre-detection EEPROM state should restore");
+        assert!(matches!(
+            &target.sysbus.cartridge.backup,
+            BackupMedia::Eeprom(eeprom)
+                if eeprom.is_awaiting_size_detection()
+                    && eeprom.save_snapshot().len() == 512
+        ));
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().len(),
+            512,
+            "restoring the pre-detection snapshot must restore its 512-byte geometry",
+        );
+
+        // The next valid 8-KiB DMA must still be able to identify the larger chip.
+        run_dma3(
+            &mut target,
+            source_address,
+            crate::cartridge::EEPROM_BASE_ADDR,
+            detection_request.len() as u16,
+            1 << 6,
+        );
+        assert!(matches!(
+            &target.sysbus.cartridge.backup,
+            BackupMedia::Eeprom(eeprom)
+                if !eeprom.is_awaiting_size_detection()
+                    && eeprom.save_snapshot().len() == 8192
+        ));
+
+        drop(target);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn newly_created_save_states_do_not_embed_host_backup_paths() {
+        let path = test_save_path("save-state-path-redaction");
+        let gba = test_gba_with_sram(Some(&path));
+        let state = gba.save_state().expect("save state should encode");
+        assert!(
+            state.len() <= MAX_SAVE_STATE_SIZE,
+            "the encoder must never produce a state that the decoder rejects by size",
+        );
+        let path_bytes = path.to_string_lossy();
+
+        assert!(
+            !state
+                .windows(path_bytes.len())
+                .any(|window| window == path_bytes.as_bytes()),
+            "save-state bytes must not disclose the host .sav path",
+        );
+
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn restoring_save_state_never_writes_to_its_serialized_backup_path() {
+        let untrusted_path = test_save_path("untrusted-backup-path");
+        let active_path = test_save_path("active-backup-path");
+        let sentinel = b"preserve unrelated file";
+
+        let source = test_gba_with_sram(Some(&untrusted_path));
+        std::fs::write(&untrusted_path, sentinel).unwrap();
+        let state = source.save_state().expect("save state should encode");
+
+        let mut target = test_gba_with_sram(Some(&active_path));
+        target
+            .restore_state(&state)
+            .expect("save state should restore");
+
+        assert_eq!(
+            std::fs::read(&untrusted_path).unwrap(),
+            sentinel,
+            "a serialized path must never be opened or modified",
+        );
+        assert_eq!(
+            std::fs::read(&active_path).unwrap(),
+            vec![0xff; 0x8000],
+            "snapshot bytes must be restored through the active cartridge save handle",
+        );
+
+        std::fs::remove_file(untrusted_path).unwrap();
+        std::fs::remove_file(active_path).unwrap();
+    }
+
+    #[test]
     fn save_state_restores_persistent_sram_snapshot_to_memory_and_disk() {
         let path = test_save_path("sram-state");
         let _ = std::fs::remove_file(&path);
@@ -4044,7 +4416,7 @@ mod dma_execution_tests {
     }
 
     #[test]
-    fn from_saved_state_restores_persistent_sram_snapshot_to_memory_and_disk() {
+    fn from_saved_state_restores_sram_snapshot_without_writing_host_save_file() {
         use crate::cartridge::BackupMedia;
 
         let path = test_save_path("from-state-sram");
@@ -4077,12 +4449,14 @@ mod dma_execution_tests {
             &restored.sysbus.cartridge.backup,
             BackupMedia::Sram(memory) if memory.bytes()[0x123] == 0x42
         ));
-        assert_eq!(std::fs::read(&path).unwrap()[0x123], 0x42);
+        // from_saved_state has no host save-path parameter; the serialized
+        // path is untrusted and must not overwrite the source game's .sav.
+        assert_eq!(std::fs::read(&path).unwrap()[0x123], 0x00);
         std::fs::remove_file(path).unwrap();
     }
 
     #[test]
-    fn from_saved_state_restores_persistent_flash_snapshot_to_memory_and_disk() {
+    fn from_saved_state_restores_flash_snapshot_without_writing_host_save_file() {
         use crate::cartridge::BackupMedia;
 
         fn program(gba: &mut GameBoyAdvance, address: u32, value: u8) {
@@ -4126,12 +4500,16 @@ mod dma_execution_tests {
             &restored.sysbus.cartridge.backup,
             BackupMedia::Flash(flash) if flash.read(address) == 0x42
         ));
-        assert_eq!(std::fs::read(&path).unwrap()[save_offset], 0x42);
+        assert_eq!(
+            std::fs::read(&path).unwrap()[save_offset],
+            0x00,
+            "detached restore must not write through the serialized host path",
+        );
         std::fs::remove_file(path).unwrap();
     }
 
     #[test]
-    fn from_saved_state_restores_persistent_eeprom_snapshot_to_memory_and_disk() {
+    fn from_saved_state_restores_eeprom_snapshot_without_writing_host_save_file() {
         use crate::cartridge::{BackupMedia, EEPROM_BASE_ADDR};
 
         let path = test_save_path("from-state-eeprom");
@@ -4198,7 +4576,11 @@ mod dma_execution_tests {
         )
         .expect("saved state should reconstruct a GBA instance");
 
-        assert_eq!(&std::fs::read(&path).unwrap()[block * 8..block * 8 + 8], &original);
+        assert!(matches!(
+            &restored.sysbus.cartridge.backup,
+            BackupMedia::Eeprom(eeprom) if eeprom.save_snapshot()[block * 8..block * 8 + 8] == original
+        ), "the detached EEPROM must receive the exact snapshot captured before the source save changed");
+        assert_eq!(&std::fs::read(&path).unwrap()[block * 8..block * 8 + 8], &changed);
 
         let read_request = eeprom_read_request(block);
         for (index, bit) in read_request.iter().copied().enumerate() {
@@ -4235,7 +4617,11 @@ mod dma_execution_tests {
         }
 
         assert_eq!(actual, original);
-        assert_eq!(&std::fs::read(&path).unwrap()[block * 8..block * 8 + 8], &original);
+        assert_eq!(
+            &std::fs::read(&path).unwrap()[block * 8..block * 8 + 8],
+            &changed,
+            "detached restore must not write through the serialized host path",
+        );
         std::fs::remove_file(path).unwrap();
     }
 
@@ -5705,6 +6091,18 @@ mod dma_execution_tests {
         gba.complete_uart_transmit_byte_for_generation(second_generation);
         assert_eq!(gba.take_uart_transmit_byte(), Some(0x33));
     }
+    #[test]
+    fn oversized_save_state_is_rejected_before_deserialization() {
+        let bytes = vec![0; MAX_SAVE_STATE_SIZE + 1];
+
+        assert!(matches!(
+            decode_save_state(&bytes),
+            Err(bincode::error::DecodeError::Other(
+                "save state exceeds the maximum supported size"
+            ))
+        ));
+    }
+
     #[test]
     fn uart_baud_change_preserves_in_flight_deadline_and_resets_next_frame_phase() {
         let mut gba = test_gba();
