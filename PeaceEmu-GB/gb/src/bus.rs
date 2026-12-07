@@ -50,7 +50,7 @@ impl MemoryBus {
         Self {
             mode, cartridge, vram: Box::new([0; 0x4000]), wram: Box::new([0; 0x8000]),
             oam: Box::new([0; 0xA0]), hram: Box::new([0; 0x7F]), io,
-            interrupt_enable: 0, vram_bank: 0, wram_bank: 1, timer: Timer::with_divider(if mode.has_cgb_hardware(){0x1E00}else{0xAB00}), double_speed: false, speed_switch_prepared: false, joypad: Joypad::post_boot(), serial: SerialPort::new(), dma_cycles_remaining: 0, ppu_mode: 2, apu: Apu::post_boot(), bg_palette_ram: Box::new([0xFF;64]), obj_palette_ram: Box::new([0xFF;64]), bg_palette_index: 0, obj_palette_index: 0, boot_rom: None, boot_rom_mapped: false, hdma_source: 0, hdma_destination: 0x8000, hdma_remaining_blocks: 0, hdma_active: false, hdma_hblank: false, hdma_cycles_remaining: 0,
+            interrupt_enable: 0, vram_bank: 0, wram_bank: 1, timer: Timer::with_divider(if mode.has_cgb_hardware(){0x1E00}else{0xAB00}), double_speed: false, speed_switch_prepared: false, joypad: Joypad::post_boot(), serial: SerialPort::new(), dma_cycles_remaining: 0, ppu_mode: 1, apu: Apu::post_boot(), bg_palette_ram: Box::new([0xFF;64]), obj_palette_ram: Box::new([0xFF;64]), bg_palette_index: 0, obj_palette_index: 0, boot_rom: None, boot_rom_mapped: false, hdma_source: 0, hdma_destination: 0x8000, hdma_remaining_blocks: 0, hdma_active: false, hdma_hblank: false, hdma_cycles_remaining: 0,
         }
     }
     /// Install a DMG (256-byte) or CGB (2304-byte) boot ROM and reset boot-time IO state.
