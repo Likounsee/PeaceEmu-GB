@@ -27,10 +27,11 @@ This phase does not claim cycle-accurate audio until register behavior, timer ed
 
 ### Resampling and host boundary
 
-- Cosine interpolation converts the internal sample stream to the host output rate.
-- Constructor sample rates are bounded and invalid values fall back to safe defaults.
-- The resampler now also revalidates restored input/output frequencies on every feed and rejects a finite but out-of-range restored phase. This prevents a malformed save state from suppressing audio for an effectively unbounded period.
-- Regression coverage includes finite extreme frequency/phase state and invalid zero-frequency recovery: `a15c532`, `8ff4bdc`, `16c18a3`. CI run [47547323361](https://github.com/Likounsee/PeaceEmu-GB/actions/runs/47547323361) is running across Ubuntu, macOS and Windows.
+- A 37-tap, 256-phase windowed-sinc FIR resampler converts the internal sample stream to the host output rate. Its rate-dependent cutoff includes a guard band for downsampling and preserves the input passband during upsampling.
+- Polyphase coefficient tables are rebuilt when rates change; fractional phases interpolate adjacent precomputed kernels, avoiding per-output trigonometric work.
+- FIR history and the coefficient table remain runtime-only serde-skipped fields so the existing nested bincode layout is preserved. On restore, history is seeded from the last serialized input sample and the filter is rebuilt lazily.
+- Constructor sample rates are bounded; invalid and corrupted restored frequencies/phases are normalized to safe values.
+- Regression coverage includes passband preservation, alias rejection, DC-gain normalization, deterministic output counts/phase, finite-state recovery, stereo channel isolation, and rate changes that preserve valid FIR history. The additional DC/stereo/rate-change matrix is covered by PR #13 and its cross-platform CI.
 
 ## Remaining work
 
@@ -69,7 +70,7 @@ For each coherent change batch:
 
 ## Status
 
-Phase 2 is **in progress**. Direct Sound FIFO/timer/DMA foundations and the existing PSG output path are implemented, but detailed hardware timing, broader DMA arbitration cases, and comprehensive PSG/resampler conformance remain open. The resampler recovery change is committed; its latest cross-platform CI run is still in progress.
+Phase 2 is **in progress**. Direct Sound FIFO/timer/DMA foundations and the PSG output path are implemented. The polyphase FIR resampler is now on main; its broader DC-gain, stereo-isolation and live-rate-change regression matrix is proposed in PR #13. Detailed hardware sequencer timing, broader DMA arbitration cases, frequency-response coverage and real-device audio validation remain open.
 
 
 ## Follow-up hardening — December 2026
