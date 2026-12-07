@@ -361,6 +361,15 @@ impl EepromController {
         self.detect
     }
 
+    pub(crate) fn sanitize_for_restore(&mut self) {
+        let mut chip = self.chip.borrow_mut();
+        let size = match chip.addr_bits {
+            EepromAddressBits::Eeprom6bit => EepromType::Eeprom512.size(),
+            EepromAddressBits::Eeprom14bit => EepromType::Eeprom8k.size(),
+        };
+        chip.memory.reset_in_memory(size);
+    }
+
     pub(crate) fn rebind_persistence_from(&mut self, active: &Self) {
         let active_chip = active.chip.borrow();
         let mut decoded_chip = self.chip.borrow_mut();
