@@ -477,16 +477,29 @@ mod test {
     }
 
     #[test]
-    fn run_limit_is_processed_after_hardware_events_at_same_timestamp() {
+    fn run_limit_is_processed_after_all_hardware_events_at_same_timestamp() {
         let mut sched = Scheduler::new();
-        let hardware_event = EventType::TimerOverflow(0);
+        let hardware_events = [
+            EventType::TimerOverflow(0),
+            EventType::Gpu(GpuEvent::HBlank),
+            EventType::Apu(ApuEvent::Sample),
+            EventType::DmaActivateChannel(2),
+            EventType::SerialTransferComplete,
+        ];
 
-        // Insert the run limit first to ensure ordering does not depend on insertion order.
+        // Insert the run limit first and interleave hardware events to ensure
+        // ordering does not depend on insertion order or event kind.
         sched.schedule_at(EventType::RunLimitReached, 10);
-        sched.schedule_at(hardware_event, 10);
+        for event in hardware_events {
+            sched.schedule_at(event, 10);
+        }
         sched.update(10);
 
-        assert_eq!(sched.pop_pending_event(), Some((hardware_event, 10)));
+        for _ in hardware_events {
+            let (event, timestamp) = sched.pop_pending_event().expect("hardware event");
+            assert_ne!(event, EventType::RunLimitReached);
+            assert_eq!(timestamp, 10);
+        }
         assert_eq!(
             sched.pop_pending_event(),
             Some((EventType::RunLimitReached, 10))
