@@ -302,7 +302,7 @@ impl Cartridge {
         let has_rtc = data[5] == 1;
         if data[5] > 1 { return Err(CartridgeError::InvalidPersistentData); }
         let ram_len = u32::from_le_bytes([data[6], data[7], data[8], data[9]]) as usize;
-        let data_offset=if version==2 {
+        let data_offset:usize=if version==2 {
             if data.len()<18{return Err(CartridgeError::InvalidPersistentData);}
             let fingerprint=u64::from_le_bytes(data[10..18].try_into().map_err(|_|CartridgeError::InvalidPersistentData)?);
             if fingerprint!=self.rom_fingerprint(){return Err(CartridgeError::InvalidPersistentData);}
