@@ -96,6 +96,12 @@ impl Cartridge {
         self.backup.rebind_persistence_from(&active.backup);
     }
 
+    /// Debug symbols belong to the loaded ROM/debug session, not machine state.
+    /// Restore them from the active cartridge instead of serializing them.
+    pub(crate) fn restore_debug_symbols_from(&mut self, active: &Cartridge) {
+        self.symbols = active.symbols.clone();
+    }
+
     pub(crate) fn detach_backup_persistence(&mut self) {
         match &mut self.backup {
             BackupMedia::Sram(memory) => memory.detach_persistence(),
@@ -162,7 +168,10 @@ impl Cartridge {
             bytes: Default::default(),
             size: 0,
             gpio: self.gpio.clone(),
-            symbols: self.symbols.clone(),
+            // ELF/debug symbols are host-side metadata and can be very large.
+            // They are not emulated machine state and are rebound from the
+            // active cartridge when restoring into an existing machine.
+            symbols: None,
             backup: self.backup.clone(),
         };
         cartridge.detach_backup_persistence();
@@ -326,6 +335,24 @@ mod gpio_bus_tests {
         // the device rather than from the underlying ROM image.
         assert_eq!(cartridge.read_16(0x0800_00c8), 1);
         assert_eq!(cartridge.read_16(0x0800_00c6), 0x000f);
+    }
+
+    #[test]
+    fn thin_copy_omits_debug_symbols_and_restore_rebinds_them() {
+        let mut active = cartridge_with_rtc_gpio();
+        active.symbols = Some(HashMap::from([
+            ("entry".to_owned(), 0x0800_0000),
+            ("loop".to_owned(), 0x0800_0100),
+        ]));
+
+        let mut decoded = active.thin_copy();
+        assert!(
+            decoded.symbols.is_none(),
+            "debug symbols must not inflate serialized machine state",
+        );
+
+        decoded.restore_debug_symbols_from(&active);
+        assert_eq!(decoded.symbols, active.symbols);
     }
 
     #[test]
