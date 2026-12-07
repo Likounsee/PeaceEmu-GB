@@ -1,5 +1,5 @@
 use ghostengine::prelude::{Color, DesktopHost, Framebuffer, HostEvent, HostRunControl};
-use peaceemu_gb_core::{GameBoy, HardwareMode, JoypadButton, ModelSelection};
+use peaceemu_gb_core::{GameBoy, JoypadButton, ModelSelection};
 use sdl2::audio::{AudioQueue, AudioSpecDesired};
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
@@ -124,7 +124,7 @@ fn run()->Result<(),String>{
             .ok_or("--keys requires exactly eight comma-separated integer codes")?;
     }
     let mut mapped_keys=key_codes.map(key_from_vk);
-    let mut game=build_machine(&rom,boot.as_deref(),model)?;
+    let game=build_machine(&rom,boot.as_deref(),model)?;
     let battery_path=data_path(&rom_path,"sav")?;
     if game.has_battery()&&battery_path.is_file(){
         let saved=std::fs::read(&battery_path).map_err(|error|format!("Could not read battery save: {error}"))?;
@@ -190,7 +190,7 @@ fn run()->Result<(),String>{
                         Ok(())=>send_event("EVENT|LOAD_STATE|OK"),Err(error)=>send_event(&format!("ERROR {error}")),
                     },
                     "RESET"=>match build_machine(&rom,boot.as_deref(),model){
-                        Ok(mut reset)=>{
+                        Ok(reset)=>{
                             if reset.has_battery()&&battery_path.is_file(){
                                 if let Ok(saved)=std::fs::read(&battery_path){let _=reset.load_persistent_data(&saved);}
                             }
