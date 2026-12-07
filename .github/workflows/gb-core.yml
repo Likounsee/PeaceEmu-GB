@@ -5,6 +5,8 @@ on:
     branches: ["**"]
     paths:
       - "PeaceEmu-GB/gb/**"
+      - "PeaceEmu-GB/desktop/Cargo.toml"
+      - "PeaceEmu-GB/desktop/src/gb_main.rs"
       - "Cargo.toml"
       - ".github/workflows/gb-core.yml"
   pull_request:
@@ -36,5 +38,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       - name: Run unit tests
         run: cargo test --manifest-path PeaceEmu-GB/gb/Cargo.toml --all-targets
+      - name: Compile the playable GhostEngine GB/GBC desktop host
+        run: cargo check --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gb-desktop
       - name: Measure synthetic release throughput
         run: cargo run --release --manifest-path PeaceEmu-GB/gb/Cargo.toml --example throughput
