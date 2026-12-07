@@ -28,6 +28,10 @@ pub const CONFIG: bincode::config::Configuration<
     bincode::config::Fixint,
 > = bincode::config::legacy();
 
+/// Save states contain fixed-size GBA memory and bounded peripheral state.
+/// Reject oversized input before bincode can allocate from attacker-controlled lengths.
+pub(crate) const MAX_SAVE_STATE_SIZE: usize = 16 * 1024 * 1024;
+
 pub struct GameBoyAdvance {
     pub cpu: Box<Arm7tdmiCore<SysBus>>,
     pub(crate) sysbus: Shared<SysBus>,
@@ -577,6 +581,12 @@ impl From<LegacySaveState> for SaveState {
 fn decode_save_state(
     bytes: &[u8],
 ) -> Result<Box<SaveState>, bincode::error::DecodeError> {
+    if bytes.len() > MAX_SAVE_STATE_SIZE {
+        return Err(bincode::error::DecodeError::Other(
+            "save state exceeds the maximum supported size",
+        ));
+    }
+
     macro_rules! decode_previous {
         ($previous:ty) => {
             match bincode::serde::borrow_decode_from_slice::<Box<$previous>, _>(bytes, CONFIG) {
@@ -5877,6 +5887,18 @@ mod dma_execution_tests {
         assert_eq!(gba.take_uart_transmit_byte(), Some(0x33));
     }
     #[test]
+    #[test]
+    fn oversized_save_state_is_rejected_before_deserialization() {
+        let bytes = vec![0; MAX_SAVE_STATE_SIZE + 1];
+
+        assert!(matches!(
+            decode_save_state(&bytes),
+            Err(bincode::error::DecodeError::Other(
+                "save state exceeds the maximum supported size"
+            ))
+        ));
+    }
+
     fn uart_baud_change_preserves_in_flight_deadline_and_resets_next_frame_phase() {
         let mut gba = test_gba();
         // UART mode, TX enabled, FIFO enabled, initially 9,600 baud.
