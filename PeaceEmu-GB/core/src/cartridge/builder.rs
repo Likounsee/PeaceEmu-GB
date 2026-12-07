@@ -298,6 +298,7 @@ mod backup_selection_tests {
         assert!(matches!(cartridge.backup, BackupMedia::Sram(_)));
         assert!(save_path.exists());
         assert_eq!(std::fs::metadata(&save_path).unwrap().len(), 0x8000);
+        drop(cartridge);
         std::fs::remove_file(save_path).unwrap();
     }
 
