@@ -13,7 +13,7 @@ use super::gpu::*;
 use super::interrupt::*;
 use super::iodev::*;
 use super::keypad;
-use super::sched::{EventType, Scheduler, SchedulerConnect, SharedScheduler};
+use super::sched::{EventType, GpuEvent, Scheduler, SchedulerConnect, SharedScheduler};
 use super::sound::SoundController;
 use super::sysbus::{CpuOpenBusLatch, SysBus};
 use super::timer::Timers;
