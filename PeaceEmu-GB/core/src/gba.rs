@@ -741,7 +741,11 @@ impl GameBoyAdvance {
         // This constructor has no persistent host save path. Deserialization
         // already created bounded in-memory backup storage and discarded the
         // serialized path, so restoring the snapshot cannot touch the filesystem.
-        cartridge.restore_backup_save_snapshot(decoded.backup_save_snapshot);
+        if !cartridge.restore_backup_save_snapshot(decoded.backup_save_snapshot) {
+            return Err(bincode::error::DecodeError::Other(
+                "save state cartridge backup snapshot is incompatible",
+            ));
+        }
         cartridge.set_rom_bytes(rom);
         io_devs.connect_irq(interrupts.clone());
         io_devs.connect_scheduler(scheduler.clone());
@@ -831,7 +835,11 @@ impl GameBoyAdvance {
         // Never trust the serialized path: restore through the active game's
         // already-open save handle and preserve its configured persistence target.
         cartridge.rebind_backup_persistence_from(&self.sysbus.cartridge);
-        cartridge.restore_backup_save_snapshot(decoded.backup_save_snapshot);
+        if !cartridge.restore_backup_save_snapshot(decoded.backup_save_snapshot) {
+            return Err(bincode::error::DecodeError::Other(
+                "save state cartridge backup snapshot is incompatible",
+            ));
+        }
         self.cpu.restore_state(decoded.cpu_state);
         // The serialized format does not yet carry host frame-phase bookkeeping.
         // Reset it rather than leaking timing from the state that was just replaced.
