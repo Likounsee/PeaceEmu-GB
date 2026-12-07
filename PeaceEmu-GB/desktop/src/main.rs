@@ -11,7 +11,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const DEFAULT_KEYS: [i32; 10] = [
     0x5a, // A
@@ -102,6 +102,20 @@ fn state_path(rom: &Path) -> Result<PathBuf, String> {
         .and_then(|name| name.to_str())
         .ok_or_else(|| "ROM filename is not valid UTF-8".to_owned())?;
     Ok(root.join("saves/gba").join(format!("{name}.state")))
+}
+
+fn next_frame_delay(
+    deadline: &mut Instant,
+    frame_period: Duration,
+    now: Instant,
+) -> Duration {
+    *deadline += frame_period;
+    if *deadline < now {
+        // Do not accumulate lateness or add another full frame of sleep after
+        // a slow frame. The next iteration can immediately catch up.
+        *deadline = now;
+    }
+    deadline.saturating_duration_since(now)
 }
 
 fn silent_audio() -> DynAudioInterface {
@@ -277,6 +291,7 @@ fn run() -> Result<(), String> {
     let mut turbo_mute_audio = false;
     let mut fullscreen_toggle_requested = false;
     let mut frame_due = Duration::from_secs_f64(1.0 / 59.7275);
+    let mut next_frame_deadline = Instant::now();
 
     send_event("EVENT|STATE|RUNNING");
     DesktopHost::run_with_host_events_control(
@@ -310,6 +325,7 @@ fn run() -> Result<(), String> {
                     }
                     "RESUME" => {
                         paused = false;
+                        next_frame_deadline = Instant::now();
                         send_event("EVENT|STATE|RUNNING");
                     }
                     "QUIT" => {
@@ -323,12 +339,14 @@ fn run() -> Result<(), String> {
                         turbo_enabled = !turbo_enabled;
                         let speed = if turbo_enabled { turbo_speed } else { 1.0 };
                         frame_due = Duration::from_secs_f64(1.0 / (59.7275 * f64::from(speed)));
+                        next_frame_deadline = Instant::now();
                     }
                     "TURBO_SPEED" => {
                         if let Some(value) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
                             turbo_speed = value.clamp(0.5, 4.0);
                             let speed = if turbo_enabled { turbo_speed } else { 1.0 };
                             frame_due = Duration::from_secs_f64(1.0 / (59.7275 * f64::from(speed)));
+                            next_frame_deadline = Instant::now();
                         }
                     }
                     "KEYS" => {
@@ -397,7 +415,9 @@ fn run() -> Result<(), String> {
             } else if paused {
                 HostRunControl::RedrawAfter(Duration::from_millis(25))
             } else {
-                HostRunControl::RedrawAfter(frame_due)
+                let now = Instant::now();
+                let delay = next_frame_delay(&mut next_frame_deadline, frame_due, now);
+                HostRunControl::RedrawAfter(delay)
             }
         },
     )
@@ -409,7 +429,45 @@ fn run() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{key_from_vk, parse_key_codes, DEFAULT_KEYS};
+    use super::{key_from_vk, next_frame_delay, parse_key_codes, DEFAULT_KEYS};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn frame_deadline_subtracts_work_time_instead_of_waiting_a_full_period() {
+        let start = Instant::now();
+        let mut deadline = start;
+
+        let delay = next_frame_delay(
+            &mut deadline,
+            Duration::from_millis(16),
+            start + Duration::from_millis(5),
+        );
+
+        assert_eq!(deadline, start + Duration::from_millis(16));
+        assert_eq!(delay, Duration::from_millis(11));
+    }
+
+    #[test]
+    fn late_frame_does_not_accumulate_scheduler_drift() {
+        let start = Instant::now();
+        let mut deadline = start;
+
+        let delay = next_frame_delay(
+            &mut deadline,
+            Duration::from_millis(16),
+            start + Duration::from_millis(20),
+        );
+
+        assert_eq!(deadline, start + Duration::from_millis(20));
+        assert_eq!(delay, Duration::ZERO);
+
+        let next_delay = next_frame_delay(
+            &mut deadline,
+            Duration::from_millis(16),
+            start + Duration::from_millis(21),
+        );
+        assert_eq!(next_delay, Duration::from_millis(15));
+    }
 
     #[test]
     fn default_key_mapping_matches_physical_key_identities() {
