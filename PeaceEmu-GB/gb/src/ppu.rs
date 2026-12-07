@@ -60,8 +60,6 @@ impl Ppu {
                 continue;
             }
             if self.dot==0 && self.line<144 {self.transfer_end=self.calculate_transfer_end(bus,lcdc);}
-            // On DMG/CGB the LY readback wraps to zero shortly after line 153 begins.
-            if self.line==153 && self.dot==4 {bus.ppu_set_ly(0);}
             let next_mode=if self.line>=144 {PpuMode::VBlank}
                 else if self.dot<80 {PpuMode::OamSearch}
                 else if self.dot<self.transfer_end {PpuMode::Transfer}
@@ -73,6 +71,8 @@ impl Ppu {
             self.mode=next_mode;
             self.update_stat(bus);
             self.dot+=1;
+            // LY reads as zero from dot 4 of line 153 until the frame wraps.
+            if self.line==153 && self.dot==4 {bus.ppu_set_ly(0);}
             if self.dot>=456 {
                 self.dot=0;
                 self.line=self.line.wrapping_add(1);
