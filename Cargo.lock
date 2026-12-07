@@ -1776,9 +1776,18 @@ name = "peaceemu-gba-desktop"
 version = "0.1.1"
 dependencies = [
  "ghostengine",
+ "peaceemu-gb-core",
  "rustboyadvance-core",
  "rustboyadvance-utils",
  "sdl2",
+]
+
+[[package]]
+name = "peaceemu-gb-core"
+version = "0.1.0"
+dependencies = [
+ "bincode",
+ "serde",
 ]
 
 [[package]]
