@@ -122,11 +122,24 @@ fn rom_fingerprint(rom: &Path) -> Result<u64, String> {
     Ok(hash)
 }
 
+const MAX_STATE_FILE_COMPONENT_BYTES: usize = 255;
+const STATE_FILE_SUFFIX_BYTES: usize = 1 + 16 + ".state".len();
+
+fn truncate_file_component(name: &str, max_bytes: usize) -> &str {
+    let mut end = name.len().min(max_bytes);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    &name[..end]
+}
+
 fn state_path_in(root: &Path, rom: &Path, fingerprint: u64) -> Result<PathBuf, String> {
     let name = rom
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| "ROM filename is not valid UTF-8".to_owned())?;
+    let max_name_bytes = MAX_STATE_FILE_COMPONENT_BYTES.saturating_sub(STATE_FILE_SUFFIX_BYTES);
+    let name = truncate_file_component(name, max_name_bytes);
     Ok(root
         .join("saves/gba")
         .join(format!("{name}-{fingerprint:016x}.state")))
@@ -582,6 +595,20 @@ mod tests {
         assert!(first.ends_with("game.gba-0000000000001111.state"));
         assert!(second.ends_with("game.gba-0000000000002222.state"));
         assert!(legacy.ends_with("game.gba.state"));
+    }
+
+    #[test]
+    fn long_utf8_rom_names_produce_valid_bounded_save_state_components() {
+        let root = PathBuf::from("test-save-root");
+        let long_name = format!("{}é.gba", "r".repeat(240));
+        let rom = PathBuf::from("games").join(long_name);
+
+        let path = state_path_in(&root, &rom, 0x1234).unwrap();
+        let component = path.file_name().unwrap().to_str().unwrap();
+
+        assert!(component.len() <= 255);
+        assert!(component.ends_with("-0000000000001234.state"));
+        assert!(component.is_char_boundary(component.len()));
     }
 
     #[test]
