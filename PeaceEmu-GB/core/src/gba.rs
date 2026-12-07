@@ -3545,7 +3545,7 @@ mod dma_execution_tests {
         GameBoyAdvance::new(vec![0; 0x4000].into_boxed_slice(), cartridge, NullAudio::new())
     }
 
-    fn run_dma3(
+    fn start_dma3(
         gba: &mut GameBoyAdvance,
         source: u32,
         destination: u32,
@@ -3562,10 +3562,23 @@ mod dma_execution_tests {
         gba.scheduler.update(3);
         assert!(!gba.handle_events());
         assert!(gba.io_devs.dmac.is_active());
+    }
 
-        for _ in 0..count {
+    fn finish_dma3(gba: &mut GameBoyAdvance, units: u16) {
+        for _ in 0..units {
             gba.single_step();
         }
+    }
+
+    fn run_dma3(
+        gba: &mut GameBoyAdvance,
+        source: u32,
+        destination: u32,
+        count: u16,
+        control: u16,
+    ) {
+        start_dma3(gba, source, destination, count, control);
+        finish_dma3(gba, count);
         assert!(!gba.io_devs.dmac.is_active());
     }
 
