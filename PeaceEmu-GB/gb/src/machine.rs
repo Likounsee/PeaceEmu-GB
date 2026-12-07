@@ -226,6 +226,12 @@ mod tests {
         let mut gb=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
         gb.cpu_mut().a=0x5A;gb.bus_mut().write(0xC123,0xA7);
         gb.step().unwrap();
+        assert!(gb.cpu.is_valid(),"invalid CPU snapshot");
+        assert!(gb.bus.is_valid(),"invalid bus snapshot");
+        assert!(gb.ppu.is_valid(),"invalid PPU snapshot");
+        assert_eq!(gb.bus.read(0xFF44),if gb.ppu.line()==153&&gb.ppu.dot()>=4{0}else{gb.ppu.line()},"LY mismatch");
+        assert_eq!(gb.bus.read(0xFF41)&3,gb.ppu.mode() as u8,"STAT mode mismatch");
+        assert_eq!(gb.ppu.lcd_enabled(),gb.bus.read(0xFF40)&0x80!=0,"LCD power mismatch");
         let expected_pc=gb.cpu().pc;let expected_dot=gb.ppu().dot();
         let state=gb.save_state().unwrap();
         gb.cpu_mut().a=0x11;gb.bus_mut().write(0xC123,0x22);
