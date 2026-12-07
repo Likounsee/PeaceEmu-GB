@@ -99,6 +99,7 @@ impl GameBoy {
     }
     /// Serialize the complete machine, including CPU, devices, memory and cartridge state.
     pub fn save_state(&self)->Result<Vec<u8>,SaveStateError> {
+        if !self.cpu.is_valid()||!self.bus.is_valid()||!self.ppu.is_valid(){return Err(SaveStateError::InvalidHeader);}
         let payload=bincode::serde::encode_to_vec(self,bincode::config::standard().with_limit::<67108864>())
             .map_err(|error|SaveStateError::Codec(error.to_string()))?;
         if payload.len()>MAX_SAVE_STATE_BYTES{return Err(SaveStateError::TooLarge);}
@@ -195,6 +196,11 @@ mod tests {
         let state=source.save_state().unwrap();
         let mut target=GameBoy::from_rom(rom(false),ModelSelection::Cgb).unwrap();
         assert_eq!(target.load_state(&state),Err(SaveStateError::WrongHardwareMode));
+    }
+    #[test] fn save_state_refuses_an_invalid_live_cpu_state() {
+        let mut gb=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
+        gb.cpu_mut().f|=1;
+        assert_eq!(gb.save_state(),Err(SaveStateError::InvalidHeader));
     }
     #[test] fn save_states_reject_other_roms_truncation_and_bad_versions() {
         let mut source=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
