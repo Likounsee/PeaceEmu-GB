@@ -64,7 +64,7 @@ The host owns input polling, frame pacing and audio-device scheduling. The core 
 - `from_rom()` starts from a post-boot state; `from_rom_with_boot_rom()` maps a supplied DMG/CGB boot ROM and unmaps it through FF50.
 - Use `has_battery()` to decide whether to persist data automatically.
 - Use `rumble_enabled()` to forward MBC5 rumble state to the host.
-- Two machines can exchange an externally-clocked serial byte by configuring both serial ports for external clock and calling `clock_link_edge(&mut peer)` for each cable edge.
+- Two machines can exchange an externally-clocked serial byte by configuring both serial ports for external clock and calling `clock_link_edge(&mut peer)` for each cable edge. `take_serial_output_byte()` retrieves the last completed outgoing byte from the internal-clock serial port, enabling serial-driven diagnostics and test ROMs.
 
 Battery images use a versioned format. Current images include a ROM fingerprint so a save from a different game with the same mapper and RAM size is rejected; legacy version-1 images remain importable.
 
@@ -87,6 +87,16 @@ cargo run --release --manifest-path PeaceEmu-GB/gb/Cargo.toml --example mooneye_
 ```
 
 The runner searches subdirectories recursively and uses the Mooneye success signature in CPU registers B/C/D/E/H/L (3/5/8/13/21/34). The default budget is 10 million instructions per ROM. Boot-ROM tests requiring a real Nintendo boot ROM must be run separately with a boot-ROM-capable test harness; a timeout is reported as a failure, never as a pass.
+
+## Blargg serial-output test runner
+
+For Blargg-style test ROMs that print `Passed` or `Failed` over the Game Boy serial port, use:
+
+```sh
+cargo run --release --manifest-path PeaceEmu-GB/gb/Cargo.toml --example blargg_suite -- <rom-directory> [instruction-budget]
+```
+
+The runner recursively scans the supplied directory, captures transmitted serial bytes, and reports PASS, FAIL or TIMEOUT per ROM. Its default budget is 10 million CPU instructions. It does not download or redistribute test ROMs; provide a legally obtained test set. This runner complements, rather than replaces, the Mooneye register-signature runner.
 
 ## Current limitations
 

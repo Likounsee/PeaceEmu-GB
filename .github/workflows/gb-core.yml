@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: gb-core-${{ github.ref }}
+  group: gb-core-${{ github.workflow }}-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
