@@ -275,6 +275,48 @@ mod tests {
     }
 
     #[test]
+    fn deserialization_never_opens_or_modifies_the_serialized_path() {
+        let path = test_save_path();
+        let original = [0x5a; 8];
+        fs::write(&path, original).unwrap();
+
+        // Simulate a crafted save-state whose BackupFile path targets an
+        // unrelated user file. The serialized path must be consumed but ignored.
+        let encoded_state = BackupFile {
+            size: 16,
+            path: Some(path.clone()),
+            file: None,
+            buffer: vec![0x42; 16],
+        };
+        let config = bincode::config::standard();
+        let bytes = bincode::serde::encode_to_vec(&encoded_state, config).unwrap();
+        let (decoded, consumed): (BackupFile, usize) =
+            bincode::serde::decode_from_slice(&bytes, config).unwrap();
+
+        assert_eq!(consumed, bytes.len());
+        assert!(decoded.path.is_none());
+        assert!(decoded.file.is_none());
+        assert_eq!(decoded.bytes(), &[0xff; 16]);
+        assert_eq!(fs::read(&path).unwrap(), original);
+
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn decoded_save_memory_rebinds_only_to_the_active_cartridge_file() {
+        let path = test_save_path();
+        let active = BackupFile::new(16, Some(path.clone()));
+        let mut decoded = BackupFile::new(16, None);
+
+        decoded.rebind_persistence_from(&active);
+        assert_eq!(decoded.path.as_ref(), Some(&path));
+        assert!(decoded.restore_snapshot(&[0xa5; 16]));
+        assert_eq!(fs::read(&path).unwrap(), &[0xa5; 16]);
+
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn in_memory_save_does_not_create_a_file() {
         let mut save = BackupFile::new(16, None);
         save.write(3, 0x42);
