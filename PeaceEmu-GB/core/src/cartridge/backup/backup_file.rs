@@ -168,6 +168,13 @@ impl BackupFile {
         }
     }
 
+    /// Remove host filesystem ownership from a save-state copy while retaining
+    /// the in-memory backup bytes.
+    pub(crate) fn detach_persistence(&mut self) {
+        self.path = None;
+        self.file = None;
+    }
+
     /// Reset a decoded backup to bounded in-memory storage with known geometry.
     /// Used by the constructor that restores a save-state without a host save path.
     pub(crate) fn reset_in_memory(&mut self, size: usize) {
