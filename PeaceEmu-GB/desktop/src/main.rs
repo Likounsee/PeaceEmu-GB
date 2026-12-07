@@ -541,8 +541,7 @@ fn run() -> Result<(), String> {
                     "KEYS" => {
                         if let Some(value) = parts.next() {
                             if let Some(codes) = parse_key_codes(value) {
-                                key_codes = codes;
-                                mapped_keys = key_codes.map(key_from_vk);
+                                mapped_keys = codes.map(key_from_vk);
                             }
                         }
                     }
@@ -615,7 +614,7 @@ fn run() -> Result<(), String> {
 mod tests {
     use super::{
         key_from_vk, legacy_state_path_in, load_state_bytes, next_frame_delay, parse_key_codes,
-        rom_fingerprint, state_path_in, write_state_atomically, DEFAULT_KEYS,
+        rom_fingerprint, state_path_in, write_state_atomically, DEFAULT_KEYS, MAX_SAVE_STATE_BYTES,
     };
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
