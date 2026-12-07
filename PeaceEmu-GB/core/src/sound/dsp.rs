@@ -506,4 +506,105 @@ mod tests {
         assert_eq!(resampler.last_in_sample, [0.5, -0.5]);
         assert_eq!(output, vec![[0.0, 0.0]]);
     }
+
+    fn render_constant(
+        input_rate: f32,
+        output_rate: f32,
+        sample: StereoSample<f32>,
+        input_count: usize,
+    ) -> Vec<StereoSample<f32>> {
+        let mut resampler = CosineResampler::new(input_rate, output_rate);
+        let mut output = Vec::new();
+        for _ in 0..input_count {
+            resampler.feed(&sample, &mut output);
+        }
+        output
+    }
+
+    #[test]
+    fn constant_signal_keeps_unity_dc_gain_across_supported_rate_ratios() {
+        for (input_rate, output_rate) in [
+            (32_768.0, 44_100.0),
+            (44_100.0, 22_050.0),
+            (22_050.0, 48_000.0),
+            (384_000.0, 8_000.0),
+            (8_000.0, 384_000.0),
+        ] {
+            let output = render_constant(input_rate, output_rate, [0.25, -0.5], 8_192);
+            assert!(output.len() > 64, "insufficient output for {input_rate}->{output_rate}");
+
+            // The causal FIR has a finite startup transient. After it has
+            // filled, every fractional phase must preserve a constant signal.
+            let steady = &output[64..];
+            let left_mean = steady.iter().map(|sample| f64::from(sample[0])).sum::<f64>()
+                / steady.len() as f64;
+            let right_mean = steady.iter().map(|sample| f64::from(sample[1])).sum::<f64>()
+                / steady.len() as f64;
+            assert!(
+                (left_mean - 0.25).abs() < 0.002,
+                "left DC gain drifted for {input_rate}->{output_rate}: {left_mean}",
+            );
+            assert!(
+                (right_mean + 0.5).abs() < 0.002,
+                "right DC gain drifted for {input_rate}->{output_rate}: {right_mean}",
+            );
+        }
+    }
+
+    #[test]
+    fn stereo_channels_are_filtered_independently_without_crosstalk() {
+        for (input_rate, output_rate) in [
+            (32_768.0, 44_100.0),
+            (44_100.0, 22_050.0),
+            (8_000.0, 384_000.0),
+        ] {
+            let left_only = render_constant(input_rate, output_rate, [0.5, 0.0], 512);
+            assert!(left_only.iter().any(|sample| sample[0].abs() > 0.1));
+            assert!(
+                left_only.iter().all(|sample| sample[1] == 0.0),
+                "right channel received left-channel energy for {input_rate}->{output_rate}",
+            );
+
+            let right_only = render_constant(input_rate, output_rate, [0.0, -0.5], 512);
+            assert!(right_only.iter().any(|sample| sample[1].abs() > 0.1));
+            assert!(
+                right_only.iter().all(|sample| sample[0] == 0.0),
+                "left channel received right-channel energy for {input_rate}->{output_rate}",
+            );
+        }
+    }
+
+    #[test]
+    fn changing_sample_rates_rebuilds_coefficients_without_discarding_fir_history() {
+        let mut resampler = CosineResampler::new(32_768.0, 44_100.0);
+        let mut output = Vec::new();
+
+        for _ in 0..128 {
+            resampler.feed(&[0.25, -0.25], &mut output);
+        }
+        assert!(resampler.history_initialized);
+        let history_before = resampler.history.clone();
+        let cursor_before = resampler.history_cursor;
+
+        assert!(resampler.set_output_rate(48_000.0));
+        assert_eq!(resampler.phase, 0.0);
+        assert_eq!(resampler.history, history_before);
+        assert_eq!(resampler.history_cursor, cursor_before);
+        assert_eq!(resampler.filter_out_freq, 48_000.0);
+        assert_eq!(resampler.filter_table.len(), FILTER_PHASES + 1);
+
+        assert!(resampler.set_input_rate(65_536.0));
+        assert_eq!(resampler.phase, 0.0);
+        assert_eq!(resampler.history, history_before);
+        assert_eq!(resampler.history_cursor, cursor_before);
+        assert_eq!(resampler.filter_in_freq, 65_536.0);
+
+        output.clear();
+        for _ in 0..128 {
+            resampler.feed(&[0.25, -0.25], &mut output);
+        }
+        assert!(!output.is_empty());
+        assert!(output.iter().all(|sample| sample[0].is_finite() && sample[1].is_finite()));
+    }
+
 }
