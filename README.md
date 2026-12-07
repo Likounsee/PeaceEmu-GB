@@ -83,7 +83,7 @@ GitHub Actions runs these checks automatically.
 
 ## GhostEngine integration
 
-GhostEngine is the intended production frontend. The GBA backend and the separate GB/GBC core both expose machine execution, input, video, audio and persistence APIs. The GB/GBC host also exposes an initial GBA legacy-compatibility profile; the GBA BIOS startup sequence and unified module-manager registration remain follow-up integration work. The standalone `peaceemu-gb-desktop` binary remains available for development and direct DMG/CGB selection. The published GBA module executable also includes this host, so the existing PeaceEmu module manager can launch GB/GBC ROMs without installing a second module.
+GhostEngine is the intended production frontend. The GBA backend and the separate GB/GBC core both expose machine execution, input, video, audio and persistence APIs. The installable `peaceemu-gba-desktop` executable dispatches by ROM extension, so the existing PeaceEmu module manager can launch GBA, GB and GBC games through one installation. GB/GBC launches default to the GBA legacy hardware profile and start directly at the cartridge entry point; executing the GBA BIOS startup/handoff and reproducing its title-specific palette selection remain follow-up accuracy work. The standalone `peaceemu-gb-desktop` binary remains available for development and direct DMG/CGB selection.
 
 ## Licensing
 
