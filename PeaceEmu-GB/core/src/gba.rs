@@ -1511,6 +1511,63 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn in_flight_dma_unit_finishes_before_new_higher_priority_request() {
+        let mut gba = test_gba();
+        let source0 = 0x0200_0000;
+        let destination0 = 0x0200_0010;
+        let source1 = 0x0200_0020;
+        let destination1 = 0x0200_0030;
+        gba.sysbus.store_16(source0, 0x1357, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(source1, 0x2468, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(destination0, 0, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(destination1, 0, MemoryAccess::NonSeq);
+
+        // Configure one immediate halfword on DMA0 and DMA1. DMA1's activation
+        // is delayed until the DMA0 source read has begun.
+        for (channel, source, destination) in [
+            (0, source0, destination0),
+            (1, source1, destination1),
+        ] {
+            gba.io_devs.dmac.write_16(channel, 0, source as u16, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(channel, 2, (source >> 16) as u16, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(channel, 4, destination as u16, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(channel, 6, (destination >> 16) as u16, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(channel, 8, 1, &mut gba.scheduler);
+            gba.io_devs.dmac.write_16(channel, 10, 1 << 15, &mut gba.scheduler);
+            gba.scheduler.cancel_pending(EventType::DmaActivateChannel(channel));
+        }
+
+        gba.io_devs.dmac.activate_channel(0);
+        let activation_time = gba.scheduler.timestamp().saturating_add(2);
+        gba.scheduler.schedule_at(EventType::DmaActivateChannel(1), activation_time);
+
+        // DMA0's EWRAM source read takes three cycles, so DMA1 becomes pending
+        // between DMA0's source and destination bus transactions.
+        gba.single_step();
+
+        assert_eq!(
+            gba.sysbus.load_16(destination0, MemoryAccess::NonSeq),
+            0x1357,
+            "the already-started DMA0 unit must commit its destination first",
+        );
+        assert_eq!(
+            gba.sysbus.load_16(destination1, MemoryAccess::NonSeq),
+            0,
+            "the newly activated DMA1 request must not preempt the in-flight unit",
+        );
+        assert!(!gba.io_devs.dmac.is_channel_pending(0));
+        assert!(gba.io_devs.dmac.is_channel_pending(1));
+
+        gba.single_step();
+        assert_eq!(
+            gba.sysbus.load_16(destination1, MemoryAccess::NonSeq),
+            0x2468,
+            "DMA1 should run on the next bus unit",
+        );
+        assert!(!gba.io_devs.dmac.is_active());
+    }
+
+    #[test]
     fn invalid_restored_dma_and_timer_event_indices_are_discarded() {
         let mut gba = test_gba();
         let pending_before = gba.scheduler.num_pending_events();
