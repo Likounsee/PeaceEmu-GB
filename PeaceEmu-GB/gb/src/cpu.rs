@@ -62,7 +62,13 @@ impl Sm83 {
     pub fn new_for_mode(mode: crate::HardwareMode) -> Self {
         match mode {
             crate::HardwareMode::Dmg | crate::HardwareMode::CgbCompatibility => Self::new(),
-            crate::HardwareMode::Cgb => Self { a:0x11, f:0x80, b:0, c:0, d:0xFF, e:0x56, h:0, l:0x0D, sp:0xFFFE, pc:0x0100, ime:false, ime_delay:0, halted:false, stopped:false, halt_bug:false, instructions:0 },
+            crate::HardwareMode::Cgb
+            | crate::HardwareMode::GbaCompatibilityDmg
+            | crate::HardwareMode::GbaCompatibilityCgb => Self {
+                a:0x11, f:0x80, b:0, c:0, d:0xFF, e:0x56, h:0, l:0x0D,
+                sp:0xFFFE, pc:0x0100, ime:false, ime_delay:0, halted:false,
+                stopped:false, halt_bug:false, instructions:0
+            },
         }
     }
 
