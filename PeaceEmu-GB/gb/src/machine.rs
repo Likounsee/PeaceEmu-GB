@@ -122,7 +122,7 @@ impl GameBoy {
             .map_err(|error|SaveStateError::Codec(error.to_string()))?;
         if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
         if restored.mode!=self.mode{return Err(SaveStateError::WrongHardwareMode);}
-        if restored.bus.mode()!=restored.mode||!restored.bus.is_valid()||!restored.ppu.is_valid()||restored.cpu.f&0x0F!=0{return Err(SaveStateError::InvalidHeader);}
+        if restored.bus.mode()!=restored.mode||!restored.bus.is_valid()||!restored.ppu.is_valid()||!restored.cpu.is_valid(){return Err(SaveStateError::InvalidHeader);}
         if restored.bus.cartridge().rom_fingerprint()!=self.bus.cartridge().rom_fingerprint(){return Err(SaveStateError::WrongRom);}
         *self=restored;
         Ok(())
