@@ -1,0 +1,406 @@
+//! Coordinated GB/CGB machine: SM83, memory bus, timer, cartridge RTC and PPU.
+use serde::{Deserialize, Serialize};
+use crate::{Cartridge, CartridgeError, CpuFault, HardwareMode, JoypadButton, MemoryBus, ModelSelection, Ppu, Sm83};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StepOutcome {
+    /// SM83 machine cycles (one machine cycle is four CPU T-cycles).
+    pub machine_cycles:u8,
+    /// True when the PPU entered VBlank and completed a visible frame.
+    pub frame_ready:bool,
+}
+
+/// Errors while encoding or restoring a complete emulator save state.
+#[derive(Debug,Clone,PartialEq,Eq)]
+pub enum SaveStateError { InvalidHeader, UnsupportedVersion(u16), TooLarge, Codec(String), WrongRom, WrongHardwareMode }
+impl core::fmt::Display for SaveStateError {
+    fn fmt(&self,f:&mut core::fmt::Formatter<'_>)->core::fmt::Result {
+        match self {
+            Self::InvalidHeader=>write!(f,"invalid Game Boy save-state header or length"),
+            Self::UnsupportedVersion(v)=>write!(f,"unsupported Game Boy save-state version {v}"),
+            Self::TooLarge=>write!(f,"Game Boy save state exceeds the size limit"),
+            Self::Codec(message)=>write!(f,"save-state codec error: {message}"),
+            Self::WrongRom=>write!(f,"save state belongs to a different ROM"),
+            Self::WrongHardwareMode=>write!(f,"save state belongs to a different hardware mode"),
+        }
+    }
+}
+impl std::error::Error for SaveStateError {}
+
+const SAVE_STATE_MAGIC:&[u8;8]=b"PGGBSTAT";
+const SAVE_STATE_VERSION:u16=1;
+const MAX_SAVE_STATE_BYTES:usize=64*1024*1024;
+
+/// One shared machine implementation for original DMG and CGB hardware.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameBoy {
+    mode:HardwareMode,
+    cpu:Sm83,
+    bus:MemoryBus,
+    ppu:Ppu,
+}
+impl GameBoy {
+    pub fn from_rom(rom:Vec<u8>,selection:ModelSelection)->Result<Self,CartridgeError> {
+        let cartridge=Cartridge::from_bytes(rom)?;
+        Self::from_cartridge(cartridge,selection)
+    }
+    /// Construct a machine with a user-supplied DMG/CGB boot ROM.
+    pub fn from_rom_with_boot_rom(rom:Vec<u8>,selection:ModelSelection,boot_rom:Vec<u8>)->Result<Self,CartridgeError> {
+        let cartridge=Cartridge::from_bytes(rom)?;
+        if selection == ModelSelection::GbaCompatibility {
+            return Err(CartridgeError::GbaCompatibilityBootRomUnsupported);
+        }
+        let mut machine=Self::from_cartridge(cartridge,selection)?;
+        machine.bus.set_boot_rom(boot_rom)?;
+        machine.ppu.reset_for_boot();
+        machine.cpu=Sm83::with_boot_rom();
+        Ok(machine)
+    }
+    pub fn from_cartridge(cartridge:Cartridge,selection:ModelSelection)->Result<Self,CartridgeError> {
+        if selection==ModelSelection::Dmg && cartridge.header.cgb_flag==0xC0 {
+            return Err(CartridgeError::CgbHardwareRequired);
+        }
+        let mode=selection.resolve(cartridge.header.cgb_flag);
+        Ok(Self { mode,cpu:Sm83::new_for_mode(mode),bus:MemoryBus::new(mode,cartridge),ppu:Ppu::new() })
+    }
+    #[inline] pub fn mode(&self)->HardwareMode {self.mode}
+    #[inline] pub fn is_gba_compatibility(&self)->bool {self.mode.is_gba_compatibility()}
+    /// Logical host surface size for the selected console display.
+    /// The framebuffer itself remains 160×144; GBA legacy mode centers it
+    /// using GBA_LEGACY_VIEWPORT_X/Y inside the returned 240×160 surface.
+    #[inline] pub fn display_dimensions(&self)->(usize,usize) {
+        if self.is_gba_compatibility() {(240,160)} else {(crate::SCREEN_WIDTH,crate::SCREEN_HEIGHT)}
+    }
+    #[inline] pub fn cpu(&self)->&Sm83 {&self.cpu}
+    #[inline] pub fn cpu_mut(&mut self)->&mut Sm83 {&mut self.cpu}
+    #[inline] pub fn bus(&self)->&MemoryBus {&self.bus}
+    #[inline] pub fn bus_mut(&mut self)->&mut MemoryBus {&mut self.bus}
+    #[inline] pub fn ppu(&self)->&Ppu {&self.ppu}
+    #[inline] pub fn framebuffer(&self)->&[u32] {self.ppu.framebuffer()}
+
+    /// Execute one CPU instruction and advance all currently implemented devices.
+    pub fn step(&mut self)->Result<StepOutcome,CpuFault> {
+        let was_double_speed=self.bus.double_speed();
+        let machine_cycles=self.cpu.step(&mut self.bus)?;
+        let t_cycles=u32::from(machine_cycles)*4;
+        let dots=if self.cpu.is_stopped() {0}else if was_double_speed {t_cycles/2}else{t_cycles};
+        let frame_ready=self.ppu.tick(&mut self.bus,dots);
+        self.bus.tick_apu(dots);
+        self.bus.cartridge_mut().advance_cycles(u64::from(dots));
+        Ok(StepOutcome {machine_cycles,frame_ready})
+    }
+
+    /// Advance a bounded number of LCD master-clock dots, preserving frame pacing
+    /// across CGB speed switches and while the LCD is disabled.
+    pub fn run_for_master_dots(&mut self,dot_budget:u32)->Result<bool,CpuFault>{
+        let mut elapsed=0u32;
+        while elapsed<dot_budget{
+            let was_double_speed=self.bus.double_speed();
+            let outcome=self.step()?;
+            if outcome.frame_ready{return Ok(true);}
+            if outcome.machine_cycles==0{return Ok(false);}
+            let dots_per_machine_cycle=if was_double_speed{2}else{4};
+            elapsed+=u32::from(outcome.machine_cycles)*dots_per_machine_cycle;
+        }
+        Ok(false)
+    }
+
+    /// Advance a bounded number of CPU machine cycles, returning true on a VBlank edge.
+    ///
+    /// Unlike `run_until_frame`, this keeps games with LCD disabled progressing at
+    /// the correct emulated rate. The budget is in SM83 machine cycles and scales
+    /// with CGB double speed at the host layer.
+    pub fn run_for_machine_cycles(&mut self,cycle_budget:u32)->Result<bool,CpuFault>{
+        let mut elapsed=0u32;
+        while elapsed<cycle_budget{
+            let outcome=self.step()?;
+            if outcome.frame_ready{return Ok(true);}
+            if outcome.machine_cycles==0{return Ok(false);}
+            elapsed+=u32::from(outcome.machine_cycles);
+        }
+        Ok(false)
+    }
+
+    /// Run until VBlank or until the instruction budget is exhausted.
+    /// Returns false if LCD is disabled or the game does not reach a frame in time.
+    pub fn run_until_frame(&mut self,instruction_budget:u64)->Result<bool,CpuFault> {
+        for _ in 0..instruction_budget {
+            if self.step()?.frame_ready {return Ok(true);}
+        }
+        Ok(false)
+    }
+
+    pub fn wake(&mut self) {self.cpu.wake();}
+    pub fn set_button(&mut self,button:JoypadButton,pressed:bool) {self.bus.set_button(button,pressed);if pressed&&self.cpu.is_stopped(){self.cpu.wake_from_stop();}}
+    pub fn serial_external_clock(&mut self,incoming_bit:u8) {self.bus.serial_external_clock(incoming_bit);}
+    #[inline] pub fn serial_output_bit(&self)->u8 {self.bus.serial().output_bit()}
+    /// Retrieve a byte that has just completed transmission on the serial port.
+    pub fn take_serial_output_byte(&mut self)->Option<u8> {self.bus.take_serial_output_byte()}
+    /// Clock one externally-driven link-cable edge between two machines.
+    pub fn clock_link_edge(&mut self,peer:&mut Self) {
+        let outgoing_self=self.serial_output_bit();let outgoing_peer=peer.serial_output_bit();
+        self.serial_external_clock(outgoing_peer);peer.serial_external_clock(outgoing_self);
+    }
+    fn is_valid(&self)->bool{
+        let visible_ly=if self.ppu.line()==153&&self.ppu.dot()>=4{0}else{self.ppu.line()};
+        self.bus.mode()==self.mode&&self.bus.is_valid()&&self.ppu.is_valid()&&self.cpu.is_valid()
+            &&self.bus.read(0xFF44)==visible_ly&&self.bus.read(0xFF41)&3==self.ppu.mode() as u8
+            &&self.ppu.lcd_enabled()==(self.bus.read(0xFF40)&0x80!=0)
+    }
+
+    /// Serialize the complete machine, including CPU, devices, memory and cartridge state.
+    pub fn save_state(&self)->Result<Vec<u8>,SaveStateError> {
+        if !self.is_valid(){return Err(SaveStateError::InvalidHeader);}
+        let payload=bincode::serde::encode_to_vec(self,bincode::config::standard().with_limit::<67108864>())
+            .map_err(|error|SaveStateError::Codec(error.to_string()))?;
+        if payload.len()>MAX_SAVE_STATE_BYTES{return Err(SaveStateError::TooLarge);}
+        let mut output=Vec::with_capacity(18+payload.len());
+        output.extend_from_slice(SAVE_STATE_MAGIC);
+        output.extend_from_slice(&SAVE_STATE_VERSION.to_le_bytes());
+        output.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        output.extend_from_slice(&payload);
+        Ok(output)
+    }
+    /// Restore a complete machine state, rejecting a different ROM or hardware mode.
+    pub fn load_state(&mut self,data:&[u8])->Result<(),SaveStateError> {
+        if data.len()<18||&data[..8]!=SAVE_STATE_MAGIC{return Err(SaveStateError::InvalidHeader);}
+        let version=u16::from_le_bytes([data[8],data[9]]);
+        if version!=SAVE_STATE_VERSION{return Err(SaveStateError::UnsupportedVersion(version));}
+        let payload_len_u64=u64::from_le_bytes(data[10..18].try_into().map_err(|_|SaveStateError::InvalidHeader)?);
+        if payload_len_u64>MAX_SAVE_STATE_BYTES as u64{return Err(SaveStateError::TooLarge);}
+        let payload_len=payload_len_u64 as usize;
+        if data.len()!=18+payload_len{return Err(SaveStateError::InvalidHeader);}
+        let (restored,consumed)=bincode::serde::decode_from_slice::<Self,_>(&data[18..],bincode::config::standard().with_limit::<67108864>())
+            .map_err(|error|SaveStateError::Codec(error.to_string()))?;
+        if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
+        if restored.mode!=self.mode{return Err(SaveStateError::WrongHardwareMode);}
+        if !restored.is_valid(){return Err(SaveStateError::InvalidHeader);}
+        if restored.bus.cartridge().rom_fingerprint()!=self.bus.cartridge().rom_fingerprint(){return Err(SaveStateError::WrongRom);}
+        *self=restored;
+        Ok(())
+    }
+
+    pub fn save_persistent_data(&self)->Vec<u8> {self.bus.cartridge().save_persistent_data()}
+    pub fn load_persistent_data(&mut self,data:&[u8])->Result<(),CartridgeError> {self.bus.cartridge_mut().load_persistent_data(data)}
+    /// Stable cartridge identity for per-ROM host save-file naming.
+    pub fn rom_fingerprint(&self)->u64 {self.bus.cartridge().rom_fingerprint()}
+    pub fn has_battery(&self)->bool {self.bus.cartridge().has_battery()}
+    pub fn rumble_enabled(&self)->bool {self.bus.cartridge().rumble_enabled()}
+    pub fn drain_audio_samples(&mut self,output:&mut [[i16;2]])->usize {self.bus.drain_audio_samples(output)}
+    pub fn request_interrupt(&mut self,bit:u8) {self.bus.request_interrupt(bit);}
+    pub fn double_speed(&self)->bool {self.bus.double_speed()}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn rom(cgb:bool)->Vec<u8> {
+        let mut bytes=vec![0;0x8000];
+        bytes[0x143]=if cgb{0x80}else{0};
+        bytes[0x147]=0;bytes[0x148]=0;bytes[0x149]=0;
+        bytes[0x100..0x104].copy_from_slice(&[0x00,0xC3,0x00,0x01]);
+        bytes
+    }
+    #[test] fn machine_save_api_round_trips_battery_ram() {
+        let mut bytes=rom(false);bytes[0x147]=0x03;bytes[0x149]=0x02;
+        let mut gb=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
+        gb.bus_mut().write(0x0000,0x0A);gb.bus_mut().write(0xA000,0x5A);
+        let save=gb.save_persistent_data();
+        gb.bus_mut().write(0xA000,0x11);
+        gb.load_persistent_data(&save).unwrap();
+        assert_eq!(gb.bus().read(0xA000),0x5A);assert!(gb.has_battery());
+    }
+    #[test] fn machine_exposes_completed_internal_clock_serial_bytes(){
+        let mut bytes=rom(false);
+        bytes[0x100..0x10A].copy_from_slice(&[0x3E,0xA5,0xE0,0x01,0x3E,0x81,0xE0,0x02,0x18,0xFE]);
+        let mut gb=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
+        let mut received=None;
+        for _ in 0..5_000 {
+            gb.step().unwrap();
+            if let Some(byte)=gb.take_serial_output_byte(){received=Some(byte);break;}
+        }
+        assert_eq!(received,Some(0xA5));
+    }
+    #[test] fn two_external_serial_ports_exchange_a_byte_on_link_edges() {
+        let mut a=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
+        let mut b=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
+        a.bus_mut().write(0xFF01,0xA5);b.bus_mut().write(0xFF01,0x3C);
+        a.bus_mut().write(0xFF02,0x80);b.bus_mut().write(0xFF02,0x80);
+        for _ in 0..8 {a.clock_link_edge(&mut b);}
+        assert_eq!(a.bus().read(0xFF01),0x3C);assert_eq!(b.bus().read(0xFF01),0xA5);
+        assert_ne!(a.bus().interrupt_flags()&0x08,0);assert_ne!(b.bus().interrupt_flags()&0x08,0);
+    }
+    #[test] fn dmg_boot_rom_executes_from_zero_and_unmaps_via_ff50() {
+        let mut boot=vec![0;0x100];boot[0]=0x3E;boot[1]=0x42;
+        let mut gb=GameBoy::from_rom_with_boot_rom(rom(false),ModelSelection::Auto,boot).unwrap();
+        assert_eq!(gb.cpu().pc,0);assert_eq!(gb.bus().read(0),0x3E);
+        gb.step().unwrap();assert_eq!(gb.cpu().a,0x42);
+        gb.bus_mut().write(0xFF50,1);
+        assert_eq!(gb.bus().read(0),0);assert_eq!(gb.bus().read(0xFF50),0xFF);
+    }
+    #[test] fn cgb_boot_rom_overlay_includes_the_second_boot_rom_window() {
+        let mut boot=vec![0;0x900];boot[0]=0x11;boot[0x200]=0x22;
+        let gb=GameBoy::from_rom_with_boot_rom(rom(true),ModelSelection::Auto,boot).unwrap();
+        assert_eq!(gb.bus().read(0),0x11);assert_eq!(gb.bus().read(0x200),0x22);
+        assert_eq!(gb.bus().read(0x100),0);
+        assert!(gb.save_state().is_ok());
+    }
+    #[test] fn complete_save_state_round_trips_cpu_memory_ppu_and_audio_phase() {
+        let mut gb=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
+        gb.cpu_mut().a=0x5A;gb.bus_mut().write(0xC123,0xA7);
+        gb.step().unwrap();
+        assert!(gb.cpu.is_valid(),"invalid CPU snapshot");
+        assert!(gb.bus.is_valid(),"invalid bus snapshot");
+        assert!(gb.ppu.is_valid(),"invalid PPU snapshot");
+        assert_eq!(gb.bus.read(0xFF44),if gb.ppu.line()==153&&gb.ppu.dot()>=4{0}else{gb.ppu.line()},"LY mismatch");
+        assert_eq!(gb.bus.read(0xFF41)&3,gb.ppu.mode() as u8,"STAT mode mismatch");
+        assert_eq!(gb.ppu.lcd_enabled(),gb.bus.read(0xFF40)&0x80!=0,"LCD power mismatch");
+        let expected_pc=gb.cpu().pc;let expected_dot=gb.ppu().dot();
+        let state=gb.save_state().unwrap();
+        gb.cpu_mut().a=0x11;gb.bus_mut().write(0xC123,0x22);
+        gb.load_state(&state).unwrap();
+        assert_eq!(gb.cpu().a,0x5A);assert_eq!(gb.cpu().pc,expected_pc);
+        assert_eq!(gb.bus().read(0xC123),0xA7);assert_eq!(gb.ppu().dot(),expected_dot);
+    }
+    #[test] fn save_state_rejects_a_different_hardware_mode() {
+        let source=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
+        let state=source.save_state().unwrap();
+        let mut target=GameBoy::from_rom(rom(false),ModelSelection::Cgb).unwrap();
+        assert_eq!(target.load_state(&state),Err(SaveStateError::WrongHardwareMode));
+    }
+    #[test] fn save_state_refuses_an_invalid_live_cpu_state() {
+        let mut gb=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
+        gb.cpu_mut().f|=1;
+        assert_eq!(gb.save_state(),Err(SaveStateError::InvalidHeader));
+    }
+    #[test] fn save_states_reject_other_roms_truncation_and_bad_versions() {
+        let mut source=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
+        let state=source.save_state().unwrap();
+        let mut other_rom=rom(false);other_rom[0x200]=0x99;
+        let mut other=GameBoy::from_rom(other_rom,ModelSelection::Auto).unwrap();
+        assert_eq!(other.load_state(&state),Err(SaveStateError::WrongRom));
+        assert_eq!(source.load_state(&state[..state.len()-1]),Err(SaveStateError::InvalidHeader));
+        let mut bad=state.clone();bad[8]=2;
+        assert_eq!(source.load_state(&bad),Err(SaveStateError::UnsupportedVersion(2)));
+    }
+
+    #[test]
+    fn gba_compatibility_mode_runs_dmg_and_cgb_carts_with_distinct_feature_sets() {
+        let dmg = GameBoy::from_rom(rom(false), ModelSelection::GbaCompatibility).unwrap();
+        assert_eq!(dmg.mode(), HardwareMode::GbaCompatibilityDmg);
+        assert!(dmg.is_gba_compatibility());
+        assert_eq!(dmg.display_dimensions(), (240, 160));
+        assert_eq!(dmg.bus().read(0xFF4F), 0xFF);
+
+        let cgb = GameBoy::from_rom(rom(true), ModelSelection::GbaCompatibility).unwrap();
+        assert_eq!(cgb.mode(), HardwareMode::GbaCompatibilityCgb);
+        assert!(cgb.is_gba_compatibility());
+        assert_eq!(cgb.bus().read(0xFF4F), 0xFE);
+        assert!(!cgb.bus().double_speed());
+    }
+
+    #[test]
+    fn gba_compatibility_mode_rejects_a_game_boy_boot_rom() {
+        let error = GameBoy::from_rom_with_boot_rom(
+            rom(false),
+            ModelSelection::GbaCompatibility,
+            vec![0; 0x100],
+        ).unwrap_err();
+        assert_eq!(error, CartridgeError::GbaCompatibilityBootRomUnsupported);
+    }
+
+    #[test]
+    fn gba_compatibility_save_states_are_not_interchangeable_with_gb_modes() {
+        let source = GameBoy::from_rom(rom(false), ModelSelection::GbaCompatibility).unwrap();
+        let state = source.save_state().unwrap();
+        let mut target = GameBoy::from_rom(rom(false), ModelSelection::Auto).unwrap();
+        assert_eq!(target.load_state(&state), Err(SaveStateError::WrongHardwareMode));
+    }
+
+    #[test]
+    fn gba_legacy_mode_accepts_cgb_only_cartridges() {
+        let mut bytes=rom(true);
+        bytes[0x143]=0xC0;
+        let game=GameBoy::from_rom(bytes,ModelSelection::GbaCompatibility).unwrap();
+        assert_eq!(game.mode(),HardwareMode::GbaCompatibilityCgb);
+        assert!(game.bus().mode().color_features_enabled());
+    }
+
+    #[test] fn cgb_only_cartridges_reject_forced_dmg_hardware() {
+        let mut bytes=rom(true);bytes[0x143]=0xC0;
+        assert!(matches!(GameBoy::from_rom(bytes,ModelSelection::Dmg),Err(CartridgeError::CgbHardwareRequired)));
+    }
+    #[test] fn one_machine_steps_cpu_timer_and_ppu_together() {
+        let mut gb=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
+        let first=gb.step().unwrap();
+        assert_eq!(first.machine_cycles,1);
+        assert_eq!(gb.cpu().pc,0x101);
+        assert_eq!(gb.ppu().dot(),4);
+        assert_eq!(gb.bus().read(0xFF04),0xAB);
+    }
+    #[test] fn unrelated_interrupt_does_not_wake_cpu_from_stop() {
+        let mut bytes=rom(false);bytes[0x100..0x102].copy_from_slice(&[0x10,0x00]);
+        let mut gb=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
+        gb.step().unwrap();assert!(gb.cpu().is_stopped());
+        gb.bus_mut().write(0xFFFF,0x04);gb.cpu_mut().ime=true;
+        gb.request_interrupt(2);
+        assert_eq!(gb.step().unwrap().machine_cycles,0);
+        assert!(gb.cpu().is_stopped());
+    }
+    #[test] fn joypad_press_does_not_bypass_halt_interrupt_enable_mask() {
+        let mut bytes=rom(false);bytes[0x100..0x102].copy_from_slice(&[0x76,0x00]);
+        let mut gb=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
+        gb.bus_mut().write(0xFF00,0x10);
+        gb.step().unwrap();assert!(gb.cpu().is_halted());
+        gb.set_button(JoypadButton::A,true);
+        assert!(gb.cpu().is_halted());
+        gb.step().unwrap();assert!(gb.cpu().is_halted());
+        gb.bus_mut().write(0xFFFF,0x10);
+        gb.step().unwrap();assert!(!gb.cpu().is_halted());assert_eq!(gb.cpu().pc,0x102);
+    }
+    #[test] fn joypad_press_wakes_the_cpu_from_stop() {
+        let mut bytes=rom(false);bytes[0x100..0x104].copy_from_slice(&[0x10,0x00,0x00,0x00]);
+        let mut gb=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
+        gb.step().unwrap();assert!(gb.cpu().is_stopped());assert_eq!(gb.ppu().dot(),0);
+        assert_eq!(gb.step().unwrap().machine_cycles,0);assert_eq!(gb.ppu().dot(),0);
+        gb.set_button(JoypadButton::A,true);
+        assert!(!gb.cpu().is_stopped());
+        gb.step().unwrap();assert_eq!(gb.cpu().pc,0x103);assert_eq!(gb.ppu().dot(),4);
+    }
+    #[test] fn master_dot_runner_keeps_the_same_lcd_time_in_cgb_double_speed() {
+        let mut normal=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
+        let mut cgb=GameBoy::from_rom(rom(true),ModelSelection::Auto).unwrap();
+        cgb.bus_mut().write(0xFF4D,1);assert!(cgb.bus_mut().handle_stop());
+        assert!(!normal.run_for_master_dots(440).unwrap());
+        assert!(!cgb.run_for_master_dots(440).unwrap());
+        assert_eq!((normal.ppu().line(),normal.ppu().dot()),(0,440));
+        assert_eq!((cgb.ppu().line(),cgb.ppu().dot()),(0,440));
+    }
+    #[test] fn bounded_cycle_runner_advances_lcd_off_games_without_spinning() {
+        let mut gb=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
+        gb.bus_mut().write(0xFF40,0);
+        let before=gb.cpu().instructions;
+        assert!(!gb.run_for_machine_cycles(128).unwrap());
+        assert!(gb.cpu().instructions>before);
+        assert_eq!(gb.ppu().dot(),0);
+    }
+    #[test] fn integrated_machine_reaches_vblank_with_a_real_instruction_loop() {
+        let mut gb=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
+        assert!(gb.run_until_frame(20_000).unwrap());
+        assert_eq!(gb.ppu().frame_count(),1);
+        assert_eq!(gb.ppu().line(),144);
+    }
+    #[test] fn cgb_stop_switches_speed_and_halves_ppu_dots_per_t_cycle() {
+        let mut bytes=rom(true);
+        bytes[0x100..0x108].copy_from_slice(&[0x3E,0x01,0xE0,0x4D,0x10,0x00,0x00,0x00]);
+        let mut gb=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
+        gb.step().unwrap();gb.step().unwrap();
+        let before=gb.ppu().dot();
+        gb.step().unwrap();
+        assert!(gb.double_speed());
+        let after=gb.ppu().dot();
+        assert_eq!(after-before,4);
+        gb.step().unwrap();
+        assert_eq!(gb.ppu().dot()-after,2);
+    }
+}

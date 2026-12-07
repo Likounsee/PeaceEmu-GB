@@ -13,6 +13,9 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[path = "gb_host.rs"]
+mod gb_host;
+
 const DEFAULT_KEYS: [i32; 10] = [
     0x5a, // A
     0x58, // B
@@ -203,7 +206,33 @@ fn present_frame(target: &mut Framebuffer, pixels: &[u32]) {
     }
 }
 
+fn is_game_boy_rom_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("gb") || extension.eq_ignore_ascii_case("gbc")
+        })
+}
+
 fn main() {
+    let first_argument = std::env::args_os().nth(1);
+    if first_argument.as_deref().and_then(|arg| arg.to_str()).is_some_and(|arg| matches!(arg, "--help" | "-h")) {
+        println!("PeaceEmu console module {}\n\nUsage:\n  peaceemu-gba-desktop <game.gba|game.agb> --bios <bios.bin> [--keys <10 key codes>]\n  peaceemu-gba-desktop <game.gb|game.gbc> [--model auto|dmg|cgb|gba] [--boot-rom <path>] [--keys <8 or 10 key codes>]\n\nGB/GBC ROMs launched through the installed GBA module default to GBA legacy-compatibility mode. The GB BIOS boot path is optional; the GBA BIOS is required only for .gba/.agb games.", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if first_argument.as_deref().and_then(|arg| arg.to_str()).is_some_and(|arg| matches!(arg, "--version" | "-V")) {
+        println!("PeaceEmu console module {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+
+    // The installed PeaceEmu GBA module is also the GB/GBC module entry point.
+    // Dispatch by cartridge extension before requiring an ARM7TDMI BIOS.
+    let is_gb_rom = first_argument.is_some_and(|argument| is_game_boy_rom_path(&PathBuf::from(argument)));
+    if is_gb_rom {
+        gb_host::run_gba_compatibility_entry();
+        return;
+    }
+
     if let Err(error) = run() {
         eprintln!("PeaceEmu GBA module: {error}");
         send_event(&format!("ERROR {error}"));
@@ -216,7 +245,7 @@ fn run() -> Result<(), String> {
     let rom = args
         .next()
         .map(PathBuf::from)
-        .ok_or_else(|| "Usage: peaceemu-gba-desktop <rom.gba> --bios <bios.bin> [--keys <10 virtual-key-codes>]".to_owned())?;
+        .ok_or_else(|| "Usage: peaceemu-gba-desktop <rom.gba|rom.agb> --bios <bios.bin> [--keys <10 virtual-key-codes>]".to_owned())?;
     if !rom.is_file() {
         return Err(format!("ROM not found: {}", rom.display()));
     }
@@ -429,8 +458,19 @@ fn run() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{key_from_vk, next_frame_delay, parse_key_codes, DEFAULT_KEYS};
+    use super::{is_game_boy_rom_path, key_from_vk, next_frame_delay, parse_key_codes, DEFAULT_KEYS};
+    use std::path::Path;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn unified_module_dispatches_gb_and_gbc_by_extension_case_insensitively() {
+        assert!(is_game_boy_rom_path(Path::new("game.gb")));
+        assert!(is_game_boy_rom_path(Path::new("game.gbc")));
+        assert!(is_game_boy_rom_path(Path::new("GAME.GB")));
+        assert!(is_game_boy_rom_path(Path::new("GAME.GBC")));
+        assert!(!is_game_boy_rom_path(Path::new("game.gba")));
+        assert!(!is_game_boy_rom_path(Path::new("game.bin")));
+    }
 
     #[test]
     fn frame_deadline_subtracts_work_time_instead_of_waiting_a_full_period() {

@@ -20,6 +20,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: gba-module-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows-x86_64:
     runs-on: windows-latest
@@ -34,6 +38,8 @@ jobs:
         run: cargo fmt --all
       - name: Test workspace
         run: cargo test --workspace --exclude peaceemu-gba-desktop
+      - name: Test combined GBA and GB/GBC module binaries
+        run: cargo test --manifest-path PeaceEmu-GB/desktop/Cargo.toml --all-targets
       - name: Build GBA module
         run: cargo build --release --package peaceemu-gba-desktop
       - name: Prepare release assets
@@ -86,9 +92,9 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/gba-module-') || (github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release-gba]'))
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'gba-module-0.1.1' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'gba-module-0.1.2' }}
           target_commitish: main
-          name: PeaceEmu GBA module 0.1.1
+          name: PeaceEmu Game Boy family module 0.1.2
           fail_on_unmatched_files: true
           make_latest: false
           overwrite_files: true

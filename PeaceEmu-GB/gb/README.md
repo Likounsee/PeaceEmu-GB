@@ -1,0 +1,111 @@
+# PeaceEmu GB core
+
+This crate is the shared DMG / Game Boy Color machine implementation, with a dedicated GBA legacy-compatibility hardware profile. It remains separate from the ARM7TDMI GBA core because GBA backward compatibility switches to the GB-family CPU and devices rather than executing GB ROMs as ARM code.
+
+## Playable GhostEngine desktop host
+
+The repository provides a standalone GB/GBC desktop executable and also embeds the same host in the installable `peaceemu-gba-desktop` module. The unified module dispatches `.gba` files to the ARM7TDMI GBA core and `.gb` / `.gbc` files to this SM83 core. GB/GBC games launched through the GBA module default to GBA legacy compatibility mode; the standalone GB/GBC executable defaults to automatic DMG/CGB selection. Both use GhostEngine, poll all eight joypad buttons, present the frame and queue stereo audio through SDL2.
+
+Build and launch the standalone GB/GBC host from the repository root:
+
+```sh
+cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gb-desktop -- path/to/game.gb
+```
+
+Optional startup arguments:
+
+```sh
+cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gb-desktop -- path/to/game.gbc --model cgb --boot-rom path/to/cgb_boot.bin
+```
+
+- `--model auto|dmg|cgb|gba` selects automatic detection, original DMG, CGB, or the GBA's legacy GB-compatibility hardware profile.
+- `--boot-rom <path>` supplies a legally obtained 256-byte DMG or 2304-byte CGB boot ROM. It is not accepted with `--model gba`; the GBA BIOS boot path is not yet implemented. No firmware is bundled.
+- Default keys: arrows = D-pad, Z = A, X = B, Space = Select, Enter = Start.
+- `--keys` accepts eight comma-separated Windows virtual-key codes in D-pad, A, B, Select, Start order.
+- Host commands on stdin: `PAUSE`, `RESUME`, `RESET`, `SAVE_STATE`, `LOAD_STATE`, `TOGGLE_TURBO`, `TURBO_SPEED <factor>`, `TURBO_MUTE_AUDIO 0|1`, `FULLSCREEN`, `QUIT`.
+- Battery saves and complete save states are stored under the user's PeaceEmu data directory in `saves/gb`, namespaced by ROM fingerprint. Battery data is flushed atomically on exit/reset and periodically during play.
+- MBC5 rumble state changes are forwarded as `EVENT|RUMBLE|ON` / `EVENT|RUMBLE|OFF` host events.
+- `--help` and `--version` are supported.
+
+The `gba` model presents the 160 × 144 GB image centered in the GBA's 240 × 160 LCD area, with the DMG/CGB hardware feature set selected from the cartridge header. GBA-only BIOS execution and BIOS splash/logo handling are not yet emulated; this mode starts directly at the cartridge entry point. The GBA's ARM7TDMI application mode remains a separate core.
+
+This is a playable integration layer, not a claim of full game compatibility. Timing and compatibility acceptance still depends on the external hardware test ROM suites listed in the roadmap.
+
+The installed PeaceEmu console module uses the same GB host automatically when the selected ROM has a `.gb` or `.gbc` extension. It defaults to GBA legacy compatibility mode and retains the GBA module's existing installation/update path; no separate GB module download is required. The unified executable is built with:
+
+```sh
+cargo build --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gba-desktop
+```
+
+## Minimal host loop
+
+```rust
+use peaceemu_gb_core::{GameBoy, JoypadButton, ModelSelection};
+
+let rom = std::fs::read("game.gb")?;
+let mut game = GameBoy::from_rom(rom, ModelSelection::Auto)?;
+// Or supply a 256-byte DMG / 2304-byte CGB boot ROM:
+// let mut game = GameBoy::from_rom_with_boot_rom(rom, ModelSelection::Auto, boot_rom)?;
+
+loop {
+    let outcome = game.step()?;
+    if outcome.frame_ready {
+        let rgba_pixels = game.framebuffer();
+        // Present 160 × 144 packed 0xAARRGGBB pixels through the host renderer.
+        let _ = rgba_pixels;
+    }
+
+    let mut audio = [[0_i16; 2]; 512];
+    let count = game.drain_audio_samples(&mut audio);
+    // Queue audio[..count] through the host audio backend.
+
+    game.set_button(JoypadButton::A, false);
+}
+```
+
+The host owns input polling, frame pacing and audio-device scheduling. The core itself does not open a window or audio device.
+
+## Persistence and link cable
+
+- Use `save_persistent_data()` and `load_persistent_data()` for cartridge battery data.
+- Use `save_state()` and `load_state()` for complete machine snapshots; state files are versioned and rejected if the ROM or hardware mode differs.
+- `from_rom()` starts from a post-boot state; `from_rom_with_boot_rom()` maps a supplied DMG/CGB boot ROM and unmaps it through FF50.
+- Use `has_battery()` to decide whether to persist data automatically.
+- Use `rumble_enabled()` to forward MBC5 rumble state to the host.
+- Two machines can exchange an externally-clocked serial byte by configuring both serial ports for external clock and calling `clock_link_edge(&mut peer)` for each cable edge. `take_serial_output_byte()` retrieves the last completed outgoing byte from the internal-clock serial port, enabling serial-driven diagnostics and test ROMs.
+
+Battery images use a versioned format. Current images include a ROM fingerprint so a save from a different game with the same mapper and RAM size is rejected; legacy version-1 images remain importable.
+
+## Throughput benchmark
+
+Run a release-mode synthetic workload with the PPU and APU active:
+
+```sh
+cargo run --release --manifest-path PeaceEmu-GB/gb/Cargo.toml --example throughput
+```
+
+This reports a synthetic instruction-loop throughput ratio; it is not a substitute for testing commercial ROMs or measuring the host-integrated frontend.
+
+## External Mooneye acceptance suite
+
+The repository does not redistribute third-party test ROMs. Clone/build the Mooneye test ROMs separately, then point the runner at the directory containing the resulting `.gb` / `.gbc` files:
+
+```sh
+cargo run --release --manifest-path PeaceEmu-GB/gb/Cargo.toml --example mooneye_suite -- <rom-directory> [instruction-budget]
+```
+
+The runner searches subdirectories recursively and uses the Mooneye success signature in CPU registers B/C/D/E/H/L (3/5/8/13/21/34). The default budget is 10 million instructions per ROM. Boot-ROM tests requiring a real Nintendo boot ROM must be run separately with a boot-ROM-capable test harness; a timeout is reported as a failure, never as a pass.
+
+## Blargg serial-output test runner
+
+For Blargg-style test ROMs that print `Passed` or `Failed` over the Game Boy serial port, use:
+
+```sh
+cargo run --release --manifest-path PeaceEmu-GB/gb/Cargo.toml --example blargg_suite -- <rom-directory> [instruction-budget]
+```
+
+The runner recursively scans the supplied directory, captures transmitted serial bytes, and reports PASS, FAIL or TIMEOUT per ROM. Its default budget is 10 million CPU instructions. It does not download or redistribute test ROMs; provide a legally obtained test set. This runner complements, rather than replaces, the Mooneye register-signature runner.
+
+## Current limitations
+
+This is an actively developed core, not yet a compatibility-complete emulator. See [GB_CORE_ROADMAP.md](../../GB_CORE_ROADMAP.md) for the remaining work: boot ROM conformance tests, full bus-cycle accuracy, a PPU FIFO pipeline, CGB HDMA arbitration edge cases, APU quirks, additional cartridge controllers, public test-ROM suites and PeaceEmu host integration. No full-speed or game-compatibility claim is made until those are measured.

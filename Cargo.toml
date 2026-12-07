@@ -4,6 +4,7 @@ members = [
     "PeaceEmu-GB/arm7tdmi",
     "PeaceEmu-GB/utils",
     "PeaceEmu-GB/desktop",
+    "PeaceEmu-GB/gb",
 ]
 default-members = ["PeaceEmu-GB/core"]
 resolver = "3"

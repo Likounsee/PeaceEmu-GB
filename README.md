@@ -1,13 +1,15 @@
 # PeaceEmu-GB
 
-**Game Boy Advance emulation backend for PeaceEmu and GhostEngine.**
+**Game Boy, Game Boy Color, GBA legacy-compatibility and Game Boy Advance emulation backend for PeaceEmu and GhostEngine.**
 
 This project is based on [RustBoyAdvance-NG](https://github.com/michelhe/rustboyadvance-ng), imported from commit `1d7ff23a6adb42d803ebd393c3d27d94e4fea15e`. The upstream emulator core is the technical foundation of this backend; this is not an independent rewrite.
 
 ## Repository layout
 
 - `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`: root Rust workspace and build configuration.
-- `PeaceEmu-GB/core/`: GBA system core, cartridges, memory, DMA, GPU/PPU, audio, scheduling, and debugger.
+- `PeaceEmu-GB/core/`: upstream-derived GBA system core, cartridges, memory, DMA, GPU/PPU, audio, scheduling, and debugger.
+- `PeaceEmu-GB/gb/`: separate Rust DMG/CGB machine core, including SM83 CPU, cartridge mappers, PPU, APU, timer, DMA, joypad, serial and save-state support.
+- `PeaceEmu-GB/desktop/src/gb_host.rs`: shared GhostEngine GB/GBC host, used by both the standalone GB executable and the unified installable console module.
 - `PeaceEmu-GB/arm7tdmi/`: ARM7TDMI CPU, ARM/Thumb instructions, registers, and memory interface.
 - `PeaceEmu-GB/utils/`: shared utilities.
 - `.github/workflows/`: automated builds and tests.
@@ -51,6 +53,18 @@ Examples and dependencies used only by those excluded applications were also rem
 
 See [UPSTREAM.md](UPSTREAM.md) for the import details. No commercial ROMs or proprietary BIOS images are distributed.
 
+## Game Boy / Game Boy Color
+
+The shared DMG/CGB implementation is an independent core. The installable `peaceemu-gba-desktop` executable now dispatches `.gba` ROMs to the ARM7TDMI core and `.gb` / `.gbc` ROMs to the GB-family core. GB/GBC games launched through the GBA module default to GBA legacy compatibility mode: the cartridge header selects DMG-compatible or CGB-capable behavior and the 160 × 144 image is centered in the 240 × 160 GBA LCD viewport. The GBA BIOS startup/handoff and BIOS splash are not executed yet; GB/GBC games start directly at the cartridge entry point.
+
+Launch a GB or GBC ROM in the GhostEngine desktop host:
+
+```sh
+cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gb-desktop -- path/to/game.gb
+```
+
+Optional arguments include `--model auto|dmg|cgb|gba` and `--boot-rom <path>` for a user-supplied legal DMG/CGB boot ROM. The boot-ROM option is not available in GBA legacy mode. See [the GB/GBC core guide](PeaceEmu-GB/gb/README.md) for controls, persistence and host commands.
+
 ## Build and test
 
 Requirements: stable Rust (Rust 1.88 or newer).
@@ -61,6 +75,8 @@ Run from the repository root:
 cargo check --workspace
 cargo test --workspace
 cargo check -p rustboyadvance-core --features debugger
+cargo test --manifest-path PeaceEmu-GB/gb/Cargo.toml --all-targets
+cargo check --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gb-desktop
 ```
 
 GitHub Actions runs these checks automatically.
@@ -79,7 +95,7 @@ The final two arguments are the measured frame count and warm-up frame count (bo
 
 ## GhostEngine integration
 
-GhostEngine is the intended production frontend. This repository provides the emulation backend and its frame data; it does not include the upstream user interfaces. PeaceEmu will use an internal integration layer to pass ROM data, emulation steps, audio, input, save data, and frames between the core and GhostEngine. This is an internal project boundary, not a developer-facing public API.
+GhostEngine is the intended production frontend. The GBA backend and the separate GB/GBC core both expose machine execution, input, video, audio and persistence APIs. The installable `peaceemu-gba-desktop` executable dispatches by ROM extension, so the existing PeaceEmu module manager can launch GBA, GB and GBC games through one installation. GB/GBC launches default to the GBA legacy hardware profile and start directly at the cartridge entry point; executing the GBA BIOS startup/handoff and reproducing its title-specific palette selection remain follow-up accuracy work. The standalone `peaceemu-gb-desktop` binary remains available for development and direct DMG/CGB selection.
 
 ## Licensing
 

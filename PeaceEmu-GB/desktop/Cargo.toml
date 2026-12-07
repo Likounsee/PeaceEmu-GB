@@ -1,6 +1,6 @@
 [package]
 name = "peaceemu-gba-desktop"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.88"
 publish = false
@@ -10,8 +10,13 @@ license = "MIT"
 name = "peaceemu-gba-desktop"
 path = "src/main.rs"
 
+[[bin]]
+name = "peaceemu-gb-desktop"
+path = "src/gb_main.rs"
+
 [dependencies]
 rustboyadvance-core = { path = "../core" }
 rustboyadvance-utils = { path = "../utils" }
+peaceemu-gb-core = { path = "../gb" }
 ghostengine = { git = "https://github.com/Likounsee/GhostEngine.git", rev = "89fbf3c5f7da52f9884aaa11d3e993043bbd899d", default-features = false, features = ["native-window", "native-input", "simd", "parallel-rendering"] }
 sdl2 = { version = "0.39.0", features = ["bundled", "static-link"] }
