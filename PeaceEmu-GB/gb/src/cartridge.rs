@@ -277,11 +277,12 @@ impl Cartridge {
             Mapper::Mbc3 { rtc, rtc_subsecond_cycles, has_rtc: true, .. } => Some((*rtc, *rtc_subsecond_cycles)),
             _ => None,
         };
-        let mut out = Vec::with_capacity(10 + ram.len() + if rtc.is_some() { 9 } else { 0 });
+        let mut out = Vec::with_capacity(18 + ram.len() + if rtc.is_some() { 9 } else { 0 });
         out.extend_from_slice(b"PGBS");
-        out.push(1);
+        out.push(2);
         out.push(u8::from(rtc.is_some()));
         out.extend_from_slice(&(ram.len() as u32).to_le_bytes());
+        out.extend_from_slice(&self.rom_fingerprint().to_le_bytes());
         out.extend_from_slice(&ram);
         if let Some((clock, subcycles)) = rtc {
             out.extend_from_slice(&clock);
@@ -292,20 +293,27 @@ impl Cartridge {
 
     /// Restore a save image produced by save_persistent_data.
     pub fn load_persistent_data(&mut self, data: &[u8]) -> Result<(), CartridgeError> {
-        if data.len() < 10 || &data[..4] != b"PGBS" || data[4] != 1 {
+        if data.len() < 10 || &data[..4] != b"PGBS" || !matches!(data[4],1|2) {
             return Err(CartridgeError::InvalidPersistentData);
         }
+        let version=data[4];
         let has_rtc = data[5] == 1;
         if data[5] > 1 { return Err(CartridgeError::InvalidPersistentData); }
         let ram_len = u32::from_le_bytes([data[6], data[7], data[8], data[9]]) as usize;
+        let data_offset=if version==2 {
+            if data.len()<18{return Err(CartridgeError::InvalidPersistentData);}
+            let fingerprint=u64::from_le_bytes(data[10..18].try_into().map_err(|_|CartridgeError::InvalidPersistentData)?);
+            if fingerprint!=self.rom_fingerprint(){return Err(CartridgeError::InvalidPersistentData);}
+            18
+        } else {10};
         let expected_rtc = matches!(&self.mapper, Mapper::Mbc3 { has_rtc: true, .. });
         let expected_ram = self.ram_len();
         if ram_len != expected_ram || has_rtc != expected_rtc {
             return Err(CartridgeError::InvalidPersistentData);
         }
-        let expected_len = 10 + ram_len + if has_rtc { 9 } else { 0 };
+        let expected_len = data_offset + ram_len + if has_rtc { 9 } else { 0 };
         if data.len() != expected_len { return Err(CartridgeError::InvalidPersistentData); }
-        let rtc_offset = 10 + ram_len;
+        let rtc_offset = data_offset + ram_len;
         if has_rtc {
             let clock: [u8; 5] = data[rtc_offset..rtc_offset + 5].try_into().map_err(|_| CartridgeError::InvalidPersistentData)?;
             let subcycles = u32::from_le_bytes(data[rtc_offset + 5..rtc_offset + 9].try_into().map_err(|_| CartridgeError::InvalidPersistentData)?);
@@ -318,7 +326,7 @@ impl Cartridge {
                 *rtc_subsecond_cycles = subcycles;
             }
         }
-        self.load_ram(&data[10..rtc_offset])?;
+        self.load_ram(&data[data_offset..rtc_offset])?;
         Ok(())
     }
 
@@ -599,6 +607,15 @@ mod tests {
         assert!(matches!(other.load_persistent_data(&image), Err(CartridgeError::InvalidPersistentData)));
         let mut rtc = Cartridge::from_bytes(rom(0x10, 0x00, 0x03)).unwrap();
         assert!(matches!(rtc.load_persistent_data(&image[..image.len()-1]), Err(CartridgeError::InvalidPersistentData)));
+    }
+
+    #[test]
+    fn persistent_images_reject_a_different_rom_with_the_same_mapper_and_ram_size() {
+        let source=Cartridge::from_bytes(rom(0x10,0x00,0x03)).unwrap();
+        let image=source.save_persistent_data();
+        let mut different_rom=rom(0x10,0x00,0x03);different_rom[0x200]=0x42;
+        let mut target=Cartridge::from_bytes(different_rom).unwrap();
+        assert!(matches!(target.load_persistent_data(&image),Err(CartridgeError::InvalidPersistentData)));
     }
 
     #[test]
