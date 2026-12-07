@@ -48,6 +48,16 @@ pub struct Cartridge {
 }
 
 impl BackupMedia {
+    pub(crate) fn matches_type(&self, other: &Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Sram(_), Self::Sram(_))
+                | (Self::Flash(_), Self::Flash(_))
+                | (Self::Eeprom(_), Self::Eeprom(_))
+                | (Self::Undetected, Self::Undetected)
+        )
+    }
+
     pub(crate) fn rebind_persistence_from(&mut self, active: &Self) {
         match (self, active) {
             (Self::Sram(decoded), Self::Sram(current)) => {
