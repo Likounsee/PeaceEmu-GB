@@ -277,6 +277,31 @@ mod backup_selection_tests {
     }
 
     #[test]
+    fn owned_rom_buffer_keeps_the_file_backed_save_path() {
+        let rom_path = test_save_path("owned-buffer");
+        let save_path = rom_path.with_extension("sav");
+        let _ = std::fs::remove_file(&save_path);
+
+        let mut bytes = vec![0u8; 0x200];
+        bytes[0xa0..0xac].copy_from_slice(b"EEPROM TEST ");
+        bytes[0xac..0xb0].copy_from_slice(b"OWND");
+        bytes[0xb0..0xb2].copy_from_slice(b"01");
+        bytes[0xb2] = 0x96;
+
+        let cartridge = GamepakBuilder::new()
+            .file(&rom_path)
+            .take_buffer(bytes.into_boxed_slice())
+            .with_sram()
+            .build()
+            .expect("owned ROM bytes should load with a file-backed save path");
+
+        assert!(matches!(cartridge.backup, BackupMedia::Sram(_)));
+        assert!(save_path.exists());
+        assert_eq!(std::fs::metadata(&save_path).unwrap().len(), 0x8000);
+        std::fs::remove_file(save_path).unwrap();
+    }
+
+    #[test]
     fn games_with_sram_create_a_persistent_save_file() {
         let path = test_save_path("sram");
         let _ = std::fs::remove_file(&path);
