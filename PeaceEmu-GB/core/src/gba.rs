@@ -1534,12 +1534,14 @@ mod dma_execution_tests {
         let elapsed = gba.run::<false>(2);
 
         assert_eq!(elapsed, 4, "DMA must finish its complete bus unit");
+        // Check the scheduler before the inspection read below, which itself
+        // consumes an IWRAM bus cycle.
+        assert_eq!(gba.scheduler.timestamp(), start + elapsed);
         assert_eq!(
             gba.sysbus.load_16(destination, MemoryAccess::NonSeq),
             expected,
             "the destination write must not be dropped at the run boundary",
         );
-        assert_eq!(gba.scheduler.timestamp(), start + elapsed);
         assert!(!gba.io_devs.dmac.is_active());
         assert!(
             !gba.handle_events(),
