@@ -4380,6 +4380,10 @@ mod dma_execution_tests {
         )
         .expect("saved state should reconstruct a GBA instance");
 
+        assert!(matches!(
+            &restored.sysbus.cartridge.backup,
+            BackupMedia::Eeprom(eeprom) if eeprom.save_snapshot()[block * 8..block * 8 + 8] == original
+        ), "the detached EEPROM must receive the exact snapshot captured before the source save changed");
         assert_eq!(&std::fs::read(&path).unwrap()[block * 8..block * 8 + 8], &changed);
 
         let read_request = eeprom_read_request(block);
