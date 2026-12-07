@@ -361,6 +361,10 @@ impl EepromController {
         self.detect
     }
 
+    pub(crate) fn detach_persistence(&mut self) {
+        self.chip.borrow_mut().memory.detach_persistence();
+    }
+
     pub(crate) fn sanitize_for_restore(&mut self) {
         let mut chip = self.chip.borrow_mut();
         let size = match chip.addr_bits {
