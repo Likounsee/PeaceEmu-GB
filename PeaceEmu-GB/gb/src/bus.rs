@@ -416,6 +416,13 @@ mod tests {
         assert_eq!(bus.read(0xFF55),0xFE);
         assert!(bus.cpu_stalled());bus.tick(32);assert!(!bus.cpu_stalled());
     }
+    #[test] fn boot_rom_mapping_resets_post_boot_interrupt_flags() {
+        let mut bus=MemoryBus::new(HardwareMode::Dmg,test_cart());
+        assert_eq!(bus.read(0xFF0F),0xE1);
+        bus.set_boot_rom(vec![0;0x100]).unwrap();
+        assert_eq!(bus.read(0xFF0F),0xE0);
+        assert_eq!(bus.read(0x0000),0);
+    }
     #[test] fn post_boot_timer_phase_matches_dmg_and_cgb_models() {
         let dmg=MemoryBus::new(HardwareMode::Dmg,test_cart());
         let cgb=MemoryBus::new(HardwareMode::Cgb,test_cart());
