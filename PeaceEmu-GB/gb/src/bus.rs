@@ -364,9 +364,11 @@ mod tests {
         let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cart());
         bus.write(0xFF4D,1);assert!(bus.handle_stop());assert!(bus.double_speed());
         bus.write(0xFF46,0xC0);
-        assert!(bus.cpu_stalled());
-        bus.tick(1279);assert!(bus.cpu_stalled());
-        bus.tick(1);assert!(!bus.cpu_stalled());
+        assert!(!bus.cpu_stalled());
+        assert_eq!(bus.dma_cycles_remaining,1280);
+        bus.tick(1279);assert_eq!(bus.dma_cycles_remaining,1);
+        bus.tick(1);assert_eq!(bus.dma_cycles_remaining,0);
+        assert!(!bus.cpu_stalled());
     }
     #[test] fn cpu_vram_and_oam_access_follow_ppu_modes() {
         let mut bus=MemoryBus::new(HardwareMode::Dmg,test_cart());
