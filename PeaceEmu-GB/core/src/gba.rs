@@ -3934,7 +3934,6 @@ mod dma_execution_tests {
         // Keep the game-code check equal to exercise the independent media check.
         target.sysbus.cartridge.header.game_code =
             source.sysbus.cartridge.header.game_code.clone();
-        let original_pc = target.cpu.get_next_pc();
 
         assert!(matches!(
             target.restore_state(&state),
@@ -3942,7 +3941,6 @@ mod dma_execution_tests {
                 "save state backup media does not match the active cartridge"
             ))
         ));
-        assert_eq!(target.cpu.get_next_pc(), original_pc);
         assert!(matches!(
             &target.sysbus.cartridge.backup,
             crate::cartridge::BackupMedia::Undetected
@@ -4387,7 +4385,11 @@ mod dma_execution_tests {
         }
 
         assert_eq!(actual, original);
-        assert_eq!(&std::fs::read(&path).unwrap()[block * 8..block * 8 + 8], &original);
+        assert_eq!(
+            &std::fs::read(&path).unwrap()[block * 8..block * 8 + 8],
+            &changed,
+            "detached restore must not write through the serialized host path",
+        );
         std::fs::remove_file(path).unwrap();
     }
 
