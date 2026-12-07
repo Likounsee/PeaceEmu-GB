@@ -1515,11 +1515,13 @@ impl BusIO for IoDevices {
                     // this MMIO timestamp. Preserve the part of the old interval
                     // that elapsed before the write so PSG clocks do not drift.
                     if let Some(remaining) = io.scheduler.cycles_until_event(EventType::Apu(ApuEvent::Sample)) {
-                        if remaining != 0 {
-                            io.sound.advance_channels_by(
-                                previous_sample_period.saturating_sub(remaining),
-                            );
-                        }
+                        // A zero remainder means the old sample deadline is
+                        // already due but has not yet been dispatched. Commit
+                        // the complete old interval before that sample runs;
+                        // otherwise the new period would be applied retroactively.
+                        io.sound.advance_channels_by(
+                            previous_sample_period.saturating_sub(remaining),
+                        );
                     }
                     io.scheduler.reschedule_future(
                         EventType::Apu(ApuEvent::Sample),
@@ -2445,6 +2447,33 @@ mod haltcnt_tests {
         assert_eq!(io.sound.emulated_cycles_for_test(), 220);
         assert_eq!(io.sound.sample_period(), 128);
         assert_eq!(io.scheduler.get_cycles_to_next_event(), 128);
+    }
+
+    #[test]
+    fn sound_bias_write_at_due_sample_deadline_commits_the_old_interval() {
+        let mut io = test_io_devices();
+        io.write_16(0x0084, 1 << 7); // Enable master sound.
+
+        // Let the first 512-cycle sample interval become due without dispatching
+        // it, matching an MMIO write that occurs before the scheduler drains.
+        io.scheduler.update(512);
+        assert_eq!(
+            io.scheduler.cycles_until_event(EventType::Apu(ApuEvent::Sample)),
+            Some(0),
+        );
+
+        io.write_16(0x0088, 0xc200); // Switch from 512 to 64 cycles/sample.
+
+        assert_eq!(
+            io.sound.emulated_cycles_for_test(),
+            512,
+            "the due sample must observe all cycles from its previous interval",
+        );
+        assert_eq!(
+            io.scheduler.cycles_until_event(EventType::Apu(ApuEvent::Sample)),
+            Some(0),
+            "a due sample must remain queued instead of being replaced",
+        );
     }
 
     #[test]
