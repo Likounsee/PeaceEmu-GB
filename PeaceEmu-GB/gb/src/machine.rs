@@ -124,6 +124,8 @@ impl GameBoy {
     pub fn set_button(&mut self,button:JoypadButton,pressed:bool) {self.bus.set_button(button,pressed);if pressed&&self.cpu.is_stopped(){self.cpu.wake_from_stop();}}
     pub fn serial_external_clock(&mut self,incoming_bit:u8) {self.bus.serial_external_clock(incoming_bit);}
     #[inline] pub fn serial_output_bit(&self)->u8 {self.bus.serial().output_bit()}
+    /// Retrieve a byte that has just completed transmission on the serial port.
+    pub fn take_serial_output_byte(&mut self)->Option<u8> {self.bus.take_serial_output_byte()}
     /// Clock one externally-driven link-cable edge between two machines.
     pub fn clock_link_edge(&mut self,peer:&mut Self) {
         let outgoing_self=self.serial_output_bit();let outgoing_peer=peer.serial_output_bit();
@@ -197,6 +199,17 @@ mod tests {
         gb.bus_mut().write(0xA000,0x11);
         gb.load_persistent_data(&save).unwrap();
         assert_eq!(gb.bus().read(0xA000),0x5A);assert!(gb.has_battery());
+    }
+    #[test] fn machine_exposes_completed_internal_clock_serial_bytes(){
+        let mut bytes=rom(false);
+        bytes[0x100..0x10A].copy_from_slice(&[0x3E,0xA5,0xE0,0x01,0x3E,0x81,0xE0,0x02,0x18,0xFE]);
+        let mut gb=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
+        let mut received=None;
+        for _ in 0..5_000 {
+            gb.step().unwrap();
+            if let Some(byte)=gb.take_serial_output_byte(){received=Some(byte);break;}
+        }
+        assert_eq!(received,Some(0xA5));
     }
     #[test] fn two_external_serial_ports_exchange_a_byte_on_link_edges() {
         let mut a=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
