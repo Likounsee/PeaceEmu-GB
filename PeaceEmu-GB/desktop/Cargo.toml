@@ -13,5 +13,5 @@ path = "src/main.rs"
 [dependencies]
 rustboyadvance-core = { path = "../core" }
 rustboyadvance-utils = { path = "../utils" }
-ghostengine = { git = "https://github.com/Likounsee/GhostEngine.git", rev = "468e32bd2a2ee55318a092f2bccc356c52be9adb", default-features = false, features = ["native-window", "native-input", "simd", "parallel-rendering"] }
+ghostengine = { git = "https://github.com/Likounsee/GhostEngine.git", rev = "c312bb04843a39d9405aa4a774a7a4aba74ec390", default-features = false, features = ["native-window", "native-input", "simd", "parallel-rendering"] }
 sdl2 = { version = "0.39.0", features = ["bundled", "static-link"] }
