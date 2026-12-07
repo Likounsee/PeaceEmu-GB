@@ -253,7 +253,8 @@ fn run() -> Result<(), String> {
     let mut paused = false;
     let mut running = true;
     let mut fullscreen = false;
-    let mut turbo_speed = 1.0_f32;
+    let mut turbo_speed = 4.0_f32;
+    let mut turbo_enabled = false;
     let mut turbo_mute_audio = false;
     let mut last_frame = Instant::now();
     let mut frame_dirty = true;
@@ -313,13 +314,15 @@ fn run() -> Result<(), String> {
                     send_event(if fullscreen { "FULLSCREEN 1" } else { "FULLSCREEN 0" });
                 }
                 "TOGGLE_TURBO" => {
-                    turbo_speed = if turbo_speed > 1.0 { 1.0 } else { 4.0 };
-                    frame_due = Duration::from_secs_f64(1.0 / (59.7275 * f64::from(turbo_speed)));
+                    turbo_enabled = !turbo_enabled;
+                    let effective_speed = if turbo_enabled { turbo_speed } else { 1.0 };
+                    frame_due = Duration::from_secs_f64(1.0 / (59.7275 * f64::from(effective_speed)));
                 }
                 "TURBO_SPEED" => {
                     if let Some(value) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
                         turbo_speed = value.clamp(0.5, 4.0);
-                        frame_due = Duration::from_secs_f64(1.0 / (59.7275 * f64::from(turbo_speed)));
+                        let effective_speed = if turbo_enabled { turbo_speed } else { 1.0 };
+                        frame_due = Duration::from_secs_f64(1.0 / (59.7275 * f64::from(effective_speed)));
                     }
                 }
                 "KEYS" => {
@@ -354,7 +357,7 @@ fn run() -> Result<(), String> {
                 "RESET" => match gba.restore_state(&initial_state) {
                     Ok(()) => send_event("EVENT|RESET|OK"),
                     Err(error) => send_event(&format!("EVENT|ERROR|Could not reset GBA: {error}")),
-                }
+                },
                 "TURBO_MUTE_AUDIO" => {
                     turbo_mute_audio = parts.next().is_some_and(|value| value == "1");
                 }
