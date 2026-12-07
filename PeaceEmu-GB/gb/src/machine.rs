@@ -65,7 +65,9 @@ impl GameBoy {
     }
     #[inline] pub fn mode(&self)->HardwareMode {self.mode}
     #[inline] pub fn is_gba_compatibility(&self)->bool {self.mode.is_gba_compatibility()}
-    /// Native logical output size for the selected console display.
+    /// Logical host surface size for the selected console display.
+    /// The framebuffer itself remains 160×144; GBA legacy mode centers it
+    /// using GBA_LEGACY_VIEWPORT_X/Y inside the returned 240×160 surface.
     #[inline] pub fn display_dimensions(&self)->(usize,usize) {
         if self.is_gba_compatibility() {(240,160)} else {(crate::SCREEN_WIDTH,crate::SCREEN_HEIGHT)}
     }
