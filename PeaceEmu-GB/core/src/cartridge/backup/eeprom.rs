@@ -362,10 +362,13 @@ impl EepromController {
     }
 
     pub(crate) fn rebind_persistence_from(&mut self, active: &Self) {
-        self.chip
-            .borrow_mut()
+        let active_chip = active.chip.borrow();
+        let mut decoded_chip = self.chip.borrow_mut();
+        decoded_chip.addr_bits = active_chip.addr_bits;
+        decoded_chip
             .memory
-            .rebind_persistence_from(&active.chip.borrow().memory);
+            .rebind_persistence_from(&active_chip.memory);
+        self.detect = active.detect;
     }
 
     pub(crate) fn save_snapshot(&self) -> Vec<u8> {
