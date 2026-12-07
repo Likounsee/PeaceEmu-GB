@@ -44,6 +44,8 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       - name: Run unit tests
         run: cargo test --manifest-path PeaceEmu-GB/gb/Cargo.toml --all-targets
+      - name: Test both GhostEngine desktop entry points
+        run: cargo test --manifest-path PeaceEmu-GB/desktop/Cargo.toml --all-targets
       - name: Build the playable GhostEngine GB/GBC desktop host in Release mode
         run: cargo build --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gb-desktop
       - name: Build the unified PeaceEmu GBA + GB/GBC module in Release mode
