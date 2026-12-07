@@ -9,7 +9,7 @@ This project is based on [RustBoyAdvance-NG](https://github.com/michelhe/rustboy
 - `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`: root Rust workspace and build configuration.
 - `PeaceEmu-GB/core/`: upstream-derived GBA system core, cartridges, memory, DMA, GPU/PPU, audio, scheduling, and debugger.
 - `PeaceEmu-GB/gb/`: separate Rust DMG/CGB machine core, including SM83 CPU, cartridge mappers, PPU, APU, timer, DMA, joypad, serial and save-state support.
-- `PeaceEmu-GB/desktop/src/gb_main.rs`: standalone GhostEngine desktop host for GB/GBC ROMs.
+- `PeaceEmu-GB/desktop/src/gb_host.rs`: shared GhostEngine GB/GBC host, used by both the standalone GB executable and the unified installable console module.
 - `PeaceEmu-GB/arm7tdmi/`: ARM7TDMI CPU, ARM/Thumb instructions, registers, and memory interface.
 - `PeaceEmu-GB/utils/`: shared utilities.
 - `.github/workflows/`: automated builds and tests.
@@ -55,7 +55,7 @@ See [UPSTREAM.md](UPSTREAM.md) for the import details. No commercial ROMs or pro
 
 ## Game Boy / Game Boy Color
 
-The shared DMG/CGB implementation is an independent core. Its `--model gba` profile models GBA legacy execution using the GB-family CPU/devices, selects DMG/CGB cartridge behavior, and places the GB image in the centered 240 × 160 GBA LCD viewport. It does not execute the GBA BIOS boot sequence yet; the GBA ARM7TDMI application core remains separate.
+The shared DMG/CGB implementation is an independent core. The installable `peaceemu-gba-desktop` executable now dispatches `.gba` ROMs to the ARM7TDMI core and `.gb` / `.gbc` ROMs to the GB-family core. GB/GBC games launched through the GBA module default to GBA legacy compatibility mode: the cartridge header selects DMG-compatible or CGB-capable behavior and the 160 × 144 image is centered in the 240 × 160 GBA LCD viewport. The GBA BIOS startup/handoff and BIOS splash are not executed yet; GB/GBC games start directly at the cartridge entry point.
 
 Launch a GB or GBC ROM in the GhostEngine desktop host:
 
@@ -83,7 +83,7 @@ GitHub Actions runs these checks automatically.
 
 ## GhostEngine integration
 
-GhostEngine is the intended production frontend. The GBA backend and the separate GB/GBC core both expose machine execution, input, video, audio and persistence APIs. The GB/GBC host also exposes an initial GBA legacy-compatibility profile; the GBA BIOS startup sequence and unified module-manager registration remain follow-up integration work. A standalone `peaceemu-gb-desktop` host now exercises the GB/GBC core end to end using GhostEngine and SDL2 audio; registration and packaging in the unified PeaceEmu module manager remain separate integration work.
+GhostEngine is the intended production frontend. The GBA backend and the separate GB/GBC core both expose machine execution, input, video, audio and persistence APIs. The GB/GBC host also exposes an initial GBA legacy-compatibility profile; the GBA BIOS startup sequence and unified module-manager registration remain follow-up integration work. The standalone `peaceemu-gb-desktop` binary remains available for development and direct DMG/CGB selection. The published GBA module executable also includes this host, so the existing PeaceEmu module manager can launch GB/GBC ROMs without installing a second module.
 
 ## Licensing
 
