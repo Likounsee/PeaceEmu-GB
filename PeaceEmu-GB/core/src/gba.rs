@@ -608,7 +608,7 @@ fn decode_save_state(
         };
     }
 
-    match bincode::serde::borrow_decode_from_slice::<Box<SaveState>, _>(bytes, CONFIG) {
+    match bincode::serde::borrow_decode_from_slice::<Box<SaveState>, _>(bytes, decode_config) {
         Ok((decoded, consumed)) if consumed == bytes.len() => Ok(decoded),
         Ok(_) => Err(bincode::error::DecodeError::Other(
             "trailing bytes in save state",
