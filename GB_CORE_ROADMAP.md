@@ -12,7 +12,7 @@ The `PeaceEmu-GB/gb` crate is the single shared machine family for DMG, CGB and 
 - SM83 decoder for all 256 base opcodes and all 256 CB-prefixed opcodes; illegal opcodes are reported, with register/ALU/stack/interrupt/EI-delay/HALT-bug/STOP behavior and machine-cycle accounting.
 - DIV/TIMA/TMA/TAC timer with falling-edge clocking, overflow reload delay and timer interrupt.
 - Scanline PPU foundation: 456 dots/line, 154 lines/frame, mode/STAT/LY/LYC including the line-153 readback quirk, VBlank interrupt, tile backgrounds, window, 8×8/8×16 sprites, DMG palettes, CGB RGB555 palettes and BG/OBJ priority handling.
-- OAM DMA copy and 640 LCD-dot transfer window; CPU accesses outside HRAM are blocked while HRAM execution continues, with CPU VRAM/OAM restrictions during PPU modes.
+- OAM DMA copy and 640 LCD-dot transfer window; CPU accesses outside HRAM are blocked while HRAM execution continues, interrupt service is deferred until the DMA bus is released, and CPU VRAM/OAM restrictions follow PPU modes.
 - CGB GDMA and HBlank DMA block transfers (1–128 blocks), source/destination register progression, cancellation and CPU stall timing.
 - DMG/CGB boot ROM overlay mapping, FF50 one-way unmapping and a user-supplied boot ROM startup path.
 - Four-channel APU foundation (square 1 + sweep, square 2, wave, noise), frame sequencer, register/DAC/length/envelope handling, fixed-capacity 44.1 kHz stereo sample queue.
@@ -23,7 +23,7 @@ The `PeaceEmu-GB/gb` crate is the single shared machine family for DMG, CGB and 
 - Playable standalone GhostEngine GB/GBC desktop host with ROM/model/boot-ROM selection, eight-button input, frame presentation, SDL2 stereo audio, pause/resume/reset, turbo, fullscreen, battery persistence and complete save-state commands.
 - Host frame pacing uses master LCD dots so LCD-off games and CGB double-speed transitions do not distort emulated time.
 - Versioned complete-machine save states using bounded binary decoding, ROM/hardware-mode checks and post-decode memory/device invariant validation.
-- GitHub Actions validates the GB core and standalone GhostEngine desktop host on Linux, Windows and macOS. Commit `6a21b2b` passed **88/88 unit tests on all three platforms**, Release desktop builds, `--help` startup smoke tests and synthetic 120-frame benchmarks. The synthetic throughput measured **11.77× on Linux, 13.79× on macOS and 15.22× on Windows** on those specific CI runners; these are not commercial-game compatibility results or end-user performance guarantees.
+- GitHub Actions validates the GB core and standalone GhostEngine desktop host on Linux, Windows and macOS. Commit `6a21b2b` passed **88/88 unit tests on all three platforms**, Release desktop builds, `--help` startup smoke tests and synthetic 120-frame benchmarks. The synthetic throughput measured **11.77× on Linux, 13.79× on macOS and 15.22× on Windows** on those specific CI runners; these are not commercial-game compatibility results or end-user performance guarantees. The subsequent OAM-DMA interrupt fix at `4b36bc2` passed **89/89 tests** plus Release build, startup smoke test and benchmark on Linux and Windows; its macOS matrix job is still queued.
 - External acceptance harnesses are available: a Mooneye register-signature runner and a Blargg-style serial-output runner. The runners compile in CI, but no external ROM corpus has yet been executed against this core.
 
 ## Remaining work before calling the emulator complete
