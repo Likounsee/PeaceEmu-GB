@@ -4159,6 +4159,10 @@ mod dma_execution_tests {
         let path = test_save_path("save-state-path-redaction");
         let gba = test_gba_with_sram(Some(&path));
         let state = gba.save_state().expect("save state should encode");
+        assert!(
+            state.len() <= MAX_SAVE_STATE_SIZE,
+            "the encoder must never produce a state that the decoder rejects by size",
+        );
         let path_bytes = path.to_string_lossy();
 
         assert!(
