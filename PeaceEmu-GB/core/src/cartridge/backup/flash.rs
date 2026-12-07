@@ -430,6 +430,28 @@ mod tests {
     }
 
     #[test]
+    fn corrupted_flash_geometry_and_bank_are_normalized_for_restore() {
+        let mut flash = Flash::new(None, FlashSize::Flash64k);
+        flash.size = usize::MAX;
+        flash.chip_id = 0;
+        flash.bank = usize::MAX;
+
+        flash.sanitize_for_restore();
+
+        assert_eq!(flash.size, BANK_SIZE);
+        assert_eq!(flash.chip_id, MACRONIX_64K_CHIP_ID);
+        assert_eq!(flash.bank, 0);
+        assert_eq!(flash.memory.bytes().len(), BANK_SIZE);
+
+        let mut flash128 = Flash::new(None, FlashSize::Flash128k);
+        flash128.bank = usize::MAX;
+        flash128.sanitize_for_restore();
+        assert_eq!(flash128.size, 2 * BANK_SIZE);
+        assert_eq!(flash128.chip_id, MACRONIX_128K_CHIP_ID);
+        assert_eq!(flash128.bank, 1);
+    }
+
+    #[test]
     fn bank_selection_is_limited_to_physical_flash_banks() {
         let mut flash = Flash::new(None, FlashSize::Flash128k);
         unlock_and_command(&mut flash, 0xB0);
