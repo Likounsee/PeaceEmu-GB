@@ -1656,17 +1656,18 @@ mod dma_fifo_trigger_tests {
             samples: captured.clone(),
         });
 
-        // The resampler's first output is the previous (initially silent)
-        // sample. The second boundary emits the configured square-wave sample.
-        sound.on_sample(&mut audio);
-        sound.on_sample(&mut audio);
+        // The FIR resampler has a deliberate group delay. Feed enough
+        // constant-wave samples to reach its steady state before checking the
+        // independent left/right routing and master-volume gains.
+        for _ in 0..64 {
+            sound.on_sample(&mut audio);
+        }
 
         let samples = captured.borrow();
-        assert_eq!(samples.len(), 2);
-        assert_eq!(samples[0], [0, 0]);
+        assert!(!samples.is_empty());
         assert_eq!(
-            samples[1],
-            [15_120, 7_560],
+            samples.last(),
+            Some(&[15_120, 7_560]),
             "left and right PSG routes must use their own master volume"
         );
     }
@@ -1751,8 +1752,9 @@ mod dma_fifo_trigger_tests {
         let mut audio: DynAudioInterface = Box::new(CapturingAudio {
             samples: captured.clone(),
         });
-        sound.on_sample(&mut audio);
-        sound.on_sample(&mut audio);
+        for _ in 0..64 {
+            sound.on_sample(&mut audio);
+        }
 
         assert_eq!(sound.dmg_volume_ratio, DMG_RATIOS[0]);
         assert_eq!(sound.dma_sound[0].volume_shift, 1);
