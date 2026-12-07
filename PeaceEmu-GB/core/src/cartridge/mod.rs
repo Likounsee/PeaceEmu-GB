@@ -96,6 +96,17 @@ impl Cartridge {
         self.backup.rebind_persistence_from(&active.backup);
     }
 
+    /// Normalize decoded backup state to supported in-memory geometry without
+    /// retaining or opening any serialized host filesystem path.
+    pub(crate) fn sanitize_backup_state(&mut self) {
+        match &mut self.backup {
+            BackupMedia::Sram(memory) => memory.reset_in_memory(0x8000),
+            BackupMedia::Flash(flash) => flash.sanitize_for_restore(),
+            BackupMedia::Eeprom(eeprom) => eeprom.sanitize_for_restore(),
+            BackupMedia::Undetected => {}
+        }
+    }
+
     /// Capture the active cartridge save memory independently from its backing path.
     /// Save states need this snapshot because BackupFile's legacy serialized shape
     /// intentionally contains only the save geometry and path.
