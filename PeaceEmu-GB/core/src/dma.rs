@@ -555,6 +555,11 @@ impl DmaController {
     }
 
     pub fn activate_channel(&mut self, channel_id: usize) {
+        if channel_id >= self.channels.len() {
+            log::warn!("ignored DMA activation for invalid channel {channel_id}");
+            return;
+        }
+
         // The delayed immediate-start event may outlive a control-register write.
         // Never start a channel that software has disabled in the meantime.
         let channel = &self.channels[channel_id];
@@ -564,6 +569,10 @@ impl DmaController {
     }
 
     pub fn deactivate_channel(&mut self, channel_id: usize) {
+        if channel_id >= self.channels.len() {
+            log::warn!("ignored DMA deactivation for invalid channel {channel_id}");
+            return;
+        }
         self.pending_set &= !(1 << channel_id);
     }
 }
@@ -602,6 +611,17 @@ mod tests {
 
 
 
+
+    #[test]
+    fn invalid_dma_channel_activation_and_deactivation_are_ignored() {
+        let mut dmac = DmaController::new(interrupt_flags());
+
+        dmac.activate_channel(usize::MAX);
+        dmac.deactivate_channel(usize::MAX);
+
+        assert!(!dmac.is_active());
+        assert_eq!(dmac.pending_set, 0);
+    }
 
     #[test]
     fn reconnecting_dma_controller_discards_reserved_pending_bits() {
