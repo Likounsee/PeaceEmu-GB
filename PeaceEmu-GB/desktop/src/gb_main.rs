@@ -35,7 +35,7 @@ fn parse_keys(value:&str)->Option<[i32;8]>{
         .collect::<Result<Vec<_>,_>>().ok()?.try_into().ok()
 }
 
-fn data_path(rom:&Path,extension:&str)->Result<PathBuf,String>{
+fn data_path(rom:&Path,extension:&str,fingerprint:u64)->Result<PathBuf,String>{
     let root=if let Some(local)=std::env::var_os("LOCALAPPDATA"){
         PathBuf::from(local).join("PeaceEmu")
     }else if let Some(data)=std::env::var_os("XDG_DATA_HOME"){
@@ -44,7 +44,7 @@ fn data_path(rom:&Path,extension:&str)->Result<PathBuf,String>{
         PathBuf::from(home).join(".local/share/PeaceEmu")
     }else{return Err("No writable user data directory is available".into());};
     let name=rom.file_name().and_then(|v|v.to_str()).ok_or("ROM filename is not valid UTF-8")?;
-    Ok(root.join("saves/gb").join(format!("{name}.{extension}")))
+    Ok(root.join("saves/gb").join(format!("{name}-{fingerprint:016x}.{extension}")))
 }
 
 fn next_frame_delay(deadline:&mut Instant,period:Duration,now:Instant)->Duration{
@@ -136,7 +136,7 @@ fn run()->Result<(),String>{
     }else{DEFAULT_KEYS};
     let mut mapped_keys=key_codes.map(key_from_vk);
     let mut game=build_machine(&rom,boot.as_deref(),model)?;
-    let battery_path=data_path(&rom_path,"sav")?;
+    let battery_path=data_path(&rom_path,"sav",game.rom_fingerprint())?;
     if game.has_battery()&&battery_path.is_file(){
         let saved=std::fs::read(&battery_path).map_err(|error|format!("Could not read battery save: {error}"))?;
         game.load_persistent_data(&saved).map_err(|error|format!("Battery save does not match this ROM: {error}"))?;
@@ -195,13 +195,13 @@ fn run()->Result<(),String>{
                     "TURBO_MUTE_AUDIO"=>mute=parts.next().is_some_and(|v|v=="1"),
                     "KEYS"=>if let Some(value)=parts.next(){if let Some(keys)=parse_keys(value){mapped_keys=keys.map(key_from_vk);}},
                     "SAVE_STATE"=>match game.save_state().and_then(|bytes|{
-                        let path=data_path(&rom_path,"state").map_err(peaceemu_gb_core::SaveStateError::Codec)?;
+                        let path=data_path(&rom_path,"state",game.rom_fingerprint()).map_err(peaceemu_gb_core::SaveStateError::Codec)?;
                         if let Some(parent)=path.parent(){std::fs::create_dir_all(parent).map_err(|e|peaceemu_gb_core::SaveStateError::Codec(e.to_string()))?;}
                         std::fs::write(path,bytes).map_err(|e|peaceemu_gb_core::SaveStateError::Codec(e.to_string()))
                     }){
                         Ok(())=>send_event("EVENT|SAVE_STATE|OK"),Err(error)=>send_event(&format!("ERROR Save state: {error}")),
                     },
-                    "LOAD_STATE"=>match data_path(&rom_path,"state").and_then(|path|std::fs::read(path).map_err(|e|format!("Could not read state: {e}"))).and_then(|bytes|game.load_state(&bytes).map_err(|e|format!("Could not restore state: {e}"))){
+                    "LOAD_STATE"=>match data_path(&rom_path,"state",game.rom_fingerprint()).and_then(|path|std::fs::read(path).map_err(|e|format!("Could not read state: {e}"))).and_then(|bytes|game.load_state(&bytes).map_err(|e|format!("Could not restore state: {e}"))){
                         Ok(())=>send_event("EVENT|LOAD_STATE|OK"),Err(error)=>send_event(&format!("ERROR {error}")),
                     },
                     "RESET"=>match build_machine(&rom,boot.as_deref(),model){
