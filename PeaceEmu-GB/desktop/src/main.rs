@@ -105,25 +105,12 @@ fn save_data_root() -> Result<PathBuf, String> {
 
 /// Stable, non-cryptographic identity for isolating per-ROM save-state files.
 /// FNV-1a is used only as a filename discriminator, never as a security check.
-fn rom_fingerprint(rom: &Path) -> Result<u64, String> {
-    let mut file = std::fs::File::open(rom)
-        .map_err(|error| format!("Could not open ROM for save-state identity: {error}"))?;
-    let mut buffer = [0_u8; 64 * 1024];
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-
-    loop {
-        let read = file
-            .read(&mut buffer)
-            .map_err(|error| format!("Could not fingerprint ROM: {error}"))?;
-        if read == 0 {
-            break;
-        }
-        for byte in &buffer[..read] {
-            hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    }
-
-    Ok(hash)
+/// Hash the exact bytes that are passed to GamepakBuilder so the identity can
+/// never race a second read of a ROM path that was replaced in the meantime.
+fn rom_fingerprint(rom_bytes: &[u8]) -> u64 {
+    rom_bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
 }
 
 const MAX_STATE_FILE_COMPONENT_BYTES: usize = 255;
@@ -160,9 +147,8 @@ fn legacy_state_path_in(root: &Path, rom: &Path) -> Result<PathBuf, String> {
 
 fn save_state_paths(
     rom: &Path,
-    fingerprint: &Result<u64, String>,
+    fingerprint: u64,
 ) -> Result<(PathBuf, PathBuf), String> {
-    let fingerprint = *fingerprint.as_ref().map_err(|error| error.clone())?;
     let root = save_data_root()?;
     Ok((
         state_path_in(&root, rom, fingerprint)?,
@@ -405,10 +391,12 @@ fn run() -> Result<(), String> {
     if !rom.is_file() {
         return Err(format!("ROM not found: {}", rom.display()));
     }
-    // Fingerprint failures and missing user data directories must not stop
-    // gameplay. Save-state paths are resolved only when SAVE_STATE/LOAD_STATE
-    // is actually requested.
-    let fingerprint = rom_fingerprint(&rom);
+    // Read the ROM once. The exact same bytes determine its save-state
+    // identity and are moved into GamepakBuilder, eliminating a path-replacement
+    // race between fingerprinting and cartridge loading.
+    let rom_bytes = std::fs::read(&rom)
+        .map_err(|error| format!("Could not read GBA ROM: {error}"))?;
+    let fingerprint = rom_fingerprint(&rom_bytes);
 
     let rest = args.collect::<Vec<_>>();
     let bios_index = rest.iter().position(|arg| arg == "--bios")
@@ -437,7 +425,7 @@ fn run() -> Result<(), String> {
     let mut mapped_keys = key_codes.map(key_from_vk);
 
     let cartridge = GamepakBuilder::new()
-        .file(&rom)
+        .take_buffer(rom_bytes.into_boxed_slice())
         .build()
         .map_err(|error| format!("Could not load GBA cartridge: {error}"))?;
 
@@ -546,7 +534,7 @@ fn run() -> Result<(), String> {
                         }
                     }
                     "SAVE_STATE" => match gba.save_state() {
-                        Ok(bytes) => match save_state_paths(&rom, &fingerprint)
+                        Ok(bytes) => match save_state_paths(&rom, fingerprint)
                             .and_then(|(path, _)| write_state_atomically(&path, &bytes))
                         {
                             Ok(()) => send_event("EVENT|SAVE_STATE|OK"),
@@ -741,14 +729,14 @@ mod tests {
         let path = temp_path("fingerprint.gba");
         std::fs::write(&path, b"first ROM contents").unwrap();
 
-        let first = rom_fingerprint(&path).unwrap();
-        assert_eq!(first, rom_fingerprint(&path).unwrap());
+        let first_bytes = b"first ROM contents";
+        let first = rom_fingerprint(first_bytes);
+        assert_eq!(first, rom_fingerprint(first_bytes));
 
-        std::fs::write(&path, b"different ROM contents").unwrap();
-        let second = rom_fingerprint(&path).unwrap();
+        let second = rom_fingerprint(b"different ROM contents");
         assert_ne!(first, second);
 
-        std::fs::remove_file(path).unwrap();
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
