@@ -266,7 +266,7 @@ fn run() -> Result<(), String> {
             match line {
                 Ok(command) if command.len() <= 256 => {
                     if sender.send(command).is_err() {
-                        break;
+                        return;
                     }
                 }
                 Ok(_) => eprintln!("Ignoring oversized host command"),
@@ -276,6 +276,9 @@ fn run() -> Result<(), String> {
                 }
             }
         }
+        // If PeaceEmu exits unexpectedly and closes stdin, do not leave an
+        // orphaned emulator window running in the background.
+        let _ = sender.send("QUIT".to_owned());
     });
 
     let mut pressed_keys = HashSet::new();
