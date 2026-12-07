@@ -1,5 +1,8 @@
 use ghostengine::prelude::{Color, DesktopHost, Framebuffer, HostEvent, HostRunControl};
-use peaceemu_gb_core::{GameBoy, JoypadButton, ModelSelection, DOTS_PER_FRAME};
+use peaceemu_gb_core::{
+    GameBoy, JoypadButton, ModelSelection, DOTS_PER_FRAME, GBA_SCREEN_WIDTH,
+    GBA_SCREEN_HEIGHT, GBA_LEGACY_VIEWPORT_X, GBA_LEGACY_VIEWPORT_Y,
+};
 use sdl2::audio::{AudioQueue, AudioSpecDesired};
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
@@ -10,10 +13,6 @@ use std::time::{Duration, Instant};
 
 const WIDTH:usize=160;
 const HEIGHT:usize=144;
-const GBA_WIDTH:usize=240;
-const GBA_HEIGHT:usize=160;
-const GBA_VIEWPORT_X:usize=40;
-const GBA_VIEWPORT_Y:usize=8;
 const FRAME_RATE:f64=59.7275;
 const MAX_ROM_BYTES:u64=16*1024*1024;
 const DEFAULT_KEYS:[i32;8]=[0x27,0x25,0x26,0x28,0x5A,0x58,0x20,0x0D];
@@ -60,8 +59,8 @@ fn next_frame_delay(deadline:&mut Instant,period:Duration,now:Instant)->Duration
 fn present_frame(target:&mut Framebuffer,pixels:&[u32],gba_compatibility:bool){
     let width=target.width();let height=target.height();
     if width==0||height==0||pixels.len()!=WIDTH*HEIGHT{return;}
-    let logical_width=if gba_compatibility{GBA_WIDTH}else{WIDTH};
-    let logical_height=if gba_compatibility{GBA_HEIGHT}else{HEIGHT};
+    let logical_width=if gba_compatibility{GBA_SCREEN_WIDTH}else{WIDTH};
+    let logical_height=if gba_compatibility{GBA_SCREEN_HEIGHT}else{HEIGHT};
     let scale=(width as f64/logical_width as f64).min(height as f64/logical_height as f64);
     let out_w=((logical_width as f64*scale).round() as u32).clamp(1,width);
     let out_h=((logical_height as f64*scale).round() as u32).clamp(1,height);
@@ -74,10 +73,10 @@ fn present_frame(target:&mut Framebuffer,pixels:&[u32],gba_compatibility:bool){
         for x in 0..out_w{
             let logical_x=(u64::from(x)*logical_width as u64/u64::from(out_w)) as usize;
             let (red,green,blue)=if gba_compatibility {
-                if (GBA_VIEWPORT_X..GBA_VIEWPORT_X+WIDTH).contains(&logical_x)
-                    && (GBA_VIEWPORT_Y..GBA_VIEWPORT_Y+HEIGHT).contains(&logical_y) {
-                    let source_x=logical_x-GBA_VIEWPORT_X;
-                    let source_y=logical_y-GBA_VIEWPORT_Y;
+                if (GBA_LEGACY_VIEWPORT_X..GBA_LEGACY_VIEWPORT_X+WIDTH).contains(&logical_x)
+                    && (GBA_LEGACY_VIEWPORT_Y..GBA_LEGACY_VIEWPORT_Y+HEIGHT).contains(&logical_y) {
+                    let source_x=logical_x-GBA_LEGACY_VIEWPORT_X;
+                    let source_y=logical_y-GBA_LEGACY_VIEWPORT_Y;
                     let pixel=pixels[source_y*WIDTH+source_x];
                     ((pixel>>16) as u8,(pixel>>8) as u8,pixel as u8)
                 } else {
