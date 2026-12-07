@@ -34,8 +34,15 @@ fn key_from_vk(code:i32)->Option<&'static str>{
 }
 
 fn parse_keys(value:&str)->Option<[i32;8]>{
-    value.split(',').map(str::trim).map(str::parse::<i32>)
-        .collect::<Result<Vec<_>,_>>().ok()?.try_into().ok()
+    let values=value.split(',').map(str::trim).map(str::parse::<i32>)
+        .collect::<Result<Vec<_>,_>>().ok()?;
+    match values.len(){
+        8=>values.try_into().ok(),
+        // PeaceEmu's shared GBA-family profile sends A, B, Select, Start,
+        // directions, R and L. GB hardware consumes the first eight controls.
+        10=>values[..8].try_into().ok(),
+        _=>None,
+    }
 }
 
 fn data_path(rom:&Path,extension:&str,fingerprint:u64)->Result<PathBuf,String>{
@@ -181,8 +188,8 @@ fn run(default_model:ModelSelection)->Result<(),String>{
         Some(std::fs::read(path).map_err(|error|format!("Could not read boot ROM: {error}"))?)
     }else{None};
     let key_codes=if let Some(i)=rest.iter().position(|v|v=="--keys"){
-        parse_keys(rest.get(i+1).ok_or("--keys requires eight comma-separated virtual-key codes")?)
-            .ok_or("--keys requires exactly eight comma-separated integer codes")?
+        parse_keys(rest.get(i+1).ok_or("--keys requires eight or ten comma-separated virtual-key codes")?)
+            .ok_or("--keys requires eight or ten comma-separated integer codes")?
     }else{DEFAULT_KEYS};
     let mut mapped_keys=key_codes.map(key_from_vk);
     let mut game=build_machine(&rom,boot.as_deref(),model)?;
@@ -329,6 +336,13 @@ mod tests {
             ModelSelection::GbaCompatibility
         );
         assert!(parse_model_selection(Some("invalid"), ModelSelection::Auto).is_err());
+    }
+
+    #[test]
+    fn shared_gba_key_profile_is_accepted_for_gb_and_ignores_r_l() {
+        assert_eq!(parse_keys("1,2,3,4,5,6,7,8,9,10"),Some([1,2,3,4,5,6,7,8]));
+        assert_eq!(parse_keys("1,2,3,4,5,6,7,8"),Some([1,2,3,4,5,6,7,8]));
+        assert!(parse_keys("1,2,3,4,5,6,7,8,9").is_none());
     }
 
     #[test]
