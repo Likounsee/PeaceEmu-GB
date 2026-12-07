@@ -700,6 +700,7 @@ impl GameBoyAdvance {
         audio_interface: DynAudioInterface,
     ) -> Result<GameBoyAdvance, bincode::error::DecodeError> {
         let mut decoded = decode_save_state(savestate)?;
+        decoded.cartridge.sanitize_backup_state();
         let rom_header = crate::cartridge::header::parse(&rom).map_err(|error| {
             log::error!("could not parse ROM while restoring save state: {error}");
             bincode::error::DecodeError::Other("save state ROM could not be parsed")
