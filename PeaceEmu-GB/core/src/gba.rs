@@ -1760,7 +1760,7 @@ mod dma_execution_tests {
             values[3],
             "second burst must increment from the reloaded destination",
         );
-        assert!(gba.io_devs.dmac.channels[0].ctrl.is_enabled());
+        assert!((gba.io_devs.dmac.read_16(0, 10) & (1 << 15)) != 0);
     }
 
     #[test]
