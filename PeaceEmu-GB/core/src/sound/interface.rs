@@ -45,8 +45,46 @@ impl AudioInterface for SimpleAudioInterface {
 
     #[inline]
     fn push_sample(&mut self, sample: &StereoSample<i16>) {
-        let _ = self.producer.try_push(sample[0]);
-        let _ = self.producer.try_push(sample[1]);
+        // A stereo frame is indivisible: never enqueue only its left or right
+        // channel when the host buffer has room for a single sample.
+        if self.producer.vacant_len() >= sample.len() {
+            let pushed = self.producer.push_slice(sample);
+            debug_assert_eq!(pushed, sample.len());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stereo_frame_is_dropped_atomically_when_only_one_slot_remains() {
+        let (mut audio, mut consumer) = SimpleAudioInterface::create_channel(44_100, Some(2));
+
+        audio.push_sample(&[10, 20]);
+        assert_eq!(consumer.try_pop(), Some(10));
+
+        // One slot is vacant, but a stereo frame needs two. Dropping the
+        // complete frame preserves left/right channel alignment.
+        audio.push_sample(&[30, 40]);
+
+        assert_eq!(consumer.try_pop(), Some(20));
+        assert_eq!(consumer.try_pop(), None);
+    }
+
+    #[test]
+    fn stereo_frame_is_enqueued_in_channel_order() {
+        let (mut audio, mut consumer) = SimpleAudioInterface::create_channel(44_100, Some(4));
+
+        audio.push_sample(&[10, 20]);
+        audio.push_sample(&[30, 40]);
+
+        assert_eq!(consumer.try_pop(), Some(10));
+        assert_eq!(consumer.try_pop(), Some(20));
+        assert_eq!(consumer.try_pop(), Some(30));
+        assert_eq!(consumer.try_pop(), Some(40));
+        assert_eq!(consumer.try_pop(), None);
     }
 }
 
