@@ -1547,8 +1547,10 @@ mod dma_fifo_trigger_tests {
             sound.sound_bias = (resolution << 14) | 0x3fff; // Reserved bits are deliberately set.
             sound.cycles_per_sample = 0;
             sound.sample_rate = f32::NAN;
+            let mut resampler_output = Vec::new();
+            sound.resampler.feed(&[0.25, -0.25], &mut resampler_output);
+            assert_ne!(sound.resampler.phase(), 0.0);
             sound.resampler.in_freq = 0.0;
-            sound.resampler.phase = 0.75;
 
             let mut audio: DynAudioInterface = NullAudio::new();
             let next_event = sound.on_sample(&mut audio);
@@ -1557,7 +1559,7 @@ mod dma_fifo_trigger_tests {
             assert_eq!(sound.cycles_per_sample, expected_cycles);
             assert_eq!(sound.sample_rate, (32_768usize << resolution) as f32);
             assert_eq!(sound.resampler.in_freq, sound.sample_rate);
-            assert_eq!(sound.resampler.phase, 0.0);
+            assert_eq!(sound.resampler.phase(), 0.0);
             assert_eq!(sound.sound_bias, ((resolution << 14) | 0x03fe));
         }
     }
