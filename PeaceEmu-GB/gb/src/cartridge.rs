@@ -313,9 +313,9 @@ impl Cartridge {
         if ram_len != expected_ram || has_rtc != expected_rtc {
             return Err(CartridgeError::InvalidPersistentData);
         }
-        let expected_len = data_offset + ram_len + if has_rtc { 9 } else { 0 };
-        if data.len() != expected_len { return Err(CartridgeError::InvalidPersistentData); }
-        let rtc_offset = data_offset + ram_len;
+        let rtc_offset=data_offset.checked_add(ram_len).ok_or(CartridgeError::InvalidPersistentData)?;
+        let expected_len=rtc_offset.checked_add(if has_rtc{9}else{0}).ok_or(CartridgeError::InvalidPersistentData)?;
+        if data.len()!=expected_len{return Err(CartridgeError::InvalidPersistentData);}
         if has_rtc {
             let clock: [u8; 5] = data[rtc_offset..rtc_offset + 5].try_into().map_err(|_| CartridgeError::InvalidPersistentData)?;
             let subcycles = u32::from_le_bytes(data[rtc_offset + 5..rtc_offset + 9].try_into().map_err(|_| CartridgeError::InvalidPersistentData)?);
