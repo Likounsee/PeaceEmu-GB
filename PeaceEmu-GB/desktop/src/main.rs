@@ -451,6 +451,7 @@ fn run() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{is_game_boy_rom_path, key_from_vk, next_frame_delay, parse_key_codes, DEFAULT_KEYS};
+    use std::path::Path;
     use std::time::{Duration, Instant};
 
     #[test]
