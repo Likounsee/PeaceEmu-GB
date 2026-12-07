@@ -80,7 +80,7 @@ Optional controller mapping uses ten comma-separated virtual-key codes in this o
 
 ### Save-state safety and compatibility
 
-Desktop save states are stored separately per ROM content fingerprint, so two ROMs with the same filename do not overwrite each other's states. New state files are written through a same-directory temporary file and atomically replaced, including the Windows replacement path. Reads and core decoding are capped at 16 MiB to reject oversized or malformed local state files before unbounded deserialization.
+Desktop save states are stored separately per ROM content fingerprint, so two ROMs with the same filename do not overwrite each other's states. New state files are written through a same-directory temporary file and atomically replaced, including the Windows replacement path. Desktop file reads are capped at 16 MiB before bytes reach the core decoder, preventing unbounded allocation from oversized local state files.
 
 New snapshots do not embed host cartridge-save paths. Restoring a state rebinds cartridge persistence to the currently loaded ROM's active .sav file, rather than trusting a path contained in the state. Legacy state-file locations are used only when no ROM-specific state exists, and older serialized core layouts remain supported.
 
