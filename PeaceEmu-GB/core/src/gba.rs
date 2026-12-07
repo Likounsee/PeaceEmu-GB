@@ -713,6 +713,10 @@ impl GameBoyAdvance {
         let scheduler = decoded.scheduler.make_shared();
         let mut io_devs = Shared::new(decoded.io_devs);
         let mut cartridge = decoded.cartridge;
+        // Never trust a save-state's serialized filesystem path. Rebind the
+        // decoded backup controller to the active cartridge's already-open
+        // save file before restoring snapshot bytes or replacing cartridge state.
+        cartridge.rebind_backup_persistence_from(&self.sysbus.cartridge);
         cartridge.restore_backup_save_snapshot(decoded.backup_save_snapshot);
         cartridge.set_rom_bytes(rom);
         io_devs.connect_irq(interrupts.clone());
