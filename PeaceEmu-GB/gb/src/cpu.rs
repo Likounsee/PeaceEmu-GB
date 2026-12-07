@@ -267,6 +267,65 @@ mod tests {
             assert!(cpu.step(&mut bus).is_ok(),"CB opcode {opcode:02X}");
         }
     }
+    #[test]
+    fn alu_add_adc_sub_sbc_and_cp_match_exhaustive_8_bit_reference() {
+        let cases = [
+            (0x80u8, false, false), // ADD A,B
+            (0x88, true, false),    // ADC A,B
+            (0x90, false, true),    // SUB B
+            (0x98, true, true),     // SBC A,B
+            (0xB8, false, true),    // CP B
+        ];
+        let mut bus = TestBus::default();
+        let mut cpu = Sm83::new();
+        for (opcode, uses_carry, subtract) in cases {
+            bus.mem[0x0100] = opcode;
+            for a in 0u16..=255 {
+                for b in 0u16..=255 {
+                    for carry_in in 0u16..=u16::from(uses_carry) {
+                        cpu.a = a as u8;
+                        cpu.b = b as u8;
+                        cpu.f = if carry_in != 0 { C } else { 0 };
+                        cpu.pc = 0x0100;
+                        cpu.ime = false;
+                        cpu.ime_delay = 0;
+                        cpu.halted = false;
+                        cpu.stopped = false;
+                        cpu.halt_bug = false;
+
+                        cpu.step(&mut bus).unwrap();
+                        let (result, flags) = if subtract {
+                            let borrow = if uses_carry { carry_in } else { 0 };
+                            let difference = a as i32 - b as i32 - borrow as i32;
+                            let result = difference as u8;
+                            let half_borrow = (a & 0x0F) < ((b & 0x0F) + borrow);
+                            let flags = N
+                                | if result == 0 { Z } else { 0 }
+                                | if half_borrow { H } else { 0 }
+                                | if difference < 0 { C } else { 0 };
+                            (result, flags)
+                        } else {
+                            let carry = if uses_carry { carry_in } else { 0 };
+                            let sum = a + b + carry;
+                            let result = sum as u8;
+                            let half_carry = (a & 0x0F) + (b & 0x0F) + carry > 0x0F;
+                            let flags = if result == 0 { Z } else { 0 }
+                                | if half_carry { H } else { 0 }
+                                | if sum > 0xFF { C } else { 0 };
+                            (result, flags)
+                        };
+                        if opcode == 0xB8 {
+                            assert_eq!(cpu.a, a as u8, "CP changed A for A={a:02X}, B={b:02X}");
+                        } else {
+                            assert_eq!(cpu.a, result, "opcode {opcode:02X}, A={a:02X}, B={b:02X}, carry={carry_in}");
+                        }
+                        assert_eq!(cpu.f, flags, "flags for opcode {opcode:02X}, A={a:02X}, B={b:02X}, carry={carry_in}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test] fn arithmetic_flags_cover_carry_and_borrow_edges() {
         let mut bus=TestBus::default();bus.mem[0x100..0x106].copy_from_slice(&[0x3E,0xFF,0xC6,0x01,0xD6,0x01]);
         let mut cpu=Sm83::new();cpu.step(&mut bus).unwrap();cpu.step(&mut bus).unwrap();
