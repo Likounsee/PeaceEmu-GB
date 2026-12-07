@@ -12,7 +12,7 @@ pub struct StepOutcome {
 
 /// Errors while encoding or restoring a complete emulator save state.
 #[derive(Debug,Clone,PartialEq,Eq)]
-pub enum SaveStateError { InvalidHeader, UnsupportedVersion(u16), TooLarge, Codec(String), WrongRom, WrongHardwareMode, GbaModeDoesNotUseGbBootRom }
+pub enum SaveStateError { InvalidHeader, UnsupportedVersion(u16), TooLarge, Codec(String), WrongRom, WrongHardwareMode }
 impl core::fmt::Display for SaveStateError {
     fn fmt(&self,f:&mut core::fmt::Formatter<'_>)->core::fmt::Result {
         match self {
@@ -22,7 +22,6 @@ impl core::fmt::Display for SaveStateError {
             Self::Codec(message)=>write!(f,"save-state codec error: {message}"),
             Self::WrongRom=>write!(f,"save state belongs to a different ROM"),
             Self::WrongHardwareMode=>write!(f,"save state belongs to a different hardware mode"),
-            Self::GbaModeDoesNotUseGbBootRom=>write!(f,"GBA backward-compatibility mode uses the GBA BIOS path, not a DMG/CGB boot ROM"),
         }
     }
 }
@@ -49,7 +48,7 @@ impl GameBoy {
     pub fn from_rom_with_boot_rom(rom:Vec<u8>,selection:ModelSelection,boot_rom:Vec<u8>)->Result<Self,CartridgeError> {
         let cartridge=Cartridge::from_bytes(rom)?;
         if selection == ModelSelection::GbaCompatibility {
-            return Err(CartridgeError::InvalidBootRomSize { expected: 0, actual: boot_rom.len() });
+            return Err(CartridgeError::GbaCompatibilityBootRomUnsupported);
         }
         let mut machine=Self::from_cartridge(cartridge,selection)?;
         machine.bus.set_boot_rom(boot_rom)?;
@@ -305,7 +304,7 @@ mod tests {
             ModelSelection::GbaCompatibility,
             vec![0; 0x100],
         ).unwrap_err();
-        assert!(matches!(error, CartridgeError::InvalidBootRomSize { expected: 0, actual: 0x100 }));
+        assert_eq!(error, CartridgeError::GbaCompatibilityBootRomUnsupported);
     }
 
     #[test]
