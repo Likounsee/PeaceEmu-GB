@@ -78,6 +78,7 @@ impl Sm83 {
     pub fn step<B:CpuBus>(&mut self,bus:&mut B)->Result<u8,CpuFault> {
         if bus.stalled() { bus.tick(4); return Ok(1); }
         let ie=bus.read8(0xFFFF); let flags=bus.read8(0xFF0F); let pending=ie & flags & 0x1F;
+        if self.stopped { return Ok(0); }
         if pending != 0 { self.halted=false; }
         if self.ime && pending != 0 {
             let bit=pending.trailing_zeros() as u8;
@@ -88,7 +89,6 @@ impl Sm83 {
             bus.tick(20);
             return Ok(5);
         }
-        if self.stopped { return Ok(0); }
         if self.halted { bus.tick(4); return Ok(1); }
         let pc=self.pc;
         let opcode=self.fetch8(bus);
