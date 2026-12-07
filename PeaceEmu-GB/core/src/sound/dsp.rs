@@ -140,6 +140,11 @@ impl CosineResampler {
     }
 
     #[inline]
+    pub(super) fn phase(&self) -> f32 {
+        self.phase
+    }
+
+    #[inline]
     pub fn output_rate(&self) -> f32 {
         self.out_freq
     }
