@@ -90,7 +90,7 @@ impl MemoryBus {
     pub(crate) fn is_valid(&self)->bool {
         self.vram.len()==0x4000&&self.wram.len()==0x8000&&self.oam.len()==0xA0&&self.hram.len()==0x7F&&self.io.len()==0x80
         &&self.bg_palette_ram.len()==64&&self.obj_palette_ram.len()==64&&self.vram_bank<=1&&(1..=7).contains(&self.wram_bank)
-        &&self.ppu_mode<=3&&self.ppu_mode==self.io[0x41]&3&&self.dma_cycles_remaining<=1280&&self.hdma_remaining_blocks<=128&&self.hdma_cycles_remaining<=8192
+        &&self.ppu_mode<=3&&self.ppu_mode==(self.io[0x41]&3)&&self.dma_cycles_remaining<=1280&&self.hdma_remaining_blocks<=128&&self.hdma_cycles_remaining<=8192
         &&self.hdma_source&0x0F==0&&(0x8000..=0x9FFF).contains(&self.hdma_destination)&&self.hdma_destination&0x0F==0
         &&self.bg_palette_index&0x40==0&&self.obj_palette_index&0x40==0
         &&self.boot_rom.as_ref().is_none_or(|rom|rom.len()==if self.mode.has_cgb_hardware(){0x900}else{0x100})
