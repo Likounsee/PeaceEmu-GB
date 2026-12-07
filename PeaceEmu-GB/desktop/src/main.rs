@@ -199,9 +199,6 @@ fn run() -> Result<(), String> {
     };
     let mut gba = GameBoyAdvance::new(bios, cartridge, audio);
     gba.skip_bios();
-    let initial_state = gba
-        .save_state()
-        .map_err(|error| format!("Could not create initial GBA state: {error}"))?;
 
     let window = video
         .window(
@@ -354,9 +351,10 @@ fn run() -> Result<(), String> {
                     Ok(()) => send_event("EVENT|LOAD_STATE|OK"),
                     Err(error) => send_event(&format!("ERROR {error}")),
                 },
-                "RESET" => match gba.restore_state(&initial_state) {
-                    Ok(()) => send_event("EVENT|RESET|OK"),
-                    Err(error) => send_event(&format!("EVENT|ERROR|Could not reset GBA: {error}")),
+                "RESET" => {
+                    gba.soft_reset();
+                    gba.skip_bios();
+                    send_event("EVENT|RESET|OK");
                 },
                 "TURBO_MUTE_AUDIO" => {
                     turbo_mute_audio = parts.next().is_some_and(|value| value == "1");
