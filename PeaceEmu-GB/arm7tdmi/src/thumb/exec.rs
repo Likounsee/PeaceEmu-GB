@@ -28,7 +28,7 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
             1 => BarrelShiftOpCode::LSR,
             2 => BarrelShiftOpCode::ASR,
             3 => BarrelShiftOpCode::ROR,
-            _ => unsafe { std::hint::unreachable_unchecked() },
+            _ => unreachable!("Thumb shift opcode must fit its two-bit field"),
         };
         let op2 = self.barrel_shift_op(bsop, self.gpr[rs], shift_amount, &mut carry, true);
         self.gpr[rd] = op2;

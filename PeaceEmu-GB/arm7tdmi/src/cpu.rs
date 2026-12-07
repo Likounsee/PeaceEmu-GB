@@ -354,7 +354,7 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
         use ArmCond::*;
         match cond {
             Invalid => {
-                // TODO - we would normally want to panic here
+                // Condition 0b1111 is reserved in ARM7TDMI and does not pass.
                 false
             }
             EQ => self.cpsr.Z(),
@@ -709,6 +709,16 @@ mod instruction_fetch_tests {
         assert_eq!(data_reads.get(), 3);
         assert_eq!(instruction_fetches.get(), 4);
     }
+    #[test]
+    fn reserved_arm_condition_never_passes_even_when_all_flags_are_set() {
+        let bus = Shared::new(crate::SimpleMemory::new(0x100));
+        let mut cpu = Arm7tdmiCore::new(bus);
+        cpu.cpsr.set(0xf000_00d3);
+
+        assert!(!cpu.check_arm_cond(ArmCond::Invalid));
+        assert!(cpu.check_arm_cond(ArmCond::AL));
+    }
+
 }
 
 

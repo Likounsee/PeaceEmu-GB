@@ -183,7 +183,7 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
         };
         let mut s_flag = SET_FLAGS;
         let opcode =
-            AluOpCode::from_u8(OP).unwrap_or_else(|| unsafe { std::hint::unreachable_unchecked() });
+            AluOpCode::from_u8(OP).expect("ARM data-processing opcode must fit its four-bit field");
 
         let mut carry = self.cpsr.C();
         let op2 = if IMM {
