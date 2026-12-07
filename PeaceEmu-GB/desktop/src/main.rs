@@ -262,6 +262,7 @@ fn run() -> Result<(), String> {
     let mut turbo_speed = 4.0_f32;
     let mut turbo_enabled = false;
     let mut turbo_mute_audio = false;
+    let mut fullscreen_toggle_requested = false;
     let mut frame_due = Duration::from_secs_f64(1.0 / 59.7275);
 
     send_event("EVENT|STATE|RUNNING");
@@ -304,7 +305,7 @@ fn run() -> Result<(), String> {
                     }
                     // GhostEngine owns fullscreen globally; F11 is handled by
                     // its native host rather than by a module-specific window.
-                    "FULLSCREEN" => {}
+                    "FULLSCREEN" => fullscreen_toggle_requested = true,
                     "TOGGLE_TURBO" => {
                         turbo_enabled = !turbo_enabled;
                         let speed = if turbo_enabled { turbo_speed } else { 1.0 };
@@ -377,7 +378,10 @@ fn run() -> Result<(), String> {
             }
 
             present_frame(framebuffer, gba.get_frame_buffer());
-            if paused {
+            if fullscreen_toggle_requested {
+                fullscreen_toggle_requested = false;
+                HostRunControl::ToggleFullscreen
+            } else if paused {
                 HostRunControl::RedrawAfter(Duration::from_millis(25))
             } else {
                 HostRunControl::RedrawAfter(frame_due)
