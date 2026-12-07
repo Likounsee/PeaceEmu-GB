@@ -7,7 +7,7 @@ fn collect_roms(root:&Path,output:&mut Vec<PathBuf>)->std::io::Result<()> {
     for entry in std::fs::read_dir(root)? {
         let entry=entry?;let path=entry.path();
         if path.is_dir(){collect_roms(&path,output)?;}
-        else if path.extension().is_some_and(|ext|ext.eq_ignore_ascii_case("gb")||ext.eq_ignore_ascii_case("gbc")){
+        else if path.extension().is_some_and(|ext|{let ext=ext.to_string_lossy();ext.eq_ignore_ascii_case("gb")||ext.eq_ignore_ascii_case("gbc")}){
             output.push(path);
         }
     }
