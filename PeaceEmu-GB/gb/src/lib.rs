@@ -40,6 +40,12 @@ pub const MASTER_CLOCK_HZ: u32 = 4_194_304;
 pub const DOTS_PER_FRAME: u32 = 70_224;
 /// CPU clock in CGB double-speed mode.
 pub const CGB_DOUBLE_SPEED_HZ: u32 = MASTER_CLOCK_HZ * 2;
+/// Native GBA LCD dimensions used by the legacy Game Boy compatibility mode.
+pub const GBA_SCREEN_WIDTH: usize = 240;
+pub const GBA_SCREEN_HEIGHT: usize = 160;
+/// The 160×144 Game Boy picture is centered inside the GBA LCD.
+pub const GBA_LEGACY_VIEWPORT_X: usize = (GBA_SCREEN_WIDTH - SCREEN_WIDTH) / 2;
+pub const GBA_LEGACY_VIEWPORT_Y: usize = (GBA_SCREEN_HEIGHT - SCREEN_HEIGHT) / 2;
 
 #[cfg(test)]
 mod tests {
