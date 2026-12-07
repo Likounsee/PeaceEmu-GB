@@ -13,4 +13,4 @@ path = "src/main.rs"
 [dependencies]
 rustboyadvance-core = { path = "../core" }
 rustboyadvance-utils = { path = "../utils" }
-sdl2 = { version = "0.37.0", features = ["bundled"] }
+sdl2 = { version = "0.37.0", features = ["bundled", "static-link"] }
