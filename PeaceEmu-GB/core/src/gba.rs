@@ -4004,6 +4004,72 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn restoring_pre_detection_eeprom_state_preserves_pending_8k_detection() {
+        use crate::cartridge::BackupMedia;
+
+        let source = test_gba_with_eeprom();
+        let state = source.save_state().expect("pre-detection state should encode");
+        let path = test_save_path("restore-pending-eeprom-detection");
+        let mut target = test_gba_with_eeprom_save_path(Some(&path));
+
+        // Advance the active instance to 8-KiB EEPROM geometry before loading
+        // the earlier state, reproducing a restore across a later detection.
+        let detection_request = eeprom_read_request_8k(0);
+        let source_address = 0x0200_0200;
+        for (index, bit) in detection_request.iter().copied().enumerate() {
+            target.sysbus.store_16(
+                source_address + index as u32 * 2,
+                bit,
+                MemoryAccess::NonSeq,
+            );
+        }
+        run_dma3(
+            &mut target,
+            source_address,
+            crate::cartridge::EEPROM_BASE_ADDR,
+            detection_request.len() as u16,
+            1 << 6,
+        );
+        assert!(matches!(
+            &target.sysbus.cartridge.backup,
+            BackupMedia::Eeprom(eeprom) if !eeprom.is_awaiting_size_detection()
+        ));
+
+        target
+            .restore_state(&state)
+            .expect("pre-detection EEPROM state should restore");
+        assert!(matches!(
+            &target.sysbus.cartridge.backup,
+            BackupMedia::Eeprom(eeprom)
+                if eeprom.is_awaiting_size_detection()
+                    && eeprom.save_snapshot().len() == 512
+        ));
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().len(),
+            512,
+            "restoring the pre-detection snapshot must restore its 512-byte geometry",
+        );
+
+        // The next valid 8-KiB DMA must still be able to identify the larger chip.
+        run_dma3(
+            &mut target,
+            source_address,
+            crate::cartridge::EEPROM_BASE_ADDR,
+            detection_request.len() as u16,
+            1 << 6,
+        );
+        assert!(matches!(
+            &target.sysbus.cartridge.backup,
+            BackupMedia::Eeprom(eeprom)
+                if !eeprom.is_awaiting_size_detection()
+                    && eeprom.save_snapshot().len() == 8192
+        ));
+
+        drop(target);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn newly_created_save_states_do_not_embed_host_backup_paths() {
         let path = test_save_path("save-state-path-redaction");
         let gba = test_gba_with_sram(Some(&path));
