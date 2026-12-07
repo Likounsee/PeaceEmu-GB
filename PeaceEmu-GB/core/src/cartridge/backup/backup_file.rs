@@ -171,7 +171,7 @@ impl BackupFile {
     /// trusted for filesystem access.
     pub(crate) fn rebind_persistence_from(&mut self, active: &Self) {
         self.size = active.size;
-        self.buffer = vec![0xff; active.size];
+        self.buffer = active.buffer.clone();
         self.path = active.path.clone();
         self.file = active.file.as_ref().and_then(|file| {
             file.try_clone()
@@ -312,11 +312,14 @@ mod tests {
     #[test]
     fn decoded_save_memory_rebinds_only_to_the_active_cartridge_file() {
         let path = test_save_path();
-        let active = BackupFile::new(16, Some(path.clone()));
+        let mut active = BackupFile::new(16, Some(path.clone()));
+        active.bytes_mut().fill(0x37);
+        active.flush();
         let mut decoded = BackupFile::new(16, None);
 
         decoded.rebind_persistence_from(&active);
         assert_eq!(decoded.path.as_ref(), Some(&path));
+        assert_eq!(decoded.bytes(), active.bytes(), "legacy states without a snapshot must retain the active save contents");
         assert!(decoded.restore_snapshot(&[0xa5; 16]));
         assert_eq!(fs::read(&path).unwrap(), &[0xa5; 16]);
 
