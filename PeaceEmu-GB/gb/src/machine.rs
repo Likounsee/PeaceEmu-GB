@@ -128,9 +128,15 @@ impl GameBoy {
         let outgoing_self=self.serial_output_bit();let outgoing_peer=peer.serial_output_bit();
         self.serial_external_clock(outgoing_peer);peer.serial_external_clock(outgoing_self);
     }
+    fn is_valid(&self)->bool{
+        let visible_ly=if self.ppu.line()==153&&self.ppu.dot()>=4{0}else{self.ppu.line()};
+        self.bus.mode()==self.mode&&self.bus.is_valid()&&self.ppu.is_valid()&&self.cpu.is_valid()
+            &&self.bus.read(0xFF44)==visible_ly&&self.bus.read(0xFF41)&3==self.ppu.mode() as u8
+    }
+
     /// Serialize the complete machine, including CPU, devices, memory and cartridge state.
     pub fn save_state(&self)->Result<Vec<u8>,SaveStateError> {
-        if !self.cpu.is_valid()||!self.bus.is_valid()||!self.ppu.is_valid(){return Err(SaveStateError::InvalidHeader);}
+        if !self.is_valid(){return Err(SaveStateError::InvalidHeader);}
         let payload=bincode::serde::encode_to_vec(self,bincode::config::standard().with_limit::<67108864>())
             .map_err(|error|SaveStateError::Codec(error.to_string()))?;
         if payload.len()>MAX_SAVE_STATE_BYTES{return Err(SaveStateError::TooLarge);}
@@ -154,9 +160,7 @@ impl GameBoy {
             .map_err(|error|SaveStateError::Codec(error.to_string()))?;
         if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
         if restored.mode!=self.mode{return Err(SaveStateError::WrongHardwareMode);}
-        let visible_ly=if restored.ppu.line()==153&&restored.ppu.dot()>=4{0}else{restored.ppu.line()};
-        if restored.bus.mode()!=restored.mode||!restored.bus.is_valid()||!restored.ppu.is_valid()||!restored.cpu.is_valid()
-            ||restored.bus.read(0xFF44)!=visible_ly||restored.bus.read(0xFF41)&3!=restored.ppu.mode() as u8{return Err(SaveStateError::InvalidHeader);}
+        if !restored.is_valid(){return Err(SaveStateError::InvalidHeader);}
         if restored.bus.cartridge().rom_fingerprint()!=self.bus.cartridge().rom_fingerprint(){return Err(SaveStateError::WrongRom);}
         *self=restored;
         Ok(())
