@@ -142,7 +142,7 @@ impl MemoryBus {
             0xFF6B if self.mode.color_features_enabled() => self.obj_palette_ram[usize::from(self.obj_palette_index & 0x3F)],
             0xFF4D if self.mode.supports_cgb_speed_switch() => 0x7E | (u8::from(self.double_speed) << 7) | u8::from(self.speed_switch_prepared),
             0xFF4D => 0xFF,
-            0xFF4D | 0xFF4F | 0xFF51..=0xFF56 | 0xFF68..=0xFF6B | 0xFF70..=0xFF75 if !self.mode.color_features_enabled() => 0xFF,
+            0xFF4F | 0xFF51..=0xFF56 | 0xFF68..=0xFF6B | 0xFF70..=0xFF75 if !self.mode.color_features_enabled() => 0xFF,
             0xFF55 if self.mode.color_features_enabled() => self.hdma_status(),
             0xFF10..=0xFF26 | 0xFF30..=0xFF3F => self.apu.read(address),
             0xFF00..=0xFF7F => match address { 0xFF4F if self.mode.color_features_enabled() => 0xFE | self.vram_bank, 0xFF70 if self.mode.color_features_enabled() => 0xF8 | self.wram_bank, _ => self.io[usize::from(address - 0xFF00)] },
@@ -425,6 +425,7 @@ mod tests {
     #[test]
     fn gba_legacy_cgb_mode_keeps_color_features_but_disables_native_key1_speed_switch() {
         let mut bus=MemoryBus::new(HardwareMode::GbaCompatibilityCgb,test_cart());
+        assert_eq!(bus.read(0xFF4F),0xFE);
         bus.write(0xFF4F,1);
         assert_eq!(bus.read(0xFF4F),0xFF);
         assert_eq!(bus.read(0xFF4D),0xFF);
