@@ -204,15 +204,8 @@ impl Flash {
         active: &Self,
         preserve_decoded_memory: bool,
     ) {
-        if !preserve_decoded_memory {
-            self.size = active.size;
-            self.chip_id = active.chip_id;
-            self.bank = if active.size > BANK_SIZE {
-                self.bank.min(1)
-            } else {
-                0
-            };
-        }
+        // Geometry and command state come from the decoded machine snapshot;
+        // only legacy states without a memory snapshot borrow active save bytes.
         self.memory
             .rebind_persistence_from(&active.memory, preserve_decoded_memory);
     }
