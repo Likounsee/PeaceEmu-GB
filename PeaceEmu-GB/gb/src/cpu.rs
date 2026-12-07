@@ -72,6 +72,7 @@ impl Sm83 {
     pub fn is_halted(&self)->bool { self.halted }
     pub(crate) fn is_valid(&self)->bool { self.f&0x0F==0&&self.ime_delay<=2&&!(self.halted&&self.stopped) }
     pub fn is_stopped(&self)->bool { self.stopped }
+    pub(crate) fn wake_from_stop(&mut self) { self.stopped=false; }
     pub fn wake(&mut self) { self.halted=false; self.stopped=false; }
 
     /// Execute one instruction or service one interrupt. Returns machine cycles.
