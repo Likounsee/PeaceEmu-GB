@@ -315,6 +315,15 @@ mod tests {
         assert_eq!(target.load_state(&state), Err(SaveStateError::WrongHardwareMode));
     }
 
+    #[test]
+    fn gba_legacy_mode_accepts_cgb_only_cartridges() {
+        let mut bytes=rom(true);
+        bytes[0x143]=0xC0;
+        let game=GameBoy::from_rom(bytes,ModelSelection::GbaCompatibility).unwrap();
+        assert_eq!(game.mode(),HardwareMode::GbaCompatibilityCgb);
+        assert!(game.bus().mode().color_features_enabled());
+    }
+
     #[test] fn cgb_only_cartridges_reject_forced_dmg_hardware() {
         let mut bytes=rom(true);bytes[0x143]=0xC0;
         assert!(matches!(GameBoy::from_rom(bytes,ModelSelection::Dmg),Err(CartridgeError::CgbHardwareRequired)));
