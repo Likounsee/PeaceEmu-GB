@@ -620,6 +620,15 @@ mod tests {
     }
 
     #[test]
+    fn legacy_version_one_persistent_images_remain_importable() {
+        let source=Cartridge::from_bytes(rom(0x10,0x00,0x03)).unwrap();
+        let mut legacy=source.save_persistent_data();
+        legacy[4]=1;legacy.drain(10..18);
+        let mut restored=Cartridge::from_bytes(rom(0x10,0x00,0x03)).unwrap();
+        restored.load_persistent_data(&legacy).unwrap();
+    }
+
+    #[test]
     fn persistent_images_reject_a_different_rom_with_the_same_mapper_and_ram_size() {
         let source=Cartridge::from_bytes(rom(0x10,0x00,0x03)).unwrap();
         let image=source.save_persistent_data();
