@@ -139,7 +139,9 @@ fn present_frame(
         output[1] = (pixel >> 8) as u8;
         output[2] = *pixel as u8;
     }
-    texture.update(None, rgb, DISPLAY_WIDTH * 3)?;
+    texture
+        .update(None, rgb, DISPLAY_WIDTH * 3)
+        .map_err(|error| error.to_string())?;
     canvas.clear();
     canvas.copy(texture, None, None)?;
     canvas.present();
