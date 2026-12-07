@@ -1539,6 +1539,42 @@ mod dma_fifo_trigger_tests {
         }
     }
 
+    struct RateChangingAudio {
+        sample_rate: Rc<Cell<i32>>,
+    }
+
+    impl AudioInterface for RateChangingAudio {
+        fn get_sample_rate(&self) -> i32 {
+            self.sample_rate.get()
+        }
+    }
+
+    #[test]
+    fn host_sample_rate_changes_reconfigure_resampler_at_sample_boundaries() {
+        let mut scheduler = Scheduler::new();
+        let mut sound = SoundController::new(&mut scheduler, 32_768.0);
+        let mut initial_output = Vec::new();
+        sound.resampler.feed(&[0.25, -0.25], &mut initial_output);
+        assert_ne!(sound.resampler.phase(), 0.0);
+
+        let sample_rate = Rc::new(Cell::new(8_192));
+        let mut audio: DynAudioInterface = Box::new(RateChangingAudio {
+            sample_rate: sample_rate.clone(),
+        });
+
+        sound.on_sample(&mut audio);
+        assert_eq!(sound.resampler.output_rate(), 8_192.0);
+        assert_eq!(sound.resampler.phase(), 3.0);
+
+        sample_rate.set(48_000);
+        sound.on_sample(&mut audio);
+        assert_eq!(sound.resampler.output_rate(), 48_000.0);
+        assert!(
+            (sound.resampler.phase() - (32_768.0 / 48_000.0 * 2.0 - 1.0)).abs() < 0.0001,
+            "phase must be rebuilt using the new host rate",
+        );
+    }
+
     #[test]
     fn restored_sample_clock_is_rebuilt_from_sound_bias() {
         for (resolution, expected_cycles) in [(0u16, 512usize), (1, 256), (2, 128), (3, 64)] {
