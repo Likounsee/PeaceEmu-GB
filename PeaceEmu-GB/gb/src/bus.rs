@@ -86,7 +86,9 @@ impl MemoryBus {
         if self.mode.color_features_enabled() && self.ppu_mode==3 && matches!(address,0xFF69|0xFF6B) { return; }
         self.write(address,value);
     }
-    #[inline] pub(crate) fn cpu_stalled(&self)->bool {self.dma_cycles_remaining!=0||self.hdma_cycles_remaining!=0}
+    /// CGB General DMA halts the CPU; OAM DMA only blocks non-HRAM bus accesses.
+    /// The CPU must keep executing HRAM-resident code while OAM DMA owns the bus.
+    #[inline] pub(crate) fn cpu_stalled(&self)->bool {self.hdma_cycles_remaining!=0}
     pub(crate) fn is_valid(&self)->bool {
         self.vram.len()==0x4000&&self.wram.len()==0x8000&&self.oam.len()==0xA0&&self.hram.len()==0x7F&&self.io.len()==0x80
         &&self.bg_palette_ram.len()==64&&self.obj_palette_ram.len()==64&&self.vram_bank<=1&&(1..=7).contains(&self.wram_bank)
@@ -329,19 +331,34 @@ mod tests {
         assert_eq!(bus.read(0xFF00)&1,0);
         assert_ne!(bus.interrupt_flags()&0x10,0);
     }
-    #[test] fn oam_dma_copies_page_and_stalls_cpu_bus_for_640_t_cycles() {
+    #[test] fn oam_dma_blocks_external_bus_but_keeps_hram_accessible_for_640_t_cycles() {
         let mut bus=MemoryBus::new(HardwareMode::Dmg,test_cart());
         for i in 0..0xA0u16 {bus.write(0xC000+i,i as u8);}
         bus.write(0xFF80,0x5A);
         bus.write(0xFF46,0xC0);
         assert_eq!(bus.read(0xFE00),0);
         assert_eq!(bus.read(0xFE9F),0x9F);
-        assert!(bus.cpu_stalled());
+        assert!(!bus.cpu_stalled(),"OAM DMA must not freeze HRAM execution");
         assert_eq!(bus.cpu_read(0xC000),0xFF);
         assert_eq!(bus.cpu_read(0xFF80),0x5A);
-        bus.tick(639);assert!(bus.cpu_stalled());
-        bus.tick(1);assert!(!bus.cpu_stalled());
-        assert_eq!(bus.cpu_read(0xC000),0);
+        bus.tick(639);assert_eq!(bus.cpu_read(0xC000),0xFF);
+        bus.tick(1);assert_eq!(bus.cpu_read(0xC000),0);
+    }
+    #[test] fn cpu_executes_hram_instructions_during_oam_dma() {
+        use crate::Sm83;
+        let mut bus=MemoryBus::new(HardwareMode::Dmg,test_cart());
+        bus.write(0xFF80,0x3E); // LD A, 0x42
+        bus.write(0xFF81,0x42);
+        bus.write(0xFF82,0x00); // NOP
+        bus.write(0xFF46,0xC0);
+        let mut cpu=Sm83::new();
+        cpu.pc=0xFF80;
+        assert_eq!(cpu.step(&mut bus).unwrap(),2);
+        assert_eq!(cpu.a,0x42);
+        assert_eq!(cpu.pc,0xFF82);
+        assert_eq!(bus.cpu_read(0xC000),0xFF);
+        assert!(!bus.cpu_stalled());
+        assert_eq!(bus.dma_cycles_remaining,632);
     }
     #[test] fn oam_dma_duration_tracks_cgb_double_speed_cpu_clock() {
         let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cart());
