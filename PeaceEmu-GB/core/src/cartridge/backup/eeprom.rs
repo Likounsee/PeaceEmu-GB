@@ -373,11 +373,9 @@ impl EepromController {
         };
         chip.memory.reset_in_memory(size);
 
-        // A save-state can be captured immediately after a DMA transaction or
-        // from a partially completed serial command. Re-enter a clean command
-        // boundary so the first post-restore DMA starts from a deterministic
-        // protocol state rather than stale RX/TX counters.
-        chip.reset();
+        // Keep the serialized SPI state, RX/TX counters and ready flag intact.
+        // A save-state may be captured in the middle of DMA3; the DMA cursor and
+        // EEPROM serial protocol must resume at the same bit after restoration.
     }
 
     pub(crate) fn rebind_persistence_from(&mut self, active: &Self) {
@@ -710,6 +708,29 @@ mod tests {
             !detected.chip.borrow().chip_ready,
             "restore sanitization must preserve the EEPROM's serialized busy/ready state",
         );
+    }
+
+    #[test]
+    fn restore_sanitization_preserves_in_flight_serial_protocol_state() {
+        let mut eeprom = EepromController::new_with_type(None, EepromType::Eeprom8k);
+        {
+            let mut chip = eeprom.chip.borrow_mut();
+            chip.state = SpiState::RxData;
+            chip.rx_buffer = 0x1234_5678;
+            chip.rx_count = 29;
+            chip.tx_buffer = 0x8765_4321;
+            chip.tx_count = 11;
+            chip.chip_ready = false;
+        }
+
+        eeprom.sanitize_for_restore();
+        let chip = eeprom.chip.borrow();
+        assert!(matches!(chip.state, SpiState::RxData));
+        assert_eq!(chip.rx_buffer, 0x1234_5678);
+        assert_eq!(chip.rx_count, 29);
+        assert_eq!(chip.tx_buffer, 0x8765_4321);
+        assert_eq!(chip.tx_count, 11);
+        assert!(!chip.chip_ready);
     }
 
     #[test]
