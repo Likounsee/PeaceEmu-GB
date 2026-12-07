@@ -1,0 +1,234 @@
+use ghostengine::prelude::{Color, DesktopHost, Framebuffer, HostEvent, HostRunControl};
+use peaceemu_gb_core::{GameBoy, HardwareMode, JoypadButton, ModelSelection};
+use sdl2::audio::{AudioQueue, AudioSpecDesired};
+use std::collections::HashSet;
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+const WIDTH:usize=160;
+const HEIGHT:usize=144;
+const FRAME_RATE:f64=59.7275;
+const MAX_ROM_BYTES:u64=16*1024*1024;
+const DEFAULT_KEYS:[i32;8]=[0x27,0x25,0x26,0x28,0x5A,0x58,0x20,0x0D];
+
+fn key_from_vk(code:i32)->Option<&'static str>{
+    Some(match code {
+        0x08=>"Backspace",0x09=>"Tab",0x0D=>"Enter",0x10=>"ShiftLeft",0x11=>"ControlLeft",
+        0x12=>"AltLeft",0x1B=>"Escape",0x20=>"Space",0x25=>"ArrowLeft",0x26=>"ArrowUp",
+        0x27=>"ArrowRight",0x28=>"ArrowDown",0x30=>"Digit0",0x31=>"Digit1",0x32=>"Digit2",
+        0x33=>"Digit3",0x34=>"Digit4",0x35=>"Digit5",0x36=>"Digit6",0x37=>"Digit7",
+        0x38=>"Digit8",0x39=>"Digit9",0x41=>"KeyA",0x42=>"KeyB",0x43=>"KeyC",0x44=>"KeyD",
+        0x45=>"KeyE",0x46=>"KeyF",0x47=>"KeyG",0x48=>"KeyH",0x49=>"KeyI",0x4A=>"KeyJ",
+        0x4B=>"KeyK",0x4C=>"KeyL",0x4D=>"KeyM",0x4E=>"KeyN",0x4F=>"KeyO",0x50=>"KeyP",
+        0x51=>"KeyQ",0x52=>"KeyR",0x53=>"KeyS",0x54=>"KeyT",0x55=>"KeyU",0x56=>"KeyV",
+        0x57=>"KeyW",0x58=>"KeyX",0x59=>"KeyY",0x5A=>"KeyZ",0x70=>"F1",0x71=>"F2",
+        0x72=>"F3",0x73=>"F4",0x74=>"F5",0x75=>"F6",0x76=>"F7",0x77=>"F8",
+        0x78=>"F9",0x79=>"F10",0x7A=>"F11",0x7B=>"F12",_=>return None,
+    })
+}
+
+fn parse_keys(value:&str)->Option<[i32;8]>{
+    value.split(',').map(str::trim).map(str::parse::<i32>)
+        .collect::<Result<Vec<_>,_>>().ok()?.try_into().ok()
+}
+
+fn data_path(rom:&Path,extension:&str)->Result<PathBuf,String>{
+    let root=if let Some(local)=std::env::var_os("LOCALAPPDATA"){
+        PathBuf::from(local).join("PeaceEmu")
+    }else if let Some(data)=std::env::var_os("XDG_DATA_HOME"){
+        PathBuf::from(data).join("PeaceEmu")
+    }else if let Some(home)=std::env::var_os("HOME"){
+        PathBuf::from(home).join(".local/share/PeaceEmu")
+    }else{return Err("No writable user data directory is available".into());};
+    let name=rom.file_name().and_then(|v|v.to_str()).ok_or("ROM filename is not valid UTF-8")?;
+    Ok(root.join("saves/gb").join(format!("{name}.{extension}")))
+}
+
+fn next_frame_delay(deadline:&mut Instant,period:Duration,now:Instant)->Duration{
+    *deadline+=period;
+    if *deadline<now{*deadline=now;}
+    deadline.saturating_duration_since(now)
+}
+
+fn present_frame(target:&mut Framebuffer,pixels:&[u32]){
+    let width=target.width();let height=target.height();
+    if width==0||height==0||pixels.len()!=WIDTH*HEIGHT{return;}
+    target.clear(Color::BLACK);
+    let scale=(width as f64/WIDTH as f64).min(height as f64/HEIGHT as f64);
+    let out_w=((WIDTH as f64*scale).round() as u32).clamp(1,width);
+    let out_h=((HEIGHT as f64*scale).round() as u32).clamp(1,height);
+    let ox=(width-out_w)/2;let oy=(height-out_h)/2;
+    let dst=target.pixels_mut();
+    for y in 0..out_h{
+        let sy=(u64::from(y)*HEIGHT as u64/u64::from(out_h)) as usize;
+        let row=((oy+y)*width+ox) as usize;
+        for x in 0..out_w{
+            let sx=(u64::from(x)*WIDTH as u64/u64::from(out_w)) as usize;
+            let p=pixels[sy*WIDTH+sx];
+            dst[row+x as usize]=Color::rgb((p>>16) as u8,(p>>8) as u8,p as u8);
+        }
+    }
+}
+
+fn open_audio(sdl:&sdl2::Sdl)->Option<AudioQueue<i16>>{
+    let audio=sdl.audio().ok()?;
+    let desired=AudioSpecDesired{freq:Some(44_100),channels:Some(2),samples:Some(1024)};
+    let queue=audio.open_queue::<i16,_>(None,&desired).ok()?;
+    queue.resume();Some(queue)
+}
+
+fn queue_audio(queue:&AudioQueue<i16>,game:&mut GameBoy,muted:bool){
+    let mut samples=[[0i16;2];1024];
+    let count=game.drain_audio_samples(&mut samples);
+    if count==0{return;}
+    let mut interleaved=Vec::with_capacity(count*2);
+    for [left,right] in samples.into_iter().take(count){
+        interleaved.push(if muted{0}else{left});
+        interleaved.push(if muted{0}else{right});
+    }
+    if queue.size()>65_536{queue.clear();}
+    if let Err(error)=queue.queue_audio(&interleaved){eprintln!("GB audio queue failed: {error}");}
+}
+
+fn send_event(message:&str){println!("{message}");let _=std::io::stdout().flush();}
+
+fn build_machine(rom:&[u8],boot:Option<&[u8]>,model:ModelSelection)->Result<GameBoy,String>{
+    let mut game=match boot{
+        Some(bytes)=>GameBoy::from_rom_with_boot_rom(rom.to_vec(),model,bytes.to_vec()),
+        None=>GameBoy::from_rom(rom.to_vec(),model),
+    }.map_err(|error|format!("Could not initialize GB/GBC cartridge: {error}"))?;
+    Ok(game)
+}
+
+fn run()->Result<(),String>{
+    let mut args=std::env::args().skip(1);
+    let rom_path=PathBuf::from(args.next().ok_or("Usage: peaceemu-gb-desktop <game.gb|game.gbc> [--model auto|dmg|cgb] [--boot-rom <path>] [--keys <8 virtual-key-codes>]")?);
+    let metadata=std::fs::metadata(&rom_path).map_err(|error|format!("Could not inspect ROM: {error}"))?;
+    if !metadata.is_file()||metadata.len()>MAX_ROM_BYTES{return Err("ROM must be a regular file no larger than 16 MiB".into());}
+    let rom=std::fs::read(&rom_path).map_err(|error|format!("Could not read ROM: {error}"))?;
+    let rest=args.collect::<Vec<_>>();
+    let model=match rest.iter().position(|v|v=="--model").and_then(|i|rest.get(i+1)).map(String::as_str).unwrap_or("auto"){
+        "auto"=>ModelSelection::Auto,"dmg"=>ModelSelection::Dmg,"cgb"=>ModelSelection::Cgb,
+        value=>return Err(format!("Unknown model '{value}'; use auto, dmg or cgb")),
+    };
+    let boot=if let Some(i)=rest.iter().position(|v|v=="--boot-rom"){
+        let path=rest.get(i+1).ok_or("--boot-rom requires a path")?;
+        Some(std::fs::read(path).map_err(|error|format!("Could not read boot ROM: {error}"))?)
+    }else{None};
+    let mut key_codes=DEFAULT_KEYS;
+    if let Some(i)=rest.iter().position(|v|v=="--keys"){
+        key_codes=parse_keys(rest.get(i+1).ok_or("--keys requires eight comma-separated virtual-key codes")?)
+            .ok_or("--keys requires exactly eight comma-separated integer codes")?;
+    }
+    let mut mapped_keys=key_codes.map(key_from_vk);
+    let mut game=build_machine(&rom,boot.as_deref(),model)?;
+    let battery_path=data_path(&rom_path,"sav")?;
+    if game.has_battery()&&battery_path.is_file(){
+        let saved=std::fs::read(&battery_path).map_err(|error|format!("Could not read battery save: {error}"))?;
+        game.load_persistent_data(&saved).map_err(|error|format!("Battery save does not match this ROM: {error}"))?;
+    }
+
+    let sdl=sdl2::init().map_err(|error|format!("SDL initialization failed: {error}"))?;
+    let audio=open_audio(&sdl);
+    let (sender,receiver)=mpsc::channel::<String>();
+    thread::spawn(move||{
+        for line in std::io::stdin().lock().lines(){
+            match line{
+                Ok(command) if command.len()<=256=>if sender.send(command).is_err(){return;},
+                Ok(_)=>eprintln!("Ignoring oversized host command"),
+                Err(error)=>{eprintln!("Host command pipe closed: {error}");break;}
+            }
+        }
+        let _=sender.send("QUIT".into());
+    });
+
+    let mut pressed=HashSet::<String>::new();
+    let buttons=[JoypadButton::Right,JoypadButton::Left,JoypadButton::Up,JoypadButton::Down,
+        JoypadButton::A,JoypadButton::B,JoypadButton::Select,JoypadButton::Start];
+    let mut running=true;let mut paused=false;let mut turbo=false;let mut turbo_speed=4.0f32;
+    let mut mute=false;let mut fullscreen=false;
+    let mut frame_period=Duration::from_secs_f64(1.0/FRAME_RATE);
+    let mut deadline=Instant::now();
+    let title=format!("PeaceEmu · {}",rom_path.file_name().and_then(|v|v.to_str()).unwrap_or("Game Boy"));
+    send_event("EVENT|STATE|RUNNING");
+    DesktopHost::run_with_host_events_control(&title,WIDTH as u32*4,HEIGHT as u32*4,
+        move|framebuffer,events,_clipboard|{
+            for event in events{
+                match event{
+                    HostEvent::CloseRequested=>running=false,
+                    HostEvent::FocusChanged{focused:false}=>pressed.clear(),
+                    HostEvent::Input(input)=>for key in input.key_events{
+                        if key.pressed{pressed.insert(key.physical_key);}else{pressed.remove(&key.physical_key);}
+                    },
+                    _=>{}
+                }
+            }
+            while let Ok(command)=receiver.try_recv(){
+                let mut parts=command.split_whitespace();
+                match parts.next().unwrap_or(""){
+                    "PAUSE"=>{paused=true;send_event("EVENT|STATE|PAUSED");},
+                    "RESUME"=>{paused=false;deadline=Instant::now();send_event("EVENT|STATE|RUNNING");},
+                    "QUIT"=>{running=false;send_event("EVENT|STATE|CLOSED");},
+                    "FULLSCREEN"=>fullscreen=true,
+                    "TOGGLE_TURBO"=>{
+                        turbo=!turbo;let speed=if turbo{turbo_speed}else{1.0};
+                        frame_period=Duration::from_secs_f64(1.0/(FRAME_RATE*f64::from(speed)));deadline=Instant::now();
+                    },
+                    "TURBO_SPEED"=>if let Some(value)=parts.next().and_then(|v|v.parse::<f32>().ok()){
+                        turbo_speed=value.clamp(0.5,8.0);let speed=if turbo{turbo_speed}else{1.0};
+                        frame_period=Duration::from_secs_f64(1.0/(FRAME_RATE*f64::from(speed)));deadline=Instant::now();
+                    },
+                    "TURBO_MUTE_AUDIO"=>mute=parts.next().is_some_and(|v|v=="1"),
+                    "KEYS"=>if let Some(value)=parts.next(){if let Some(keys)=parse_keys(value){key_codes=keys;mapped_keys=key_codes.map(key_from_vk);}},
+                    "SAVE_STATE"=>match game.save_state().and_then(|bytes|std::fs::write(data_path(&rom_path,"state").map_err(|e|peaceemu_gb_core::SaveStateError::Codec(e))?,bytes).map_err(|e|peaceemu_gb_core::SaveStateError::Codec(e.to_string()))){
+                        Ok(())=>send_event("EVENT|SAVE_STATE|OK"),Err(error)=>send_event(&format!("ERROR Save state: {error}")),
+                    },
+                    "LOAD_STATE"=>match data_path(&rom_path,"state").and_then(|path|std::fs::read(path).map_err(|e|format!("Could not read state: {e}"))).and_then(|bytes|game.load_state(&bytes).map_err(|e|format!("Could not restore state: {e}"))){
+                        Ok(())=>send_event("EVENT|LOAD_STATE|OK"),Err(error)=>send_event(&format!("ERROR {error}")),
+                    },
+                    "RESET"=>match build_machine(&rom,boot.as_deref(),model){
+                        Ok(mut reset)=>{
+                            if reset.has_battery()&&battery_path.is_file(){
+                                if let Ok(saved)=std::fs::read(&battery_path){let _=reset.load_persistent_data(&saved);}
+                            }
+                            game=reset;deadline=Instant::now();send_event("EVENT|RESET|OK");
+                        },
+                        Err(error)=>send_event(&format!("ERROR Reset failed: {error}")),
+                    },
+                    _=>eprintln!("Ignoring unknown host command: {command}"),
+                }
+            }
+            if !running{return HostRunControl::Exit;}
+            if !paused{
+                for (index,button) in buttons.iter().enumerate(){
+                    let down=mapped_keys[index].is_some_and(|key|pressed.contains(key));
+                    game.set_button(*button,down);
+                }
+                match game.run_until_frame(20_000){
+                    Ok(true)=>{},
+                    Ok(false)=>send_event("ERROR Frame budget exhausted; LCD may be disabled"),
+                    Err(error)=>{send_event(&format!("ERROR CPU fault: {error}"));running=false;return HostRunControl::Exit;}
+                }
+                if let Some(queue)=audio.as_ref(){queue_audio(queue,&mut game,mute);}
+            }
+            present_frame(framebuffer,game.framebuffer());
+            if fullscreen{fullscreen=false;HostRunControl::ToggleFullscreen}
+            else if paused{HostRunControl::RedrawAfter(Duration::from_millis(25))}
+            else{let now=Instant::now();HostRunControl::RedrawAfter(next_frame_delay(&mut deadline,frame_period,now))}
+        }
+    ).map_err(|error|format!("GhostEngine desktop host failed: {error}"))?;
+
+    if game.has_battery(){
+        if let Some(parent)=battery_path.parent(){std::fs::create_dir_all(parent).map_err(|e|format!("Could not create save directory: {e}"))?;}
+        std::fs::write(&battery_path,game.save_persistent_data()).map_err(|e|format!("Could not persist battery data: {e}"))?;
+    }
+    send_event("EVENT|STATE|CLOSED");
+    Ok(())
+}
+
+fn main(){
+    if let Err(error)=run(){eprintln!("PeaceEmu GB/GBC module: {error}");send_event(&format!("ERROR {error}"));std::process::exit(1);}
+}
