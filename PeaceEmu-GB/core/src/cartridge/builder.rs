@@ -109,7 +109,7 @@ impl GamepakBuilder {
 
     pub fn build(mut self) -> GBAResult<Cartridge> {
         let (bytes, symbols) = if let Some(bytes) = self.bytes {
-            match load_from_bytes(bytes.to_vec())? {
+            match load_from_bytes(Vec::from(bytes))? {
                 #[cfg(feature = "elf_support")]
                 LoadRom::Elf { data, symbols } => Ok((data, Some(symbols))),
                 LoadRom::Raw(data) => Ok((data, None)),
