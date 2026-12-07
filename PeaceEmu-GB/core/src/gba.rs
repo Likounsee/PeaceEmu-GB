@@ -1526,6 +1526,7 @@ mod dma_execution_tests {
 
         // Start inside HBlank so the access would be permitted without the
         // intervening event. A DMA source read from EWRAM takes three cycles.
+        gba.io_devs.gpu.dispstat.vblank_flag = false;
         gba.io_devs.gpu.dispstat.hblank_flag = true;
         gba.io_devs.dmac.write_16(0, 0, source as u16, &mut gba.scheduler);
         gba.io_devs.dmac.write_16(0, 2, (source >> 16) as u16, &mut gba.scheduler);
