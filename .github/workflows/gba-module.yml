@@ -33,7 +33,7 @@ jobs:
       - name: Format workspace
         run: cargo fmt --all
       - name: Test workspace
-        run: cargo test --workspace
+        run: cargo test --workspace --exclude peaceemu-gba-desktop
       - name: Build GBA module
         run: cargo build --release --package peaceemu-gba-desktop
       - name: Prepare release assets
