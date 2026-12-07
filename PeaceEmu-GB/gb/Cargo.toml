@@ -1,0 +1,15 @@
+[package]
+name = "peaceemu-gb-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+description = "Shared Game Boy and Game Boy Color emulation core for PeaceEmu"
+
+[lib]
+name = "peaceemu_gb_core"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+bincode = { version = "2.0.1", features = ["serde"] }

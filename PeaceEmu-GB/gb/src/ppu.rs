@@ -1,0 +1,273 @@
+//! Scanline-timed DMG/CGB PPU foundation.
+//! Implements tile background/window and object rendering with DMG/CGB palettes,
+//! variable mode-3 penalties and priority handling. A cycle-accurate FIFO remains follow-up work.
+use serde::{Deserialize, Serialize};
+use crate::{MemoryBus, SCREEN_HEIGHT, SCREEN_WIDTH};
+
+const WHITE:u32=0xFFFF_FFFF;
+const LIGHT:u32=0xFFAA_AAAA;
+const DARK:u32=0xFF55_5555;
+const BLACK:u32=0xFF00_0000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PpuMode { HBlank=0, VBlank=1, OamSearch=2, Transfer=3 }
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+struct Sprite { y:i16, x:i16, tile:u8, attr:u8, index:u8 }
+
+/// Pixel-producing PPU. tick consumes LCD dots, not CPU machine cycles.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Ppu {
+    dot:u16,
+    line:u8,
+    mode:PpuMode,
+    stat_line:bool,
+    window_line:u8,
+    line_rendered:bool,
+    frame_count:u64,
+    framebuffer:Box<[u32]>,
+    bg_ids:Box<[u8]>,
+    bg_priority:Box<[bool]>,
+    transfer_end:u16,
+}
+impl Default for Ppu {
+    fn default()->Self { Self::new() }
+}
+impl Ppu {
+    pub fn new()->Self {
+        Self { dot:0,line:0,mode:PpuMode::OamSearch,stat_line:false,window_line:0,
+            line_rendered:false,frame_count:0,framebuffer:Box::new([WHITE;SCREEN_WIDTH*SCREEN_HEIGHT]),
+            bg_ids:Box::new([0;SCREEN_WIDTH]),bg_priority:Box::new([false;SCREEN_WIDTH]),transfer_end:252 }
+    }
+    pub(crate) fn is_valid(&self)->bool { self.dot<456&&self.line<154&&self.framebuffer.len()==SCREEN_WIDTH*SCREEN_HEIGHT&&self.bg_ids.len()==SCREEN_WIDTH&&self.bg_priority.len()==SCREEN_WIDTH&&self.window_line<=144&&(252..456).contains(&self.transfer_end) }
+    #[inline] pub fn dot(&self)->u16 { self.dot }
+    #[inline] pub fn line(&self)->u8 { self.line }
+    #[inline] pub fn mode(&self)->PpuMode { self.mode }
+    #[inline] pub fn frame_count(&self)->u64 { self.frame_count }
+    #[inline] pub fn framebuffer(&self)->&[u32] { &self.framebuffer[..] }
+
+    /// Advance the PPU by LCD dots. Returns true once when a new VBlank frame begins.
+    pub fn tick(&mut self,bus:&mut MemoryBus,dots:u32)->bool {
+        let mut frame_ready=false;
+        for _ in 0..dots {
+            let lcdc=bus.read(0xFF40);
+            if lcdc&0x80==0 {
+                self.dot=0;self.line=0;self.mode=PpuMode::HBlank;self.window_line=0;
+                self.line_rendered=false;self.stat_line=false;self.transfer_end=252;
+                bus.ppu_set_ly(0);
+                let stat=(bus.read(0xFF41)&0x78)|0x80;
+                bus.ppu_set_stat(stat);
+                continue;
+            }
+            if self.dot==0 && self.line<144 {self.transfer_end=self.calculate_transfer_end(bus,lcdc);}
+            let next_mode=if self.line>=144 {PpuMode::VBlank}
+                else if self.dot<80 {PpuMode::OamSearch}
+                else if self.dot<self.transfer_end {PpuMode::Transfer}
+                else {PpuMode::HBlank};
+            if self.mode==PpuMode::Transfer && next_mode==PpuMode::HBlank {
+                if !self.line_rendered { self.render_scanline(bus,lcdc); self.line_rendered=true; }
+                bus.hblank_dma_transfer();
+            }
+            self.mode=next_mode;
+            self.update_stat(bus);
+            self.dot+=1;
+            if self.dot>=456 {
+                self.dot=0;
+                self.line=self.line.wrapping_add(1);
+                self.line_rendered=false;
+                if self.line>=154 {self.line=0;self.window_line=0;}
+                bus.ppu_set_ly(self.line);
+                if self.line==144 {
+                    bus.request_interrupt(0);
+                    self.frame_count=self.frame_count.wrapping_add(1);
+                    frame_ready=true;
+                }
+            }
+        }
+        frame_ready
+    }
+
+    fn calculate_transfer_end(&self,bus:&MemoryBus,lcdc:u8)->u16 {
+        let scx=bus.read(0xFF43);
+        let mut end=252+u16::from(scx&7);
+        if lcdc&0x02!=0 {
+            let height=if lcdc&0x04!=0{16i16}else{8i16};
+            let mut selected=0;
+            for index in 0..40usize {
+                let top=i16::from(bus.ppu_read_oam(index*4))-16;
+                if (self.line as i16)>=top&&(self.line as i16)<top+height {
+                    if selected<10 {
+                        let raw_x=bus.ppu_read_oam(index*4+1);
+                        if raw_x>0&&raw_x<168 {
+                            let phase=raw_x.wrapping_add(scx)&7;
+                            end+=u16::from(11-phase.min(5));
+                        }
+                    }
+                    selected+=1;
+                    if selected==10{break;}
+                }
+            }
+        }
+        let wx=bus.read(0xFF4B);let wy=bus.read(0xFF4A);
+        if lcdc&0x20!=0&&self.line>=wy&&wx<=166 {end+=6;}
+        end.min(455)
+    }
+
+    fn update_stat(&mut self,bus:&mut MemoryBus) {
+        let old=bus.read(0xFF41);
+        let coincidence=self.line==bus.read(0xFF45);
+        let mode=self.mode as u8;
+        let stat=(old&0x78)|0x80|mode|if coincidence{4}else{0};
+        bus.write(0xFF41,stat);
+        let signal=(mode==0 && old&0x08!=0)
+            ||(mode==1 && old&0x10!=0)
+            ||(mode==2 && old&0x20!=0)
+            ||(coincidence && old&0x40!=0);
+        if signal&&!self.stat_line {bus.request_interrupt(1);}
+        self.stat_line=signal;
+    }
+
+    fn render_scanline(&mut self,bus:&MemoryBus,lcdc:u8) {
+        if self.line as usize>=SCREEN_HEIGHT {return;}
+        let y=usize::from(self.line);
+        let mut used_window=false;
+        for x in 0..SCREEN_WIDTH {
+            let (bg_id,bg_color,window,bg_priority)=self.background_pixel(bus,lcdc,x,y);
+            self.bg_ids[x]=bg_id;self.bg_priority[x]=bg_priority;
+            used_window|=window;
+            self.framebuffer[y*SCREEN_WIDTH+x]=bg_color;
+        }
+        if used_window {self.window_line=self.window_line.wrapping_add(1);}
+        if lcdc&0x02!=0 {self.render_sprites(bus,lcdc,y);}
+    }
+
+    fn background_pixel(&self,bus:&MemoryBus,lcdc:u8,x:usize,y:usize)->(u8,u32,bool,bool) {
+        if lcdc&1==0 && bus.mode()==crate::HardwareMode::Dmg {return (0,self.dmg_color(0,bus.read(0xFF47)),false,false);}
+        let wx=bus.read(0xFF4B);
+        let wy=bus.read(0xFF4A);
+        let window=lcdc&0x20!=0 && self.line>=wy && wx<=166 && x+7>=usize::from(wx);
+        let (px,py,map_base)=if window {
+            (x+7-usize::from(wx),usize::from(self.window_line),if lcdc&0x40!=0{0x9C00}else{0x9800})
+        } else {
+            ((x+usize::from(bus.read(0xFF43)))&0xFF,(y+usize::from(bus.read(0xFF42)))&0xFF,
+             if lcdc&0x08!=0{0x9C00}else{0x9800})
+        };
+        let map_addr=map_base+((py/8)&31)*32+((px/8)&31);
+        let tile=bus.ppu_read_vram(0,map_addr as u16);
+        let attr=if bus.mode().color_features_enabled() {bus.ppu_read_vram(1,map_addr as u16)} else {0};
+        let tile_y=if attr&0x40!=0 {7-(py&7)} else {py&7};
+        let tile_x=if attr&0x20!=0 {7-(px&7)} else {px&7};
+        let row=if lcdc&0x10!=0 {0x8000u16+u16::from(tile)*16}
+            else {(0x9000i32+(tile as i8 as i32)*16) as u16};
+        let bank=(attr>>3)&1;
+        let low=bus.ppu_read_vram(bank,row+(tile_y as u16)*2);
+        let high=bus.ppu_read_vram(bank,row+(tile_y as u16)*2+1);
+        let bit=7-tile_x;
+        let color=((high>>bit)&1)*2+((low>>bit)&1);
+        let pixel_color=if bus.mode().color_features_enabled() {bus.ppu_palette_color(false,attr&7,color)} else {self.dmg_color(color,bus.read(0xFF47))};
+        (color,pixel_color,window,attr&0x80!=0)
+    }
+
+    fn render_sprites(&mut self,bus:&MemoryBus,lcdc:u8,y:usize) {
+        let height=if lcdc&0x04!=0 {16i16}else{8i16};
+        let mut sprites=[Sprite::default();10];
+        let mut count=0usize;
+        for index in 0..40usize {
+            let sy=i16::from(bus.ppu_read_oam(index*4))-16;
+            if (y as i16)>=sy && (y as i16)<sy+height {
+                if count<10 {
+                    sprites[count]=Sprite {y:sy,x:i16::from(bus.ppu_read_oam(index*4+1))-8,
+                        tile:bus.ppu_read_oam(index*4+2),attr:bus.ppu_read_oam(index*4+3),index:index as u8};
+                    count+=1;
+                }
+            }
+        }
+        for x in 0..SCREEN_WIDTH {
+            let mut winner: Option<(i16,u8,u8,u8)> = None;
+            for sprite in sprites.iter().take(count) {
+                let sx=x as i16-sprite.x;
+                if !(0..8).contains(&sx) {continue;}
+                let mut row=y as i16-sprite.y;
+                let mut col=sx;
+                if sprite.attr&0x40!=0 {row=height-1-row;}
+                if sprite.attr&0x20!=0 {col=7-col;}
+                let mut tile=sprite.tile;
+                if height==16 {tile&=0xFE;if row>=8 {tile=tile.wrapping_add(1);row-=8;}}
+                let address=0x8000u16+u16::from(tile)*16+(row as u16)*2;
+                let bank=if bus.mode().color_features_enabled() {(sprite.attr>>3)&1}else{0};
+                let low=bus.ppu_read_vram(bank,address);
+                let high=bus.ppu_read_vram(bank,address+1);
+                let bit=7-col as u8;
+                let color=((high>>bit)&1)*2+((low>>bit)&1);
+                if color==0 {continue;}
+                let priority=if bus.mode().color_features_enabled() {i16::from(sprite.index)} else {sprite.x};
+                let candidate=(priority,sprite.index,color,sprite.attr);
+                if winner.is_none_or(|current| (candidate.0,candidate.1)<(current.0,current.1)) {winner=Some(candidate);}
+            }
+            if let Some((_,_,color,attr))=winner {
+                let cgb=bus.mode().color_features_enabled();
+                let bg_nonzero=self.bg_ids[x]!=0;
+                let show=if cgb {
+                    !bg_nonzero || lcdc&1==0 || !(self.bg_priority[x] || attr&0x80!=0)
+                } else {attr&0x80==0 || !bg_nonzero};
+                if show {
+                    let pixel=if cgb {bus.ppu_palette_color(true,attr&7,color)}
+                        else {let palette=if attr&0x10!=0 {bus.read(0xFF49)}else{bus.read(0xFF48)};self.dmg_color(color,palette)};
+                    self.framebuffer[y*SCREEN_WIDTH+x]=pixel;
+                }
+            }
+        }
+    }
+
+    #[inline] fn dmg_color(&self,index:u8,palette:u8)->u32 {
+        match (palette>>(index*2))&3 {0=>WHITE,1=>LIGHT,2=>DARK,_=>BLACK}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Cartridge,HardwareMode};
+    fn bus()->MemoryBus {
+        let mut rom=vec![0;0x8000];rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
+        MemoryBus::new(HardwareMode::Dmg,Cartridge::from_bytes(rom).unwrap())
+    }
+    #[test] fn scanline_renderer_draws_background_tiles() {
+        let mut bus=bus();let mut ppu=Ppu::new();
+        bus.write(0xFF40,0x91);bus.write(0xFF43,0);bus.write(0xFF47,0xE4);
+        bus.write(0x8000,0xFF);bus.write(0x8001,0x00);
+        assert_eq!(bus.read(0xFF40),0x91);assert_eq!(bus.read(0xFF43),0);assert_eq!(bus.read(0xFF47),0xE4);
+        assert_eq!(bus.ppu_read_vram(0,0x8000),0xFF);assert_eq!(bus.ppu_read_vram(0,0x9800),0);
+        assert_eq!(ppu.background_pixel(&bus,0x91,0,0).0,1);
+        assert!(!ppu.tick(&mut bus,252));
+        assert_eq!(ppu.framebuffer()[0],WHITE);
+        ppu.tick(&mut bus,1);
+        assert_eq!(ppu.framebuffer()[0],LIGHT);
+        assert_eq!(ppu.mode(),PpuMode::HBlank);
+    }
+    #[test] fn mode3_duration_includes_sprite_fetch_penalty() {
+        let mut bus=bus();
+        bus.write(0xFF40,0x93);bus.write(0xFF43,0);bus.write(0xFF42,0);
+        bus.write(0xFE00,16);bus.write(0xFE01,8);
+        let mut ppu=Ppu::new();ppu.tick(&mut bus,80);
+        ppu.tick(&mut bus,183);
+        assert_eq!(ppu.dot(),263);assert_eq!(ppu.mode(),PpuMode::Transfer);
+        ppu.tick(&mut bus,1);
+        assert_eq!(ppu.mode(),PpuMode::HBlank);
+    }
+    #[test] fn cgb_palette_ram_auto_increments_and_renders_rgb555() {
+        let mut rom=vec![0;0x8000];rom[0x143]=0x80;rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
+        let mut bus=MemoryBus::new(HardwareMode::Cgb,Cartridge::from_bytes(rom).unwrap());
+        bus.write(0xFF68,0x80);bus.write(0xFF69,0x1F);bus.write(0xFF69,0x00);
+        assert_eq!(bus.read(0xFF68)&0x3F,2);
+        assert_eq!(bus.ppu_palette_color(false,0,0),0xFFFF0000);
+        bus.write(0xFF6A,0x80);bus.write(0xFF6B,0x00);bus.write(0xFF6B,0x7C);
+        assert_eq!(bus.ppu_palette_color(true,0,0),0xFF0000FF);
+    }
+    #[test] fn vblank_starts_at_line_144_and_requests_interrupt() {
+        let mut bus=bus();let mut ppu=Ppu::new();bus.write(0xFF40,0x80);
+        assert!(!ppu.tick(&mut bus,456*143));
+        assert!(ppu.tick(&mut bus,456));
+        assert_eq!(ppu.line(),144);assert_ne!(bus.interrupt_flags()&1,0);
+    }
+}

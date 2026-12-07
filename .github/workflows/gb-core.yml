@@ -1,0 +1,36 @@
+name: Game Boy core
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "PeaceEmu-GB/gb/**"
+      - "Cargo.toml"
+      - ".github/workflows/gb-core.yml"
+  pull_request:
+    paths:
+      - "PeaceEmu-GB/gb/**"
+      - "Cargo.toml"
+      - ".github/workflows/gb-core.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gb-core-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Format and test GB/GBC core
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Run unit tests
+        run: cargo test --manifest-path PeaceEmu-GB/gb/Cargo.toml --all-targets
+      - name: Measure synthetic release throughput
+        run: cargo run --release --manifest-path PeaceEmu-GB/gb/Cargo.toml --example throughput

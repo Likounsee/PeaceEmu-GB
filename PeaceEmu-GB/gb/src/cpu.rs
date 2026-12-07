@@ -1,0 +1,280 @@
+//! Cycle-counted SM83 CPU core (one machine cycle = four T-cycles).
+use serde::{Deserialize, Serialize};
+use crate::MemoryBus;
+
+/// CPU bus interface. Devices are advanced by the machine scheduler using the
+/// returned machine-cycle count; memory accesses occur in instruction order.
+pub trait CpuBus {
+    fn read8(&mut self, address: u16) -> u8;
+    fn write8(&mut self, address: u16, value: u8);
+    fn tick(&mut self, _t_cycles: u32) {}
+    fn stop(&mut self) -> bool { false }
+    fn stalled(&self) -> bool { false }
+}
+impl CpuBus for MemoryBus {
+    #[inline] fn read8(&mut self, address: u16) -> u8 { self.cpu_read(address) }
+    #[inline] fn write8(&mut self, address: u16, value: u8) { self.cpu_write(address, value); }
+    #[inline] fn tick(&mut self, t_cycles: u32) { MemoryBus::tick(self, t_cycles); }
+    #[inline] fn stop(&mut self) -> bool { self.handle_stop() }
+    #[inline] fn stalled(&self) -> bool { self.cpu_stalled() }
+}
+
+const Z: u8 = 0x80;
+const N: u8 = 0x40;
+const H: u8 = 0x20;
+const C: u8 = 0x10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CpuFault { IllegalOpcode { pc: u16, opcode: u8 } }
+impl core::fmt::Display for CpuFault { fn fmt(&self,f:&mut core::fmt::Formatter<'_>)->core::fmt::Result { match self { Self::IllegalOpcode{pc,opcode}=>write!(f,"illegal SM83 opcode 0x{opcode:02X} at 0x{pc:04X}") } } }
+impl std::error::Error for CpuFault {}
+
+/// Sharp LR35902/SM83 register and execution state.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Sm83 {
+    pub a: u8, pub f: u8, pub b: u8, pub c: u8, pub d: u8, pub e: u8, pub h: u8, pub l: u8,
+    pub sp: u16, pub pc: u16,
+    pub ime: bool,
+    ime_delay: u8,
+    halted: bool,
+    stopped: bool,
+    halt_bug: bool,
+    pub instructions: u64,
+}
+impl Default for Sm83 {
+    fn default() -> Self {
+        Self { a:0x01, f:0xB0, b:0x00, c:0x13, d:0x00, e:0xD8, h:0x01, l:0x4D,
+            sp:0xFFFE, pc:0x0100, ime:false, ime_delay:0, halted:false, stopped:false,
+            halt_bug:false, instructions:0 }
+    }
+}
+impl Sm83 {
+    pub fn new() -> Self { Self::default() }
+    pub fn new_for_mode(mode: crate::HardwareMode) -> Self {
+        match mode {
+            crate::HardwareMode::Dmg | crate::HardwareMode::CgbCompatibility => Self::new(),
+            crate::HardwareMode::Cgb => Self { a:0x11, f:0x80, b:0, c:0, d:0xFF, e:0x56, h:0, l:0x0D, sp:0xFFFE, pc:0x0100, ime:false, ime_delay:0, halted:false, stopped:false, halt_bug:false, instructions:0 },
+        }
+    }
+
+    pub fn with_boot_rom() -> Self {
+        Self { a:0, f:0, b:0, c:0, d:0, e:0, h:0, l:0, sp:0, pc:0,
+            ime:false, ime_delay:0, halted:false, stopped:false, halt_bug:false, instructions:0 }
+    }
+    #[inline] pub fn af(&self)->u16 { u16::from_be_bytes([self.a,self.f & 0xF0]) }
+    #[inline] pub fn bc(&self)->u16 { u16::from_be_bytes([self.b,self.c]) }
+    #[inline] pub fn de(&self)->u16 { u16::from_be_bytes([self.d,self.e]) }
+    #[inline] pub fn hl(&self)->u16 { u16::from_be_bytes([self.h,self.l]) }
+    #[inline] pub fn set_af(&mut self,v:u16) { let [a,f]=v.to_be_bytes(); self.a=a; self.f=f&0xF0; }
+    #[inline] pub fn set_bc(&mut self,v:u16) { [self.b,self.c]=v.to_be_bytes(); }
+    #[inline] pub fn set_de(&mut self,v:u16) { [self.d,self.e]=v.to_be_bytes(); }
+    #[inline] pub fn set_hl(&mut self,v:u16) { [self.h,self.l]=v.to_be_bytes(); }
+    pub fn is_halted(&self)->bool { self.halted }
+    pub fn is_stopped(&self)->bool { self.stopped }
+    pub fn wake(&mut self) { self.halted=false; self.stopped=false; }
+
+    /// Execute one instruction or service one interrupt. Returns machine cycles.
+    pub fn step<B:CpuBus>(&mut self,bus:&mut B)->Result<u8,CpuFault> {
+        if bus.stalled() { bus.tick(4); return Ok(1); }
+        let ie=bus.read8(0xFFFF); let flags=bus.read8(0xFF0F); let pending=ie & flags & 0x1F;
+        if pending != 0 { self.halted=false; self.stopped=false; }
+        if self.ime && pending != 0 {
+            let bit=pending.trailing_zeros() as u8;
+            self.ime=false; self.ime_delay=0;
+            bus.write8(0xFF0F, flags & !(1<<bit));
+            self.push(bus,self.pc);
+            self.pc=0x40 + u16::from(bit)*8;
+            bus.tick(20);
+            return Ok(5);
+        }
+        if self.stopped { return Ok(0); }
+        if self.halted { bus.tick(4); return Ok(1); }
+        let pc=self.pc;
+        let opcode=self.fetch8(bus);
+        self.instructions=self.instructions.wrapping_add(1);
+        let cycles=if opcode==0xCB { let cb_opcode=self.fetch8(bus); self.exec_cb(bus,cb_opcode) } else { self.exec(bus,opcode,pc)? };
+        if self.ime_delay>0 { self.ime_delay-=1; if self.ime_delay==0 { self.ime=true; } }
+        bus.tick(u32::from(cycles)*4);
+        Ok(cycles)
+    }
+
+    #[inline] fn fetch8<B:CpuBus>(&mut self,b:&mut B)->u8 {
+        let v=b.read8(self.pc);
+        if self.halt_bug { self.halt_bug=false; } else { self.pc=self.pc.wrapping_add(1); }
+        v
+    }
+    #[inline] fn fetch16<B:CpuBus>(&mut self,b:&mut B)->u16 { let lo=self.fetch8(b); let hi=self.fetch8(b); u16::from_le_bytes([lo,hi]) }
+    #[inline] fn read_r<B:CpuBus>(&mut self,b:&mut B,r:u8)->u8 { match r {0=>self.b,1=>self.c,2=>self.d,3=>self.e,4=>self.h,5=>self.l,6=>b.read8(self.hl()),_=>self.a} }
+    #[inline] fn write_r<B:CpuBus>(&mut self,b:&mut B,r:u8,v:u8) { match r {0=>self.b=v,1=>self.c=v,2=>self.d=v,3=>self.e=v,4=>self.h=v,5=>self.l=v,6=>b.write8(self.hl(),v),_=>self.a=v} }
+    #[inline] fn rp(&self,p:u8)->u16 { match p {0=>self.bc(),1=>self.de(),2=>self.hl(),_=>self.sp} }
+    #[inline] fn set_rp(&mut self,p:u8,v:u16) { match p {0=>self.set_bc(v),1=>self.set_de(v),2=>self.set_hl(v),_=>self.sp=v} }
+    #[inline] fn rp2(&self,p:u8)->u16 { if p==3 {self.af()} else {self.rp(p)} }
+    #[inline] fn set_rp2(&mut self,p:u8,v:u16) { if p==3 {self.set_af(v)} else {self.set_rp(p,v)} }
+    #[inline] fn push<B:CpuBus>(&mut self,b:&mut B,v:u16) { let [hi,lo]=v.to_be_bytes(); self.sp=self.sp.wrapping_sub(1); b.write8(self.sp,hi); self.sp=self.sp.wrapping_sub(1); b.write8(self.sp,lo); }
+    #[inline] fn pop<B:CpuBus>(&mut self,b:&mut B)->u16 { let lo=b.read8(self.sp); self.sp=self.sp.wrapping_add(1); let hi=b.read8(self.sp); self.sp=self.sp.wrapping_add(1); u16::from_le_bytes([lo,hi]) }
+    #[inline] fn condition(&self,y:u8)->bool { match y {0=>self.f&Z==0,1=>self.f&Z!=0,2=>self.f&C==0,3=>self.f&C!=0,_=>true} }
+
+    fn exec<B:CpuBus>(&mut self,b:&mut B,op:u8,at:u16)->Result<u8,CpuFault> {
+        let x=op>>6; let y=(op>>3)&7; let z=op&7; let p=y>>1; let q=y&1;
+        match x {
+            0 => match z {
+                0 => match y {
+                    0=>Ok(1),
+                    1=>{let a=self.fetch16(b); let [lo,hi]=self.sp.to_le_bytes(); b.write8(a,lo); b.write8(a.wrapping_add(1),hi); Ok(5)},
+                    2=>{let _=self.fetch8(b); if !b.stop() { self.stopped=true; } Ok(1)},
+                    3=>{let e=self.fetch8(b) as i8; self.pc=self.pc.wrapping_add_signed(e as i16); Ok(3)},
+                    _=>{let e=self.fetch8(b) as i8; if self.condition(y-4){self.pc=self.pc.wrapping_add_signed(e as i16);Ok(3)}else{Ok(2)}}
+                },
+                1=>if q==0 {let v=self.fetch16(b);self.set_rp(p,v);Ok(3)} else {let a=self.hl();let v=self.rp(p);let (r,c)=a.overflowing_add(v);self.f=(self.f&Z) | (if (a&0xFFF)+(v&0xFFF)>0xFFF {H} else {0}) | (if c {C} else {0});self.set_hl(r);Ok(2)},
+                2=>{let a=match p {0=>self.bc(),1=>self.de(),_=>self.hl()}; if q==0 {b.write8(a,self.a)}else{self.a=b.read8(a)} if p==2{self.set_hl(a.wrapping_add(1))} if p==3{self.set_hl(a.wrapping_sub(1))} Ok(2)},
+                3=>{let v=self.rp(p).wrapping_add(if q==0{1}else{u16::MAX});self.set_rp(p,v);Ok(2)},
+                4=>{let v=self.read_r(b,y);let r=v.wrapping_add(1);self.f=(self.f&C) | (if r==0 {Z} else {0}) | (if v&0x0F==0x0F {H} else {0});self.write_r(b,y,r);Ok(if y==6{3}else{1})},
+                5=>{let v=self.read_r(b,y);let r=v.wrapping_sub(1);self.f=(self.f&C)|N|(if r==0 {Z} else {0})|(if v&0x0F==0 {H} else {0});self.write_r(b,y,r);Ok(if y==6{3}else{1})},
+                6=>{let v=self.fetch8(b);self.write_r(b,y,v);Ok(if y==6{3}else{2})},
+                _=>{match y {
+                    0=>{let c=self.a>>7;self.a=(self.a<<1)|c;self.f=if c!=0{C}else{0};},
+                    1=>{let c=self.a&1;self.a=(self.a>>1)|(c<<7);self.f=if c!=0{C}else{0};},
+                    2=>{let old=self.f&C!=0;let c=self.a>>7;self.a=(self.a<<1)|u8::from(old);self.f=if c!=0{C}else{0};},
+                    3=>{let old=self.f&C!=0;let c=self.a&1;self.a=(self.a>>1)|(u8::from(old)<<7);self.f=if c!=0{C}else{0};},
+                    4=>self.daa(),
+                    5=>{self.a=!self.a;self.f|=N|H;},
+                    6=>self.f=(self.f&Z)|C,
+                    _=>self.f=(self.f&Z)|(if self.f&C==0 {C} else {0}),
+                } Ok(1)}
+            },
+            1=>if op==0x76 {let pending=b.read8(0xFFFF)&b.read8(0xFF0F)&0x1F;if !self.ime&&pending!=0{self.halt_bug=true}else{self.halted=true}Ok(1)} else {let v=self.read_r(b,z);self.write_r(b,y,v);Ok(if y==6||z==6{2}else{1})},
+            2=>{let v=self.read_r(b,z);self.alu(y,v);Ok(if z==6{2}else{1})},
+            _=>match z {
+                0=>match y {
+                    0..=3=>if self.condition(y){self.pc=self.pop(b);Ok(5)}else{Ok(2)},
+                    4=>{let a=0xFF00|u16::from(self.fetch8(b));b.write8(a,self.a);Ok(3)},
+                    5=>{let e=self.fetch8(b) as i8;let sp=self.sp;let r=sp.wrapping_add_signed(e as i16);self.f=(if (sp&0xF)+(u16::from((e as u8)&0xF))>0xF {H} else {0})|(if (sp&0xFF)+u16::from(e as u8)>0xFF {C} else {0});self.sp=r;Ok(4)},
+                    6=>{let a=0xFF00|u16::from(self.fetch8(b));self.a=b.read8(a);Ok(3)},
+                    _=>{let e=self.fetch8(b) as i8;let sp=self.sp;let r=sp.wrapping_add_signed(e as i16);self.f=(if (sp&0xF)+(u16::from((e as u8)&0xF))>0xF {H} else {0})|(if (sp&0xFF)+u16::from(e as u8)>0xFF {C} else {0});self.set_hl(r);Ok(3)}
+                },
+                1=>if q==0 {let v=self.pop(b);self.set_rp2(p,v);Ok(3)} else {match p {
+                    0=>{self.pc=self.pop(b);Ok(4)},
+                    1=>{self.pc=self.pop(b);self.ime=true;self.ime_delay=0;Ok(4)},
+                    2=>{self.pc=self.hl();Ok(1)},
+                    _=>{self.sp=self.hl();Ok(2)}
+                }},
+                2=>match y {
+                    0..=3=>{let a=self.fetch16(b);if self.condition(y){self.pc=a;Ok(4)}else{Ok(3)}},
+                    4=>{b.write8(0xFF00|u16::from(self.c),self.a);Ok(2)},
+                    5=>{let a=self.fetch16(b);b.write8(a,self.a);Ok(4)},
+                    6=>{self.a=b.read8(0xFF00|u16::from(self.c));Ok(2)},
+                    _=>{let a=self.fetch16(b);self.a=b.read8(a);Ok(4)}
+                },
+                3=>match y {
+                    0=>{self.pc=self.fetch16(b);Ok(4)},
+                    1=>Err(CpuFault::IllegalOpcode{pc:at,opcode:op}),
+                    6=>{self.ime=false;self.ime_delay=0;Ok(1)},
+                    7=>{self.ime_delay=2;Ok(1)},
+                    _=>Err(CpuFault::IllegalOpcode{pc:at,opcode:op})
+                },
+                4=>if y<4 {let a=self.fetch16(b);if self.condition(y){self.push(b,self.pc);self.pc=a;Ok(6)}else{Ok(3)}}else{Err(CpuFault::IllegalOpcode{pc:at,opcode:op})},
+                5=>if q==0 {self.push(b,self.rp2(p));Ok(4)} else if p==0 {let a=self.fetch16(b);self.push(b,self.pc);self.pc=a;Ok(6)} else {Err(CpuFault::IllegalOpcode{pc:at,opcode:op})},
+                6=>{let v=self.fetch8(b);self.alu(y,v);Ok(2)},
+                _=>{self.push(b,self.pc);self.pc=u16::from(y)*8;Ok(4)}
+            }
+        }
+    }
+
+    fn exec_cb<B:CpuBus>(&mut self,b:&mut B,op:u8)->u8 {
+        let x=op>>6;let y=(op>>3)&7;let z=op&7;let v=self.read_r(b,z);
+        let result=match x {
+            0=>{let (r,c)=match y {
+                0=>(v.rotate_left(1),v>>7),1=>(v.rotate_right(1),v&1),
+                2=>((v<<1)|u8::from(self.f&C!=0),v>>7),
+                3=>((v>>1)|(u8::from(self.f&C!=0)<<7),v&1),
+                4=>(v<<1,v>>7),5=>((v>>1)|(v&0x80),v&1),
+                6=>(v<<4|v>>4,0),_=>(v>>1,v&1)};
+                self.f=(if r==0 {Z} else {0})|(if c!=0 {C} else {0});r
+            },
+            1=>{self.f=(self.f&C)|H|(if v&(1<<y)==0 {Z} else {0});return if z==6{3}else{2}},
+            2=>v&!(1<<y),
+            _=>v|(1<<y)
+        };
+        self.write_r(b,z,result);if z==6{4}else{2}
+    }
+    fn alu(&mut self,op:u8,v:u8) {
+        let a=self.a;let carry=u8::from(self.f&C!=0);
+        match op {
+            0|1=>{let c=if op==1{carry}else{0};let (r,c1)=a.overflowing_add(v);let (r,c2)=r.overflowing_add(c);self.a=r;self.f=(if r==0 {Z} else {0})|(if (a&15)+(v&15)+c>15 {H} else {0})|(if c1||c2 {C} else {0});},
+            2|3|7=>{let c=if op==3{carry}else{0};let (r,c1)=a.overflowing_sub(v);let (r,c2)=r.overflowing_sub(c);self.f=N|(if r==0 {Z} else {0})|(if (a&15)<(v&15)+c {H} else {0})|(if c1||c2 {C} else {0});if op!=7{self.a=r;}},
+            4=>{self.a&=v;self.f=H|(if self.a==0 {Z} else {0});},
+            5=>{self.a^=v;self.f=if self.a==0 {Z} else {0};},
+            _=>{self.a|=v;self.f=if self.a==0{Z}else{0};}
+        }
+    }
+    fn daa(&mut self) {
+        let mut a=self.a;let mut adjust=0;let mut carry=self.f&C!=0;
+        if self.f&N==0 {
+            if self.f&H!=0 || a&0x0F>9 {adjust|=0x06;}
+            if carry || a>0x99 {adjust|=0x60;carry=true;}
+            a=a.wrapping_add(adjust);
+        } else {
+            if self.f&H!=0 {adjust|=0x06;}
+            if carry {adjust|=0x60;}
+            a=a.wrapping_sub(adjust);
+        }
+        self.a=a;self.f=(self.f&N)|(if a==0 {Z} else {0})|(if carry {C} else {0});
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[derive(Debug)] struct TestBus { mem: [u8;65536] }
+    impl Default for TestBus { fn default()->Self {Self{mem:[0;65536]}} }
+    impl CpuBus for TestBus {fn read8(&mut self,a:u16)->u8{self.mem[a as usize]}fn write8(&mut self,a:u16,v:u8){self.mem[a as usize]=v;}}
+    #[test] fn loads_arithmetic_and_cb_bit_operations() {
+        let mut b=TestBus::default(); b.mem[0x100..0x109].copy_from_slice(&[0x3E,0x0F,0xC6,0x01,0xCB,0x37,0xCB,0x7F,0x00]);
+        let mut c=Sm83::new(); assert_eq!(c.step(&mut b).unwrap(),2); assert_eq!(c.a,0x0F);
+        c.step(&mut b).unwrap(); assert_eq!(c.a,0x10); assert_ne!(c.f&H,0);
+        c.step(&mut b).unwrap(); assert_eq!(c.a,0x01);
+        c.step(&mut b).unwrap(); assert_ne!(c.f&Z,0);
+    }
+    #[test] fn call_return_stack_and_cycles() {
+        let mut b=TestBus::default(); b.mem[0x100..0x106].copy_from_slice(&[0xCD,0x08,0x01,0x00,0x00,0x00]); b.mem[0x108..0x10A].copy_from_slice(&[0xC9,0x00]);
+        let mut c=Sm83::new(); assert_eq!(c.step(&mut b).unwrap(),6); assert_eq!(c.pc,0x108);
+        assert_eq!(c.step(&mut b).unwrap(),4); assert_eq!(c.pc,0x103);
+    }
+    #[test] fn every_base_opcode_is_decoded_or_reported_as_one_of_the_eleven_illegal_values() {
+        let illegal=[0xD3,0xDB,0xDD,0xE3,0xE4,0xEB,0xEC,0xED,0xF4,0xFC,0xFD];
+        for opcode in 0u16..=255 {
+            let mut bus=TestBus::default();bus.mem[0x100]=opcode as u8;bus.mem[0x101]=0;bus.mem[0x102]=0;
+            let mut cpu=Sm83::new();
+            let result=cpu.step(&mut bus);
+            assert_eq!(result.is_err(),illegal.contains(&(opcode as u8)),"opcode {opcode:02X}");
+        }
+    }
+    #[test] fn all_cb_prefixed_opcodes_execute() {
+        for opcode in 0u16..=255 {
+            let mut bus=TestBus::default();bus.mem[0x100..0x102].copy_from_slice(&[0xCB,opcode as u8]);
+            let mut cpu=Sm83::new();
+            assert!(cpu.step(&mut bus).is_ok(),"CB opcode {opcode:02X}");
+        }
+    }
+    #[test] fn arithmetic_flags_cover_carry_and_borrow_edges() {
+        let mut bus=TestBus::default();bus.mem[0x100..0x106].copy_from_slice(&[0x3E,0xFF,0xC6,0x01,0xD6,0x01]);
+        let mut cpu=Sm83::new();cpu.step(&mut bus).unwrap();cpu.step(&mut bus).unwrap();
+        assert_eq!(cpu.a,0);assert_eq!(cpu.f&(Z|H|C),Z|H|C);
+        cpu.step(&mut bus).unwrap();assert_eq!(cpu.a,0xFF);assert_eq!(cpu.f&(N|H|C),N|H|C);
+    }
+
+    #[test] fn halt_bug_suppresses_exactly_one_opcode_fetch_increment() {
+        let mut b=TestBus::default();b.mem[0x100..0x103].copy_from_slice(&[0x76,0x3E,0x42]);
+        b.mem[0xFFFF]=1;b.mem[0xFF0F]=1;
+        let mut c=Sm83::new();c.step(&mut b).unwrap();
+        assert_eq!(c.pc,0x101);
+        c.step(&mut b).unwrap();
+        assert_eq!(c.a,0x3E);
+        assert_eq!(c.pc,0x102);
+    }
+    #[test] fn interrupt_service_and_ei_delay() {
+        let mut b=TestBus::default();b.mem[0x100..0x102].copy_from_slice(&[0xFB,0x00]);b.mem[0xFFFF]=1;b.mem[0xFF0F]=1;
+        let mut c=Sm83::new();c.step(&mut b).unwrap();assert!(!c.ime);c.step(&mut b).unwrap();assert!(c.ime);
+        assert_eq!(c.step(&mut b).unwrap(),5);assert_eq!(c.pc,0x40);assert_eq!(b.mem[0xFF0F]&1,0);
+    }
+}
