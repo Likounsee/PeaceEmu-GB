@@ -176,6 +176,10 @@ impl Flash {
         bank * BANK_SIZE + (offset & 0xffff)
     }
 
+    pub(crate) fn detach_persistence(&mut self) {
+        self.memory.detach_persistence();
+    }
+
     pub(crate) fn sanitize_for_restore(&mut self) {
         self.size = match self.size {
             BANK_SIZE => BANK_SIZE,
