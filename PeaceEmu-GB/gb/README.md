@@ -2,6 +2,31 @@
 
 This crate is the shared DMG / Game Boy Color machine implementation. It is not the ARM7TDMI GBA core and does not implement GBA's physical backward-compatibility mode.
 
+## Playable GhostEngine desktop host
+
+The repository now provides a separate GB/GBC desktop executable alongside the existing GBA executable. It uses the same GhostEngine desktop host, accepts a user-supplied ROM, polls all eight joypad buttons, presents the 160 × 144 framebuffer and queues stereo audio through SDL2.
+
+Build and launch it from the repository root:
+
+```sh
+cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gb-desktop -- path/to/game.gb
+```
+
+Optional startup arguments:
+
+```sh
+cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gb-desktop -- path/to/game.gbc --model cgb --boot-rom path/to/cgb_boot.bin
+```
+
+- `--model auto|dmg|cgb` selects automatic detection or a forced model.
+- `--boot-rom <path>` supplies a legally obtained 256-byte DMG or 2304-byte CGB boot ROM. No firmware is bundled.
+- Default keys: arrows = D-pad, Z = A, X = B, Space = Select, Enter = Start.
+- `--keys` accepts eight comma-separated Windows virtual-key codes in D-pad, A, B, Select, Start order.
+- Host commands on stdin: `PAUSE`, `RESUME`, `RESET`, `SAVE_STATE`, `LOAD_STATE`, `TOGGLE_TURBO`, `TURBO_SPEED <factor>`, `TURBO_MUTE_AUDIO 0|1`, `FULLSCREEN`, `QUIT`.
+- Battery saves and complete save states are stored under the user's PeaceEmu data directory in `saves/gb`.
+
+This is a playable integration layer, not a claim of full game compatibility. Timing and compatibility acceptance still depends on the external hardware test ROM suites listed in the roadmap.
+
 ## Minimal host loop
 
 ```rust
