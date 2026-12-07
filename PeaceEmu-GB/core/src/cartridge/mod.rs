@@ -58,16 +58,20 @@ impl BackupMedia {
         )
     }
 
-    pub(crate) fn rebind_persistence_from(&mut self, active: &Self) {
+    pub(crate) fn rebind_persistence_from(
+        &mut self,
+        active: &Self,
+        preserve_decoded_memory: bool,
+    ) {
         match (self, active) {
             (Self::Sram(decoded), Self::Sram(current)) => {
-                decoded.rebind_persistence_from(current);
+                decoded.rebind_persistence_from(current, preserve_decoded_memory);
             }
             (Self::Flash(decoded), Self::Flash(current)) => {
-                decoded.rebind_persistence_from(current);
+                decoded.rebind_persistence_from(current, preserve_decoded_memory);
             }
             (Self::Eeprom(decoded), Self::Eeprom(current)) => {
-                decoded.rebind_persistence_from(current);
+                decoded.rebind_persistence_from(current, preserve_decoded_memory);
             }
             (Self::Undetected, Self::Undetected) => {}
             _ => {
@@ -92,8 +96,13 @@ impl Cartridge {
     }
 
     /// Rebind decoded backup persistence to the current ROM's already-open save.
-    pub(crate) fn rebind_backup_persistence_from(&mut self, active: &Cartridge) {
-        self.backup.rebind_persistence_from(&active.backup);
+    pub(crate) fn rebind_backup_persistence_from(
+        &mut self,
+        active: &Cartridge,
+        preserve_decoded_memory: bool,
+    ) {
+        self.backup
+            .rebind_persistence_from(&active.backup, preserve_decoded_memory);
     }
 
     /// Debug symbols belong to the loaded ROM/debug session, not machine state.
