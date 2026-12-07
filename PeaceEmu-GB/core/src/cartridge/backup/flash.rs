@@ -176,6 +176,10 @@ impl Flash {
         bank * BANK_SIZE + (offset & 0xffff)
     }
 
+    pub(crate) fn rebind_persistence_from(&mut self, active: &Self) {
+        self.memory.rebind_persistence_from(&active.memory);
+    }
+
     pub(crate) fn save_snapshot(&self) -> Vec<u8> {
         self.memory.bytes().to_vec()
     }
