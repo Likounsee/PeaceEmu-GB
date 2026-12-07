@@ -3867,7 +3867,8 @@ mod dma_execution_tests {
     fn from_saved_state_never_writes_to_the_serialized_backup_path() {
         let untrusted_path = test_save_path("constructor-untrusted-path");
         let sentinel = b"keep this unrelated file unchanged";
-        let source = test_gba_with_sram(Some(&untrusted_path));
+        let mut source = test_gba_with_sram(Some(&untrusted_path));
+        source.sysbus.store_8(0x0e00_0017, 0x42, MemoryAccess::NonSeq);
         std::fs::write(&untrusted_path, sentinel).unwrap();
         let state = source.save_state().expect("save state should encode");
         let rom = source.sysbus.cartridge.get_rom_bytes().to_vec().into_boxed_slice();
@@ -3881,6 +3882,11 @@ mod dma_execution_tests {
         .expect("save state should restore against its supplied ROM");
 
         assert_eq!(restored.get_game_code(), "SRAM");
+        assert_eq!(
+            restored.sysbus.load_8(0x0e00_0017, MemoryAccess::NonSeq),
+            0x42,
+            "the backup snapshot must be restored into detached in-memory storage",
+        );
         assert_eq!(std::fs::read(&untrusted_path).unwrap(), sentinel);
         std::fs::remove_file(untrusted_path).unwrap();
     }
