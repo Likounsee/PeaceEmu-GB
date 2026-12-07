@@ -1511,6 +1511,43 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn run_limit_between_dma_bus_phases_waits_for_destination_commit() {
+        let mut gba = test_gba();
+        let source = 0x0200_0000;
+        let destination = 0x0300_0000;
+        let expected = 0x7b2d;
+        gba.sysbus.store_16(source, expected, MemoryAccess::NonSeq);
+        gba.sysbus.store_16(destination, 0, MemoryAccess::NonSeq);
+
+        gba.io_devs.dmac.write_16(0, 0, source as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 2, (source >> 16) as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 4, destination as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 6, (destination >> 16) as u16, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 8, 1, &mut gba.scheduler);
+        gba.io_devs.dmac.write_16(0, 10, 1 << 15, &mut gba.scheduler);
+        gba.scheduler.cancel_pending(EventType::DmaActivateChannel(0));
+        gba.io_devs.dmac.activate_channel(0);
+
+        let start = gba.scheduler.timestamp();
+        // The run budget expires two cycles into the three-cycle EWRAM read.
+        // The destination transaction must still commit before run() returns.
+        let elapsed = gba.run::<false>(2);
+
+        assert_eq!(elapsed, 4, "DMA must finish its complete bus unit");
+        assert_eq!(
+            gba.sysbus.load_16(destination, MemoryAccess::NonSeq),
+            expected,
+            "the destination write must not be dropped at the run boundary",
+        );
+        assert_eq!(gba.scheduler.timestamp(), start + elapsed);
+        assert!(!gba.io_devs.dmac.is_active());
+        assert!(
+            !gba.handle_events(),
+            "the deferred run-limit marker must be consumed by the outer run loop",
+        );
+    }
+
+    #[test]
     fn in_flight_dma_unit_finishes_before_new_higher_priority_request() {
         let mut gba = test_gba();
         let source0 = 0x0200_0000;
