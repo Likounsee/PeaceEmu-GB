@@ -1290,6 +1290,7 @@ impl GameBoyAdvance {
 
     #[inline]
     fn handle_events_internal(&mut self, defer_run_limit: bool) -> bool {
+        let mut deferred_run_limit = None;
         let io = &mut (*self.io_devs);
         while let Some((event, event_time)) = self.scheduler.pop_pending_event() {
             // Since we only examine the scheduler queue every so often, most events will be handled late by a few cycles.
@@ -1301,14 +1302,15 @@ impl GameBoyAdvance {
             let new_event = match event {
                 EventType::RunLimitReached => {
                     if defer_run_limit {
-                        // Do not end the run in the middle of a DMA bus unit.
-                        // Reinsert the marker and let the outer loop observe it
-                        // after the matching destination write has completed.
-                        self.scheduler.schedule_at(EventType::RunLimitReached, event_time);
-                        return false;
+                        // Keep draining hardware events that became due during
+                        // the source read, even when the run budget was crossed.
+                        // The marker is restored after the due-event queue drains.
+                        deferred_run_limit = Some(event_time);
+                        None
+                    } else {
+                        // If we have pending events, we handle by the next frame.
+                        return true;
                     }
-                    // If we have pending events, we handle by the next frame.
-                    return true;
                 }
                 EventType::DmaActivateChannel(channel_id) => {
                     if channel_id < io.dmac.channels.len() {
@@ -1360,6 +1362,9 @@ impl GameBoyAdvance {
                 // We schedule events added by event handlers relative to the handled event time
                 self.scheduler.schedule_at(new_event, event_time.saturating_add(when))
             }
+        }
+        if let Some(event_time) = deferred_run_limit {
+            self.scheduler.schedule_at(EventType::RunLimitReached, event_time);
         }
         false
     }
