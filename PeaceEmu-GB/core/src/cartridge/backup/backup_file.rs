@@ -75,10 +75,18 @@ impl<'de> Deserialize<'de> for BackupFile {
                 let size = seq
                     .next_element()?
                     .ok_or_else(|| de::Error::invalid_length(0, &self))?;
-                let path: Option<PathBuf> = seq
+                // A save-state is untrusted input. Never open or create the
+                // path serialized inside it: the active cartridge will rebind
+                // persistence to its already configured save file after decode.
+                let _serialized_path: Option<PathBuf> = seq
                     .next_element()?
                     .ok_or_else(|| de::Error::invalid_length(1, &self))?;
-                Ok(BackupFile::new(size, path))
+                Ok(BackupFile {
+                    size,
+                    path: None,
+                    file: None,
+                    buffer: vec![0xff; size],
+                })
             }
         }
 
@@ -154,6 +162,19 @@ impl BackupFile {
             file,
             buffer,
         }
+    }
+
+    /// Rebind decoded save-state memory to the already-open backing file
+    /// owned by the currently loaded cartridge. Serialized paths are never
+    /// trusted for filesystem access.
+    pub(crate) fn rebind_persistence_from(&mut self, active: &Self) {
+        self.path = active.path.clone();
+        self.file = active.file.as_ref().and_then(|file| {
+            file.try_clone().map_err(|error| {
+                log::error!("failed to clone active cartridge save handle: {error}");
+                error
+            }).ok()
+        });
     }
 
     pub fn bytes(&self) -> &[u8] {
