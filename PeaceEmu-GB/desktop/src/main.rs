@@ -542,7 +542,7 @@ fn run() -> Result<(), String> {
                         },
                         Err(error) => send_event(&format!("ERROR Could not encode save state: {error}")),
                     },
-                    "LOAD_STATE" => match save_state_paths(&rom, &fingerprint)
+                    "LOAD_STATE" => match save_state_paths(&rom, fingerprint)
                         .and_then(|(current, legacy)| load_state_bytes(&current, &legacy))
                         .and_then(|bytes| gba.restore_state(&bytes).map_err(|error| format!("Could not restore save state: {error}")))
                     {
@@ -736,7 +736,6 @@ mod tests {
         let second = rom_fingerprint(b"different ROM contents");
         assert_ne!(first, second);
 
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]
