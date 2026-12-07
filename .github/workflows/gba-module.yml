@@ -34,6 +34,8 @@ jobs:
         run: cargo fmt --all
       - name: Test workspace
         run: cargo test --workspace --exclude peaceemu-gba-desktop
+      - name: Test combined GBA and GB/GBC module binaries
+        run: cargo test --manifest-path PeaceEmu-GB/desktop/Cargo.toml --all-targets
       - name: Build GBA module
         run: cargo build --release --package peaceemu-gba-desktop
       - name: Prepare release assets
