@@ -130,9 +130,9 @@ impl Cartridge {
 
     /// Restore the save-memory bytes captured alongside a save state.
     /// Each backend validates its existing geometry before accepting the snapshot.
-    pub(crate) fn restore_backup_save_snapshot(&mut self, snapshot: Option<Vec<u8>>) {
+    pub(crate) fn restore_backup_save_snapshot(&mut self, snapshot: Option<Vec<u8>>) -> bool {
         let Some(snapshot) = snapshot else {
-            return;
+            return true;
         };
 
         let restored = match &mut self.backup {
@@ -140,14 +140,15 @@ impl Cartridge {
             BackupMedia::Flash(flash) => flash.restore_snapshot(&snapshot),
             BackupMedia::Eeprom(eeprom) => eeprom.restore_snapshot(&snapshot),
             BackupMedia::Undetected => {
-                log::warn!("ignored cartridge save-state snapshot without detected backup media");
+                log::warn!("rejected cartridge save-state snapshot without detected backup media");
                 false
             }
         };
 
         if !restored {
-            log::warn!("cartridge save-state snapshot was not applied");
+            log::warn!("rejected incompatible cartridge save-state snapshot");
         }
+        restored
     }
 
     pub fn get_rom_bytes(&self) -> &[u8] {
