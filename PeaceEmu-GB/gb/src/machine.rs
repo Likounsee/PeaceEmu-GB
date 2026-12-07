@@ -121,7 +121,7 @@ impl GameBoy {
     }
 
     pub fn wake(&mut self) {self.cpu.wake();}
-    pub fn set_button(&mut self,button:JoypadButton,pressed:bool) {if pressed {self.cpu.wake();}self.bus.set_button(button,pressed);}
+    pub fn set_button(&mut self,button:JoypadButton,pressed:bool) {self.bus.set_button(button,pressed);if pressed&&self.cpu.is_stopped(){self.cpu.wake_from_stop();}}
     pub fn serial_external_clock(&mut self,incoming_bit:u8) {self.bus.serial_external_clock(incoming_bit);}
     #[inline] pub fn serial_output_bit(&self)->u8 {self.bus.serial().output_bit()}
     /// Clock one externally-driven link-cable edge between two machines.
@@ -281,6 +281,17 @@ mod tests {
         gb.request_interrupt(2);
         assert_eq!(gb.step().unwrap().machine_cycles,0);
         assert!(gb.cpu().is_stopped());
+    }
+    #[test] fn joypad_press_does_not_bypass_halt_interrupt_enable_mask() {
+        let mut bytes=rom(false);bytes[0x100..0x102].copy_from_slice(&[0x76,0x00]);
+        let mut gb=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
+        gb.bus_mut().write(0xFF00,0x10);
+        gb.step().unwrap();assert!(gb.cpu().is_halted());
+        gb.set_button(JoypadButton::A,true);
+        assert!(gb.cpu().is_halted());
+        gb.step().unwrap();assert!(gb.cpu().is_halted());
+        gb.bus_mut().write(0xFFFF,0x10);
+        gb.step().unwrap();assert!(!gb.cpu().is_halted());assert_eq!(gb.cpu().pc,0x102);
     }
     #[test] fn joypad_press_wakes_the_cpu_from_stop() {
         let mut bytes=rom(false);bytes[0x100..0x104].copy_from_slice(&[0x10,0x00,0x00,0x00]);
