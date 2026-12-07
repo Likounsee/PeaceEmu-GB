@@ -378,14 +378,20 @@ impl EepromController {
         // EEPROM serial protocol must resume at the same bit after restoration.
     }
 
-    pub(crate) fn rebind_persistence_from(&mut self, active: &Self) {
+    pub(crate) fn rebind_persistence_from(
+        &mut self,
+        active: &Self,
+        preserve_decoded_memory: bool,
+    ) {
         let active_chip = active.chip.borrow();
         let mut decoded_chip = self.chip.borrow_mut();
-        decoded_chip.addr_bits = active_chip.addr_bits;
+        if !preserve_decoded_memory {
+            decoded_chip.addr_bits = active_chip.addr_bits;
+            self.detect = active.detect;
+        }
         decoded_chip
             .memory
-            .rebind_persistence_from(&active_chip.memory);
-        self.detect = active.detect;
+            .rebind_persistence_from(&active_chip.memory, preserve_decoded_memory);
     }
 
     pub(crate) fn save_snapshot(&self) -> Vec<u8> {
