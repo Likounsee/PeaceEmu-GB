@@ -384,11 +384,10 @@ impl EepromController {
         preserve_decoded_memory: bool,
     ) {
         let active_chip = active.chip.borrow();
-        let mut decoded_chip = self.chip.borrow_mut();
-        if !preserve_decoded_memory {
-            decoded_chip.addr_bits = active_chip.addr_bits;
-            self.detect = active.detect;
-        }
+        let decoded_chip = self.chip.borrow_mut();
+        // Keep the decoded address width and pending-detection flag. Legacy
+        // states borrow active save bytes, but the next DMA must still resume
+        // the size-detection state captured by the machine snapshot.
         decoded_chip
             .memory
             .rebind_persistence_from(&active_chip.memory, preserve_decoded_memory);
