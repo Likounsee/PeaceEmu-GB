@@ -177,7 +177,7 @@ impl MemoryBus {
                 self.io[0x46] = value;
                 let source = u16::from(value) << 8;
                 for offset in 0..0xA0u16 { let byte = self.read(source.wrapping_add(offset)); self.oam[usize::from(offset)] = byte; }
-                self.dma_cycles_remaining = 640;
+                self.dma_cycles_remaining = 640 * if self.double_speed { 2 } else { 1 };
             },
             0xFF4D if self.mode.color_features_enabled() => self.speed_switch_prepared = value & 1 != 0,
             0xFF4D | 0xFF4F | 0xFF51..=0xFF56 | 0xFF68..=0xFF6B | 0xFF70..=0xFF75 if !self.mode.color_features_enabled() => {},
@@ -342,6 +342,14 @@ mod tests {
         bus.tick(639);assert!(bus.cpu_stalled());
         bus.tick(1);assert!(!bus.cpu_stalled());
         assert_eq!(bus.cpu_read(0xC000),0);
+    }
+    #[test] fn oam_dma_duration_tracks_cgb_double_speed_cpu_clock() {
+        let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cart());
+        bus.write(0xFF4D,1);assert!(bus.handle_stop());assert!(bus.double_speed());
+        bus.write(0xFF46,0xC0);
+        assert!(bus.cpu_stalled());
+        bus.tick(1279);assert!(bus.cpu_stalled());
+        bus.tick(1);assert!(!bus.cpu_stalled());
     }
     #[test] fn cpu_vram_and_oam_access_follow_ppu_modes() {
         let mut bus=MemoryBus::new(HardwareMode::Dmg,test_cart());
