@@ -79,6 +79,21 @@ impl GameBoy {
         Ok(StepOutcome {machine_cycles,frame_ready})
     }
 
+    /// Advance a bounded number of LCD master-clock dots, preserving frame pacing
+    /// across CGB speed switches and while the LCD is disabled.
+    pub fn run_for_master_dots(&mut self,dot_budget:u32)->Result<bool,CpuFault>{
+        let mut elapsed=0u32;
+        while elapsed<dot_budget{
+            let was_double_speed=self.bus.double_speed();
+            let outcome=self.step()?;
+            if outcome.frame_ready{return Ok(true);}
+            if outcome.machine_cycles==0{return Ok(false);}
+            let dots_per_machine_cycle=if was_double_speed{2}else{4};
+            elapsed+=u32::from(outcome.machine_cycles)*dots_per_machine_cycle;
+        }
+        Ok(false)
+    }
+
     /// Advance a bounded number of CPU machine cycles, returning true on a VBlank edge.
     ///
     /// Unlike `run_until_frame`, this keeps games with LCD disabled progressing at
@@ -258,6 +273,15 @@ mod tests {
         gb.set_button(JoypadButton::A,true);
         assert!(!gb.cpu().is_stopped());
         gb.step().unwrap();assert_eq!(gb.cpu().pc,0x103);assert_eq!(gb.ppu().dot(),4);
+    }
+    #[test] fn master_dot_runner_keeps_the_same_lcd_time_in_cgb_double_speed() {
+        let mut normal=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
+        let mut cgb=GameBoy::from_rom(rom(true),ModelSelection::Auto).unwrap();
+        cgb.bus_mut().write(0xFF4D,1);assert!(cgb.bus_mut().handle_stop());
+        assert!(!normal.run_for_master_dots(456).unwrap());
+        assert!(!cgb.run_for_master_dots(456).unwrap());
+        assert_eq!((normal.ppu().line(),normal.ppu().dot()),(1,0));
+        assert_eq!((cgb.ppu().line(),cgb.ppu().dot()),(1,0));
     }
     #[test] fn bounded_cycle_runner_advances_lcd_off_games_without_spinning() {
         let mut gb=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
