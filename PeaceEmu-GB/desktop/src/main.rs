@@ -166,6 +166,18 @@ fn legacy_state_path(rom: &Path) -> Result<PathBuf, String> {
     legacy_state_path_in(&save_data_root()?, rom)
 }
 
+fn save_state_paths(
+    rom: &Path,
+    fingerprint: &Result<u64, String>,
+) -> Result<(PathBuf, PathBuf), String> {
+    let fingerprint = *fingerprint.as_ref().map_err(|error| error.clone())?;
+    let root = save_data_root()?;
+    Ok((
+        state_path_in(&root, rom, fingerprint)?,
+        legacy_state_path_in(&root, rom)?,
+    ))
+}
+
 fn load_state_bytes(current: &Path, legacy: &Path) -> Result<Vec<u8>, String> {
     match std::fs::read(current) {
         Ok(bytes) => Ok(bytes),
@@ -345,9 +357,10 @@ fn run() -> Result<(), String> {
     if !rom.is_file() {
         return Err(format!("ROM not found: {}", rom.display()));
     }
-    let fingerprint = rom_fingerprint(&rom)?;
-    let save_state_path = state_path(&rom, fingerprint)?;
-    let legacy_save_state_path = legacy_state_path(&rom)?;
+    // Fingerprint failures and missing user data directories must not stop
+    // gameplay. Save-state paths are resolved only when SAVE_STATE/LOAD_STATE
+    // is actually requested.
+    let fingerprint = rom_fingerprint(&rom);
 
     let rest = args.collect::<Vec<_>>();
     let bios_index = rest.iter().position(|arg| arg == "--bios")
@@ -486,13 +499,16 @@ fn run() -> Result<(), String> {
                         }
                     }
                     "SAVE_STATE" => match gba.save_state() {
-                        Ok(bytes) => match write_state_atomically(&save_state_path, &bytes) {
+                        Ok(bytes) => match save_state_paths(&rom, &fingerprint)
+                            .and_then(|(path, _)| write_state_atomically(&path, &bytes))
+                        {
                             Ok(()) => send_event("EVENT|SAVE_STATE|OK"),
                             Err(error) => send_event(&format!("ERROR {error}")),
                         },
                         Err(error) => send_event(&format!("ERROR Could not encode save state: {error}")),
                     },
-                    "LOAD_STATE" => match load_state_bytes(&save_state_path, &legacy_save_state_path)
+                    "LOAD_STATE" => match save_state_paths(&rom, &fingerprint)
+                        .and_then(|(current, legacy)| load_state_bytes(&current, &legacy))
                         .and_then(|bytes| gba.restore_state(&bytes).map_err(|error| format!("Could not restore save state: {error}")))
                     {
                         Ok(()) => send_event("EVENT|LOAD_STATE|OK"),
