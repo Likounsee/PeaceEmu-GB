@@ -289,7 +289,7 @@ mod tests {
         // Simulate a crafted save-state whose BackupFile path targets an
         // unrelated user file. The serialized path must be consumed but ignored.
         let encoded_state = BackupFile {
-            size: 16,
+            size: usize::MAX,
             path: Some(path.clone()),
             file: None,
             buffer: vec![0x42; 16],
@@ -300,6 +300,7 @@ mod tests {
             bincode::serde::decode_from_slice(&bytes, config).unwrap();
 
         assert_eq!(consumed, bytes.len());
+        assert_eq!(decoded.size, usize::MAX);
         assert!(decoded.path.is_none());
         assert!(decoded.file.is_none());
         assert!(decoded.bytes().is_empty(), "decoded geometry is allocated only after active-cartridge rebinding");
