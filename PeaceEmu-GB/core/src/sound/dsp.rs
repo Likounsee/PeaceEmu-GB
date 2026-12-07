@@ -102,6 +102,23 @@ impl CosineResampler {
         }
     }
 
+    /// Update the emulated input rate at an audio-sample boundary.
+    ///
+    /// The residual interpolation phase belongs to the previous input clock.
+    /// Restart it when SOUNDBIAS changes that clock, while retaining the last
+    /// input sample so interpolation remains continuous across the boundary.
+    pub fn set_input_rate(&mut self, in_freq: f32) -> bool {
+        let previous_rate = sanitize_sample_rate(self.in_freq, 32_768.0);
+        let next_rate = sanitize_sample_rate(in_freq, previous_rate);
+        if next_rate == self.in_freq {
+            return false;
+        }
+
+        self.in_freq = next_rate;
+        self.phase = 0.0;
+        true
+    }
+
     /// Update the host output rate at an audio-sample boundary.
     ///
     /// The interpolation phase is restarted only when the effective rate
@@ -264,6 +281,21 @@ mod tests {
         assert!(!resampler.set_output_rate(f32::INFINITY));
         // Invalid changes retain the last known-good output rate.
         assert_eq!(resampler.output_rate(), 48_000.0);
+    }
+
+    #[test]
+    fn input_rate_changes_reset_only_the_old_phase() {
+        let mut resampler = CosineResampler::new(32_768.0, 44_100.0);
+        resampler.phase = 0.25;
+        resampler.last_in_sample = [0.5, -0.5];
+
+        assert!(resampler.set_input_rate(65_536.0));
+        assert_eq!(resampler.in_freq, 65_536.0);
+        assert_eq!(resampler.phase, 0.0);
+        assert_eq!(resampler.last_in_sample, [0.5, -0.5]);
+        assert!(!resampler.set_input_rate(65_536.0));
+        assert!(!resampler.set_input_rate(f32::NAN));
+        assert_eq!(resampler.in_freq, 65_536.0);
     }
 
     #[test]
