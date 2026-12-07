@@ -217,7 +217,7 @@ fn is_game_boy_rom_path(path: &Path) -> bool {
 fn main() {
     let first_argument = std::env::args_os().nth(1);
     if first_argument.as_deref().and_then(|arg| arg.to_str()).is_some_and(|arg| matches!(arg, "--help" | "-h")) {
-        println!("PeaceEmu console module {}\n\nUsage:\n  peaceemu-gba-desktop <game.gba> --bios <bios.bin> [--keys <10 key codes>]\n  peaceemu-gba-desktop <game.gb|game.gbc> [--model auto|dmg|cgb|gba] [--boot-rom <path>] [--keys <8 key codes>]\n\nGB/GBC ROMs launched through the installed GBA module default to GBA legacy-compatibility mode. The GB BIOS boot path is optional; the GBA BIOS is required only for .gba games.", env!("CARGO_PKG_VERSION"));
+        println!("PeaceEmu console module {}\n\nUsage:\n  peaceemu-gba-desktop <game.gba> --bios <bios.bin> [--keys <10 key codes>]\n  peaceemu-gba-desktop <game.gb|game.gbc> [--model auto|dmg|cgb|gba] [--boot-rom <path>] [--keys <8 or 10 key codes>]\n\nGB/GBC ROMs launched through the installed GBA module default to GBA legacy-compatibility mode. The GB BIOS boot path is optional; the GBA BIOS is required only for .gba games.", env!("CARGO_PKG_VERSION"));
         return;
     }
     if first_argument.as_deref().and_then(|arg| arg.to_str()).is_some_and(|arg| matches!(arg, "--version" | "-V")) {
