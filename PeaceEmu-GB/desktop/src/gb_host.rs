@@ -147,7 +147,18 @@ fn build_machine(rom:&[u8],boot:Option<&[u8]>,model:ModelSelection)->Result<Game
     Ok(game)
 }
 
-fn run()->Result<(),String>{
+fn parse_model_selection(value:Option<&str>,default_model:ModelSelection)->Result<ModelSelection,String>{
+    match value {
+        None=>Ok(default_model),
+        Some("auto")=>Ok(ModelSelection::Auto),
+        Some("dmg")=>Ok(ModelSelection::Dmg),
+        Some("cgb")=>Ok(ModelSelection::Cgb),
+        Some("gba")=>Ok(ModelSelection::GbaCompatibility),
+        Some(value)=>Err(format!("Unknown model '{value}'; use auto, dmg, cgb or gba")),
+    }
+}
+
+fn run(default_model:ModelSelection)->Result<(),String>{
     let mut args=std::env::args().skip(1);
     let first=args.next().ok_or("Usage: peaceemu-gb-desktop <game.gb|game.gbc> [--model auto|dmg|cgb|gba] [--boot-rom <path>] [--keys <8 virtual-key-codes>]")?;
     if first=="--help"||first=="-h"{
@@ -160,10 +171,8 @@ fn run()->Result<(),String>{
     if !metadata.is_file()||metadata.len()>MAX_ROM_BYTES{return Err("ROM must be a regular file no larger than 16 MiB".into());}
     let rom=std::fs::read(&rom_path).map_err(|error|format!("Could not read ROM: {error}"))?;
     let rest=args.collect::<Vec<_>>();
-    let model=match rest.iter().position(|v|v=="--model").and_then(|i|rest.get(i+1)).map(String::as_str).unwrap_or("auto"){
-        "auto"=>ModelSelection::Auto,"dmg"=>ModelSelection::Dmg,"cgb"=>ModelSelection::Cgb,"gba"=>ModelSelection::GbaCompatibility,
-        value=>return Err(format!("Unknown model '{value}'; use auto, dmg, cgb or gba")),
-    };
+    let model_value=rest.iter().position(|v|v=="--model").and_then(|i|rest.get(i+1)).map(String::as_str);
+    let model=parse_model_selection(model_value,default_model)?;
     if model==ModelSelection::GbaCompatibility && rest.iter().any(|v|v=="--boot-rom") {
         return Err("--boot-rom accepts only a 256-byte DMG or 2304-byte CGB boot ROM; GBA BIOS execution is not part of this legacy-mode host yet".into());
     }
@@ -302,6 +311,27 @@ fn run()->Result<(),String>{
 mod tests {
     use super::*;
     #[test]
+    fn combined_module_defaults_gb_roms_to_gba_compatibility_but_allows_override() {
+        assert_eq!(
+            parse_model_selection(None, ModelSelection::GbaCompatibility).unwrap(),
+            ModelSelection::GbaCompatibility
+        );
+        assert_eq!(
+            parse_model_selection(None, ModelSelection::Auto).unwrap(),
+            ModelSelection::Auto
+        );
+        assert_eq!(
+            parse_model_selection(Some("cgb"), ModelSelection::GbaCompatibility).unwrap(),
+            ModelSelection::Cgb
+        );
+        assert_eq!(
+            parse_model_selection(Some("gba"), ModelSelection::Auto).unwrap(),
+            ModelSelection::GbaCompatibility
+        );
+        assert!(parse_model_selection(Some("invalid"), ModelSelection::Auto).is_err());
+    }
+
+    #[test]
     fn atomic_write_replaces_existing_saves_without_a_delete_window() {
         let root=std::env::temp_dir().join(format!("peaceemu-gb-atomic-{}",std::process::id()));
         let _=std::fs::remove_dir_all(&root);
@@ -317,5 +347,14 @@ mod tests {
 }
 
 pub(crate) fn run_entry(){
-    if let Err(error)=run(){eprintln!("PeaceEmu GB/GBC module: {error}");send_event(&format!("ERROR {error}"));std::process::exit(1);}
+    run_entry_with_default_model(ModelSelection::Auto);
+}
+
+/// Entry point used by the installed combined GBA module when the input is a GB/GBC ROM.
+pub(crate) fn run_gba_compatibility_entry(){
+    run_entry_with_default_model(ModelSelection::GbaCompatibility);
+}
+
+fn run_entry_with_default_model(default_model:ModelSelection){
+    if let Err(error)=run(default_model){eprintln!("PeaceEmu GB/GBC module: {error}");send_event(&format!("ERROR {error}"));std::process::exit(1);}
 }
