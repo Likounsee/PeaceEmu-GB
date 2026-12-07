@@ -7,7 +7,7 @@ use rustboyadvance_core::keypad::KEYINPUT_ALL_RELEASED;
 use rustboyadvance_utils::Consumer;
 use sdl2::audio::{AudioQueue, AudioSpecDesired};
 use std::collections::HashSet;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
@@ -87,21 +87,73 @@ fn parse_key_codes(value: &str) -> Option<[i32; 10]> {
     values.try_into().ok()
 }
 
-fn state_path(rom: &Path) -> Result<PathBuf, String> {
-    let root = if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        PathBuf::from(local).join("PeaceEmu")
+fn save_data_root() -> Result<PathBuf, String> {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        Ok(PathBuf::from(local).join("PeaceEmu"))
     } else if let Some(data) = std::env::var_os("XDG_DATA_HOME") {
-        PathBuf::from(data).join("PeaceEmu")
+        Ok(PathBuf::from(data).join("PeaceEmu"))
     } else if let Some(home) = std::env::var_os("HOME") {
-        PathBuf::from(home).join(".local/share/PeaceEmu")
+        Ok(PathBuf::from(home).join(".local/share/PeaceEmu"))
     } else {
-        return Err("No writable user data directory is available".to_owned());
-    };
+        Err("No writable user data directory is available".to_owned())
+    }
+}
+
+/// Stable, non-cryptographic identity for isolating per-ROM save-state files.
+/// FNV-1a is used only as a filename discriminator, never as a security check.
+fn rom_fingerprint(rom: &Path) -> Result<u64, String> {
+    let mut file = std::fs::File::open(rom)
+        .map_err(|error| format!("Could not open ROM for save-state identity: {error}"))?;
+    let mut buffer = [0_u8; 64 * 1024];
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|error| format!("Could not fingerprint ROM: {error}"))?;
+        if read == 0 {
+            break;
+        }
+        for byte in &buffer[..read] {
+            hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+
+    Ok(hash)
+}
+
+fn state_path(rom: &Path, fingerprint: u64) -> Result<PathBuf, String> {
     let name = rom
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| "ROM filename is not valid UTF-8".to_owned())?;
-    Ok(root.join("saves/gba").join(format!("{name}.state")))
+    Ok(save_data_root()?
+        .join("saves/gba")
+        .join(format!("{name}-{fingerprint:016x}.state")))
+}
+
+/// Path used by releases before ROM-specific save-state identities were added.
+fn legacy_state_path(rom: &Path) -> Result<PathBuf, String> {
+    let name = rom
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "ROM filename is not valid UTF-8".to_owned())?;
+    Ok(save_data_root()?.join("saves/gba").join(format!("{name}.state")))
+}
+
+fn load_state_bytes(current: &Path, legacy: &Path) -> Result<Vec<u8>, String> {
+    match std::fs::read(current) {
+        Ok(bytes) => Ok(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::read(legacy).map_err(|error| {
+                format!("Could not read save state {}: {error}", legacy.display())
+            })
+        }
+        Err(error) => Err(format!(
+            "Could not read save state {}: {error}",
+            current.display()
+        )),
+    }
 }
 
 fn next_frame_delay(
@@ -220,6 +272,9 @@ fn run() -> Result<(), String> {
     if !rom.is_file() {
         return Err(format!("ROM not found: {}", rom.display()));
     }
+    let fingerprint = rom_fingerprint(&rom)?;
+    let save_state_path = state_path(&rom, fingerprint)?;
+    let legacy_save_state_path = legacy_state_path(&rom)?;
 
     let rest = args.collect::<Vec<_>>();
     let bios_index = rest.iter().position(|arg| arg == "--bios")
@@ -358,21 +413,20 @@ fn run() -> Result<(), String> {
                         }
                     }
                     "SAVE_STATE" => match gba.save_state() {
-                        Ok(bytes) => match state_path(&rom).and_then(|path| {
-                            if let Some(parent) = path.parent() {
+                        Ok(bytes) => match (|| {
+                            if let Some(parent) = save_state_path.parent() {
                                 std::fs::create_dir_all(parent)
                                     .map_err(|error| format!("Could not create save-state directory: {error}"))?;
                             }
-                            std::fs::write(path, bytes)
-                                .map_err(|error| format!("Could not write save state: {error}"))
-                        }) {
+                            std::fs::write(&save_state_path, bytes)
+                                .map_err(|error| format!("Could not write save state {}: {error}", save_state_path.display()))
+                        })() {
                             Ok(()) => send_event("EVENT|SAVE_STATE|OK"),
                             Err(error) => send_event(&format!("ERROR {error}")),
                         },
                         Err(error) => send_event(&format!("ERROR Could not encode save state: {error}")),
                     },
-                    "LOAD_STATE" => match state_path(&rom)
-                        .and_then(|path| std::fs::read(path).map_err(|error| format!("Could not read save state: {error}")))
+                    "LOAD_STATE" => match load_state_bytes(&save_state_path, &legacy_save_state_path)
                         .and_then(|bytes| gba.restore_state(&bytes).map_err(|error| format!("Could not restore save state: {error}")))
                     {
                         Ok(()) => send_event("EVENT|LOAD_STATE|OK"),
