@@ -156,14 +156,16 @@ impl Cartridge {
 
     // 'Clones' the cartridge without the ROM buffer
     pub fn thin_copy(&self) -> Cartridge {
-        Cartridge {
+        let mut cartridge = Cartridge {
             header: self.header.clone(),
             bytes: Default::default(),
             size: 0,
             gpio: self.gpio.clone(),
             symbols: self.symbols.clone(),
             backup: self.backup.clone(),
-        }
+        };
+        cartridge.detach_backup_persistence();
+        cartridge
     }
 
     pub fn update_from(&mut self, other: Cartridge) {
