@@ -105,7 +105,13 @@ fn build_machine(rom:&[u8],boot:Option<&[u8]>,model:ModelSelection)->Result<Game
 
 fn run()->Result<(),String>{
     let mut args=std::env::args().skip(1);
-    let rom_path=PathBuf::from(args.next().ok_or("Usage: peaceemu-gb-desktop <game.gb|game.gbc> [--model auto|dmg|cgb] [--boot-rom <path>] [--keys <8 virtual-key-codes>]")?);
+    let first=args.next().ok_or("Usage: peaceemu-gb-desktop <game.gb|game.gbc> [--model auto|dmg|cgb] [--boot-rom <path>] [--keys <8 virtual-key-codes>]")?;
+    if first=="--help"||first=="-h"{
+        println!("PeaceEmu GB/GBC {}\\n\\nUsage: peaceemu-gb-desktop <game.gb|game.gbc> [OPTIONS]\\n\\nOptions:\\n  --model auto|dmg|cgb\\n  --boot-rom <path>\\n  --keys <8 virtual-key-codes>\\n  -h, --help\\n  -V, --version",env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if first=="--version"||first=="-V"{println!("PeaceEmu GB/GBC {}",env!("CARGO_PKG_VERSION"));return Ok(());}
+    let rom_path=PathBuf::from(first);
     let metadata=std::fs::metadata(&rom_path).map_err(|error|format!("Could not inspect ROM: {error}"))?;
     if !metadata.is_file()||metadata.len()>MAX_ROM_BYTES{return Err("ROM must be a regular file no larger than 16 MiB".into());}
     let rom=std::fs::read(&rom_path).map_err(|error|format!("Could not read ROM: {error}"))?;
