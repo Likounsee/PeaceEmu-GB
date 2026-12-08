@@ -195,7 +195,7 @@ impl GameBoy {
     /// Number of CGB master-clock dots elapsed since the validated AGB STOP boundary.
     #[inline] pub fn gba_legacy_elapsed_dots(&self)->u64 {self.gba_legacy_elapsed_dots}
     /// AGB-domain master-clock position corresponding to the current CGB execution point.
-    /// CGB PPU dots run at 1/4 of the AGB master-clock frequency, including CGB double speed.
+    /// CGB PPU dots run at 1/4 of the AGB master-clock frequency. GBA compatibility mode does not expose the native CGB KEY1 speed switch.
     #[inline] pub fn gba_master_cycles(&self)->Option<u64> {
         self.gba_legacy_handoff.map(|handoff| handoff.gba_master_cycles_at_handoff
             .saturating_add(self.gba_legacy_elapsed_dots.saturating_mul(4)))
