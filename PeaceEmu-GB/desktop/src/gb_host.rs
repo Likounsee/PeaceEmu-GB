@@ -568,6 +568,11 @@ mod tests {
 
         assert_eq!(game.bus().read(0xC000), 0x42, "EWRAM low byte must become CGB WRAM");
         assert_eq!(game.bus().read(0x8000), 0xA5, "IWRAM lane A must become bank 0 VRAM");
+        let handoff = game.gba_legacy_handoff().expect("BIOS request provenance must reach the GB machine");
+        assert!(handoff.cartridge_detected);
+        assert!(handoff.cgb_mode_requested);
+        assert!(handoff.arm7_pc >= 8);
+        assert!(handoff.arm7_next_pc < 0x4000);
     }
 
     #[test]
@@ -590,6 +595,9 @@ mod tests {
             cartridge, &agb_bios, Some(&cgb_boot),
         ).expect("AGB BIOS should transfer RAM and start the CGB boot ROM");
 
+        let handoff = game.gba_legacy_handoff().expect("handoff provenance must survive CGB boot startup");
+        assert!(handoff.cartridge_detected);
+        assert!(handoff.cgb_mode_requested);
         assert_eq!(game.cpu().pc, 0);
         assert_eq!(game.bus().read(0), 0xFA, "CGB boot overlay must be mapped");
         assert_eq!(game.bus().read(0xFF40), 0, "LCD must begin in boot-time reset state");
@@ -609,6 +617,7 @@ mod tests {
         assert_eq!(game.cpu().b, 0x42);
         assert_eq!(game.cpu().c, 0xA5);
         assert_eq!(game.bus().read(0), 0xFA, "boot overlay must survive save/load");
+        assert_eq!(game.gba_legacy_handoff(), Some(handoff), "request provenance must survive save/load");
     }
 
     #[test]
