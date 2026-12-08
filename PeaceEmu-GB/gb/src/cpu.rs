@@ -67,6 +67,7 @@ enum CpuMicroPhase {
     WriteHlModified { value: u8 },
     Immediate16Low,
     Immediate16High { low: u8 },
+    JumpInternal { target: u16 },
     LoadPairLow { pair: u8 },
     LoadPairHigh { pair: u8, low: u8 },
     ReadIndirectA { address: u16, hl_delta: i8 },
@@ -425,7 +426,13 @@ impl Sm83 {
                 }
                 CpuMicroPhase::Immediate16High { low } => {
                     let high = self.fetch8(bus);
-                    self.pc = u16::from_le_bytes([low, high]);
+                    let target = u16::from_le_bytes([low, high]);
+                    state.phase = CpuMicroPhase::JumpInternal { target };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::JumpInternal { target } => {
+                    self.pc = target;
                     self.retire_micro_instruction();
                     bus.tick(4);
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
@@ -744,7 +751,7 @@ mod tests {
     }
 
     #[test]
-    fn micro_step_splits_absolute_jump_into_three_machine_cycles() {
+    fn micro_step_splits_absolute_jump_into_four_machine_cycles() {
         let mut bus = TestBus::default();
         bus.mem[0x0100..0x0103].copy_from_slice(&[0xC3, 0x34, 0x12]);
         let mut cpu = Sm83::new();
@@ -757,9 +764,12 @@ mod tests {
         assert_eq!(second.kind, CpuMicroStepKind::MicroOperation);
         assert_eq!(cpu.pc, 0x0102);
         let third = cpu.step_micro_op(&mut bus, &mut state).unwrap();
-        assert_eq!(third.kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(third.kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(cpu.pc, 0x0103, "the jump target is committed in the fourth cycle");
+        let fourth = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+        assert_eq!(fourth.kind, CpuMicroStepKind::InstructionRetired);
         assert_eq!(cpu.pc, 0x1234);
-        assert_eq!(bus.ticks, 12);
+        assert_eq!(bus.ticks, 16);
     }
 
     #[test]
