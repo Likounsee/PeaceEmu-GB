@@ -39,8 +39,10 @@ pub struct InterruptSnapshot {
 
 /// Ordered device-dispatch phases for one CPU scheduling slice.
 ///
-/// The order is applied after each machine-cycle micro-operation. It does not
-/// claim T-cycle bus-phase arbitration or an electrical-edge event queue.
+/// CPU-clocked devices advance once per T-cycle; dot-clocked devices advance
+/// on the corresponding LCD-dot boundaries. CPU bus accesses still occur at
+/// the beginning of each machine-cycle micro-operation, so this is not yet
+/// T-cycle bus-phase arbitration or an electrical-edge event queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchedulerPhase {
     CpuExecution,
@@ -169,13 +171,40 @@ impl MachineScheduler {
         cpu_t_cycles: u32,
         cgb_dots: u32,
     ) -> (bool, SchedulerTrace) {
-        // Keep this ordering explicit. CPU-clocked peripherals advance before
-        // PPU work; HBlank DMA is triggered from the PPU; APU and cartridge
-        // clocks then consume the same master-dot delta.
-        bus.tick(cpu_t_cycles);
-        let frame_ready = ppu.tick(bus, cgb_dots);
-        bus.tick_apu(cgb_dots);
-        bus.cartridge_mut().advance_cycles(u64::from(cgb_dots));
+        // Advance the clock domains at their native granularity instead of
+        // batching all timer ticks before all LCD dots. This lets PPU mode
+        // changes and HBlank DMA become visible at the next CPU machine-cycle
+        // boundary, while timer/serial/OAM-DMA state advances every T-cycle.
+        //
+        // Normal speed maps 1 CPU T-cycle to 1 CGB dot; double speed maps 2
+        // CPU T-cycles to 1 CGB dot. Integer proportional scheduling keeps the
+        // conversion explicit and also handles zero-clock STOP slices.
+        if cpu_t_cycles == 0 {
+            debug_assert_eq!(cgb_dots, 0, "dot clocks cannot advance while the CPU oscillator is stopped");
+            return (false, SchedulerTrace::CPU_STEP);
+        }
+
+        debug_assert!(
+            cgb_dots == cpu_t_cycles || cgb_dots.saturating_mul(2) == cpu_t_cycles,
+            "unsupported CPU T-cycle to CGB-dot ratio"
+        );
+
+        let mut frame_ready = false;
+        let mut dots_advanced = 0u32;
+        for elapsed_t_cycles in 1..=cpu_t_cycles {
+            bus.tick(1);
+
+            let target_dots = ((u64::from(elapsed_t_cycles) * u64::from(cgb_dots))
+                / u64::from(cpu_t_cycles)) as u32;
+            while dots_advanced < target_dots {
+                frame_ready |= ppu.tick(bus, 1);
+                bus.tick_apu(1);
+                bus.cartridge_mut().advance_cycles(1);
+                dots_advanced += 1;
+            }
+        }
+
+        debug_assert_eq!(dots_advanced, cgb_dots);
         (frame_ready, SchedulerTrace::CPU_STEP)
     }
 }
@@ -1538,6 +1567,36 @@ mod tests {
         ]);
         assert_eq!(outcome.clock.cpu_t_cycles, 4);
         assert_eq!(outcome.clock.cgb_dots, 4);
+    }
+
+    #[test]
+    fn scheduler_advances_timer_at_each_t_cycle_boundary() {
+        let mut game = GameBoy::from_rom(rom(false), ModelSelection::Auto).unwrap();
+        game.bus_mut().write(0xFF04, 0);
+        game.bus_mut().write(0xFF05, 0);
+        game.bus_mut().write(0xFF07, 0b101);
+
+        MachineScheduler::advance_devices(&mut game.bus, &mut game.ppu, 15, 15);
+        assert_eq!(game.bus().read(0xFF05), 0);
+        assert_eq!(game.timeline().cpu_t_cycles, 0, "direct scheduler test must not mutate the outer timeline");
+
+        MachineScheduler::advance_devices(&mut game.bus, &mut game.ppu, 1, 1);
+        assert_eq!(game.bus().read(0xFF05), 1, "TIMA increments on the falling divider edge at T-cycle 16");
+        assert_eq!(game.ppu().dot(), 425, "each normal-speed T-cycle also advances one LCD dot");
+    }
+
+    #[test]
+    fn scheduler_interleaves_double_speed_cpu_ticks_with_half_rate_lcd_dots() {
+        let mut game = GameBoy::from_rom(rom(true), ModelSelection::Auto).unwrap();
+        game.bus_mut().write(0xFF04, 0);
+        game.bus_mut().write(0xFF05, 0);
+        game.bus_mut().write(0xFF07, 0b101);
+        let initial_dot = game.ppu().dot();
+
+        MachineScheduler::advance_devices(&mut game.bus, &mut game.ppu, 4, 2);
+
+        assert_eq!(game.bus().read(0xFF05), 0);
+        assert_eq!(game.ppu().dot(), initial_dot + 2);
     }
 
     #[test]
