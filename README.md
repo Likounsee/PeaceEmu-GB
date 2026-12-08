@@ -63,7 +63,7 @@ Launch a GB or GBC ROM in the GhostEngine desktop host:
 cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gb-desktop -- path/to/game.gb
 ```
 
-Optional arguments include `--model auto|dmg|cgb|gba` and `--boot-rom <path>` for a user-supplied legal DMG/CGB boot ROM. The boot-ROM option is not available in GBA legacy mode. See [the GB/GBC core guide](PeaceEmu-GB/gb/README.md) for controls, persistence and host commands.
+The shared core exposes five hardware profiles: native DMG, native CGB, CGB monochrome compatibility, GBA legacy DMG compatibility and GBA legacy CGB compatibility. Automatic mode detects the cartridge header; `--model cgb` selects CGB silicon (using monochrome compatibility for DMG-only carts), while `--model cgb-compat` explicitly forces CGB monochrome mode and rejects CGB-only carts. Optional arguments include `--model auto|dmg|cgb|cgb-compat|gba` and `--boot-rom <path>` for a user-supplied legal DMG/CGB boot ROM. The boot-ROM option is not available in GBA legacy mode. See [the GB/GBC core guide](PeaceEmu-GB/gb/README.md) for controls, persistence and host commands.
 
 ## Build and test
 
