@@ -208,3 +208,17 @@ This audit is a source-level architecture review. It does not claim cycle-accura
 - CB `BIT (HL)` performs a read without a write; other CB read-modify-write forms separate the read and write cycles. Interrupt entry is split into acknowledge/internal/stack/vector phases. HALT idle is resumable and wakes on pending interrupt; the HALT bug suppresses only the next opcode-fetch increment.
 - `GameBoy::step_micro_op` sends each micro-operation through the central timer/DMA, PPU, APU, cartridge, interrupt and timeline scheduler. The serializable CPU cursor must be saved alongside the machine state when using this API.
 - This remains machine-cycle accuracy, not T-cycle bus accuracy. Bus accesses are ordered within a machine-cycle slice, but their exact T-cycle placement and priority-event arbitration are not modeled. The AGB-to-SM83 physical bus/CPU/PPU ownership transition and internal CGB system-ROM phase are still separate unfinished work.
+
+
+## T-cycle device-clock dispatch (incremental)
+
+The machine scheduler now advances CPU-clocked peripherals one T-cycle at a time instead of passing the complete machine-cycle delta to the timer/serial/DMA path in one batch.
+
+- Timer, serial and OAM/HDMA clock accounting is advanced one CPU T-cycle at a time.
+- The scheduler interleaves each CGB LCD dot at its corresponding point in that T-cycle sequence: one dot per T-cycle at normal speed and one dot per two T-cycles at CGB double speed.
+- PPU mode transitions and HBlank DMA are therefore processed during the machine-cycle dispatch, before the next CPU micro-operation can access the bus.
+- APU and cartridge/RTC clocks advance alongside each LCD dot, preserving their CGB master-dot clock domain.
+- STOP slices with a halted oscillator advance neither T-cycles nor LCD dots. A CGB speed-switch STOP retains the speed domain active before the switch for its own clock conversion.
+- Regression tests cover the TIMA falling edge at T-cycle 16 and the 2:1 CPU-T-cycle/LCD-dot relationship in double speed.
+
+This improves peripheral clock interleaving, but it does **not** make CPU bus accesses T-cycle accurate: reads and writes are still issued at the beginning of their machine-cycle micro-operation, without individual T-cycle offsets. DMA arbitration still takes effect at the next CPU micro-operation boundary. A timestamped bus-phase model and same-T-cycle event priority remain required for electrical/bus accuracy.
