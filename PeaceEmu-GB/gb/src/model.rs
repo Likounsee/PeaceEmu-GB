@@ -41,11 +41,12 @@ impl HardwareMode {
         matches!(self, Self::Cgb | Self::GbaCompatibilityCgb)
     }
 
-    /// The PPU uses CGB palette RAM for DMG shade indices in CGB monochrome
-    /// compatibility mode, even though CGB CPU features remain locked.
+    /// The PPU uses CGB palette RAM for DMG shade indices in monochrome
+    /// compatibility modes, even though CGB CPU features remain locked.
+    /// GBA legacy DMG startup uses the same palette-backed compatibility path.
     #[inline]
     pub fn uses_compatibility_palette_ram(self) -> bool {
-        matches!(self, Self::CgbCompatibility)
+        matches!(self, Self::CgbCompatibility | Self::GbaCompatibilityDmg)
     }
 
     #[inline]
