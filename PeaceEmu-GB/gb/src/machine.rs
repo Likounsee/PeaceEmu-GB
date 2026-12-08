@@ -984,12 +984,12 @@ mod tests {
         for index in 0..16u16 {
             game.bus_mut().write(0xC000 + index, (index as u8).wrapping_mul(7));
         }
-        game.bus_mut().write(0xFF40, 0); // General DMA.
         game.bus_mut().write(0xFF51, 0xC0);
         game.bus_mut().write(0xFF52, 0);
         game.bus_mut().write(0xFF53, 0);
         game.bus_mut().write(0xFF54, 0);
-        game.bus_mut().write(0xFF55, 0);
+        game.bus_mut().write(0xFF55, 0x80); // HBlank DMA, one block.
+        game.bus_mut().hblank_dma_transfer();
         game.bus_mut().tick(4); // Four normal-speed dots: two bytes have committed.
         assert_eq!(game.bus().hdma_cycles_remaining(), 28);
         assert_eq!(game.bus().read(0x8000), 0);
