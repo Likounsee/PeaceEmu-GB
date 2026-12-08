@@ -85,6 +85,18 @@ A first executable memory-ownership increment is now implemented in the feature 
 - Invalid physical RAM allocation sizes are rejected.
 - GB machine save/load round-trips the aliased WRAM and VRAM values.
 
+### Display/PPU boundary audit
+
+The display-memory review confirms that the GBA GPU's own allocations must **not** be copied wholesale into the CGB PPU:
+
+- GBA GPU owns separate 128 KiB VRAM, 1 KiB palette RAM and 1 KiB OAM allocations.
+- The documented CGB compatibility mapping identifies GBA IWRAM as the CGB VRAM backing store. It does not establish GBA GPU VRAM, palette RAM or OAM as aliases of CGB VRAM, palette RAM or OAM.
+- The GB memory bus therefore keeps its own CGB palette RAM and OAM, while CGB VRAM reads are backed by the transferred IWRAM lanes.
+- When a supplied CGB boot image is used, \`MemoryBus::set_boot_rom\` resets the CGB IO/APU/timer/palette/serial state and \`Ppu::reset_for_boot\` resets LCD position and disables the LCD. The CGB firmware is responsible for initializing its own palette, OAM and LCD state. The GBA LCD position/registers are not carried over.
+- The synthetic end-to-end test now starts a CGB boot image after the AGB BIOS, checks the reset LCD/LY state, executes CGB firmware reads from both transferred WRAM and VRAM, then save/loads while the CGB boot overlay is still mapped.
+
+This is an intentional hardware boundary, not a missing bulk copy. Copying GBA GPU palette/OAM/VRAM into CGB display storage would invent a mapping that the cited compatibility documentation does not establish.
+
 ### Current boundary
 
 This increment transfers RAM ownership; it does not yet model the cartridge switch's live availability while the ARM7 is still running, the exact IWRAM disconnect instant around DISPCNT/HALTCNT, or the GBA GPU's palette/OAM/LCD state. Those remain separate milestones. The hardware references explicitly mark the IWRAM disconnect timing as unresolved, so this code models the post-request backing-store mapping only.
