@@ -215,9 +215,9 @@ impl MemoryBus {
             0xFF0F => self.io[0x0F] | 0xE0,
             0xFF50 => if self.boot_rom_mapped {0xFE}else{0xFF},
             0xFF68 if self.cgb_registers_accessible() => 0x40 | self.bg_palette_index,
-            0xFF69 if self.palette_registers_accessible() => self.bg_palette_ram[usize::from(self.bg_palette_index & 0x3F)],
-            0xFF6A if self.palette_registers_accessible() => 0x40 | self.obj_palette_index,
-            0xFF6B if self.palette_registers_accessible() => self.obj_palette_ram[usize::from(self.obj_palette_index & 0x3F)],
+            0xFF69 if self.cgb_registers_accessible() => self.bg_palette_ram[usize::from(self.bg_palette_index & 0x3F)],
+            0xFF6A if self.cgb_registers_accessible() => 0x40 | self.obj_palette_index,
+            0xFF6B if self.cgb_registers_accessible() => self.obj_palette_ram[usize::from(self.obj_palette_index & 0x3F)],
             0xFF4D if self.speed_switch_available() => 0x7E | (u8::from(self.double_speed) << 7) | u8::from(self.speed_switch_prepared),
             0xFF4D => 0xFF,
             0xFF4F | 0xFF51..=0xFF56 | 0xFF68..=0xFF6B | 0xFF70..=0xFF75 if !self.cgb_registers_accessible() => 0xFF,
@@ -250,10 +250,10 @@ impl MemoryBus {
             0xFF04..=0xFF07 => self.timer.write(address, value),
             0xFF0F => self.io[0x0F] = value & 0x1F,
             0xFF50 => { if self.boot_rom_mapped && value & 1 != 0 { self.boot_rom_mapped = false; } },
-            0xFF68 if self.palette_registers_accessible() => self.bg_palette_index = value & 0xBF,
-            0xFF69 if self.palette_registers_accessible() => { let index=usize::from(self.bg_palette_index&0x3F); self.bg_palette_ram[index]=value; if self.bg_palette_index&0x80!=0 { self.bg_palette_index=0x80|((self.bg_palette_index.wrapping_add(1))&0x3F); } },
-            0xFF6A if self.palette_registers_accessible() => self.obj_palette_index = value & 0xBF,
-            0xFF6B if self.palette_registers_accessible() => { let index=usize::from(self.obj_palette_index&0x3F); self.obj_palette_ram[index]=value; if self.obj_palette_index&0x80!=0 { self.obj_palette_index=0x80|((self.obj_palette_index.wrapping_add(1))&0x3F); } },
+            0xFF68 if self.cgb_registers_accessible() => self.bg_palette_index = value & 0xBF,
+            0xFF69 if self.cgb_registers_accessible() => { let index=usize::from(self.bg_palette_index&0x3F); self.bg_palette_ram[index]=value; if self.bg_palette_index&0x80!=0 { self.bg_palette_index=0x80|((self.bg_palette_index.wrapping_add(1))&0x3F); } },
+            0xFF6A if self.cgb_registers_accessible() => self.obj_palette_index = value & 0xBF,
+            0xFF6B if self.cgb_registers_accessible() => { let index=usize::from(self.obj_palette_index&0x3F); self.obj_palette_ram[index]=value; if self.obj_palette_index&0x80!=0 { self.obj_palette_index=0x80|((self.obj_palette_index.wrapping_add(1))&0x3F); } },
             0xFF46 => {
                 self.io[0x46] = value;
                 let source = u16::from(value) << 8;
