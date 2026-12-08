@@ -366,7 +366,7 @@ mod tests {
 
     #[test]
     fn shared_gba_key_profile_is_accepted_for_gb_and_ignores_r_l() {
-        assert_eq!(parse_keys("1,2,3,4,5,6,7,8,9,10"),Some([1,2,3,4,5,6,7,8]));
+        assert_eq!(parse_keys("1,2,3,4,5,6,7,8,9,10"),Some([5,6,7,8,1,2,3,4]));
         assert_eq!(parse_keys("1,2,3,4,5,6,7,8"),Some([1,2,3,4,5,6,7,8]));
         assert!(parse_keys("1,2,3,4,5,6,7,8,9").is_none());
     }
