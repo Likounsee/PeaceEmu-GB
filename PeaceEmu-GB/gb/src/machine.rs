@@ -391,7 +391,14 @@ mod tests {
 
     #[test]
     fn version_one_save_states_load_without_handoff_provenance() {
-        let mut game = GameBoy::from_rom(rom(true), ModelSelection::GbaCompatibility).unwrap();
+        // Previous v1 states may already contain the physical GBA RAM backing
+        // introduced before handoff provenance was added.
+        let mut game = GameBoy::from_cartridge_with_gba_legacy_ram(
+            Cartridge::from_bytes(rom(true)).unwrap(),
+            ModelSelection::GbaCompatibility,
+            vec![0x42; 0x40000].into_boxed_slice(),
+            vec![0xA5; 0x8000].into_boxed_slice(),
+        ).unwrap();
         let old = GameBoySaveStateV1 {
             mode: game.mode,
             cpu: game.cpu.clone(),
@@ -407,6 +414,8 @@ mod tests {
 
         game.load_state(&legacy_state).unwrap();
         assert_eq!(game.gba_legacy_handoff(), None);
+        assert_eq!(game.bus().read(0xC000), 0x42);
+        assert_eq!(game.bus().read(0x8000), 0xA5);
     }
 
     #[test]
