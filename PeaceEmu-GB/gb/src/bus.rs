@@ -175,7 +175,7 @@ impl MemoryBus {
             hdma_remaining_blocks: 0,
             hdma_active: false,
             hdma_hblank: false,
-            hdma_cycles_remaining: 0,
+            hdma_cycles_remaining: Self::HDMA_DOT_DOMAIN_BIT,
         }
     }
 
@@ -256,7 +256,7 @@ impl MemoryBus {
         self.io.fill(0);self.interrupt_enable=0;self.timer.reset();self.apu=Apu::new();self.bg_palette_ram.fill(0);self.obj_palette_ram.fill(0);self.bg_palette_index=0;self.obj_palette_index=0;
         self.joypad=Joypad::new();self.serial=SerialPort::new();self.vram_bank=0;self.wram_bank=1;
         self.double_speed=false;self.speed_switch_prepared=false;self.ppu_mode=0;
-        self.hdma_source=0;self.hdma_destination=0x8000;self.hdma_remaining_blocks=0;self.hdma_active=false;self.hdma_hblank=false;self.hdma_cycles_remaining=0;
+        self.hdma_source=0;self.hdma_destination=0x8000;self.hdma_remaining_blocks=0;self.hdma_active=false;self.hdma_hblank=false;self.hdma_cycles_remaining=Self::HDMA_DOT_DOMAIN_BIT;
         Ok(())
     }
     #[inline] fn read_boot_rom(&self,address:u16)->Option<u8> {
@@ -272,9 +272,10 @@ impl MemoryBus {
     // the half-dot phase for standalone T-cycle ticking in CGB double speed.
     const OAM_DMA_PHASE_BIT: u16 = 0x8000;
     const OAM_DMA_TOTAL_DOTS: u16 = 640;
-    const HDMA_LEGACY_STALL_BIT: u16 = 0x8000;
+    const HDMA_DOT_DOMAIN_BIT: u16 = 0x8000;
     const HDMA_CANCEL_AFTER_BLOCK_BIT: u16 = 0x4000;
-    const HDMA_TRANSFER_MASK: u16 = !(HDMA_LEGACY_STALL_BIT | HDMA_CANCEL_AFTER_BLOCK_BIT);
+    const HDMA_LEGACY_STALL_BIT: u16 = 0x2000;
+    const HDMA_TRANSFER_MASK: u16 = !(HDMA_DOT_DOMAIN_BIT | HDMA_CANCEL_AFTER_BLOCK_BIT | HDMA_LEGACY_STALL_BIT);
 
     #[inline]
     fn oam_dma_dots_remaining(&self) -> u16 {
@@ -359,8 +360,10 @@ impl MemoryBus {
 
     #[inline]
     fn set_hdma_dots_remaining(&mut self, dots: u16) {
-        self.hdma_cycles_remaining = dots
-            | (self.hdma_cycles_remaining & !Self::HDMA_TRANSFER_MASK);
+        self.hdma_cycles_remaining = Self::HDMA_DOT_DOMAIN_BIT
+            | dots
+            | (self.hdma_cycles_remaining
+                & (Self::HDMA_LEGACY_STALL_BIT | Self::HDMA_CANCEL_AFTER_BLOCK_BIT));
     }
 
     pub(crate) fn migrate_legacy_dma_counters(&mut self) {
@@ -373,31 +376,24 @@ impl MemoryBus {
             self.dma_cycles_remaining = Self::OAM_DMA_TOTAL_DOTS - elapsed_dots;
         }
 
-        // Old HDMA counters were measured in CPU T-cycles. General DMA had
-        // already copied its data; an HBlank block had also been copied at
-        // HBlank entry. Preserve only the old in-flight stall on load.
-        let old_hdma_remaining = self.hdma_dots_remaining();
-        if self.hdma_cycles_remaining & (Self::HDMA_LEGACY_STALL_BIT | Self::HDMA_CANCEL_AFTER_BLOCK_BIT) == 0
-            && old_hdma_remaining > 4096
-            && old_hdma_remaining <= 8192
-        {
-            let dots = if self.double_speed {
-                old_hdma_remaining.div_ceil(2)
-            } else {
-                old_hdma_remaining
-            };
-            let legacy_stall = if self.hdma_active && self.hdma_hblank && dots != 0 {
-                Self::HDMA_LEGACY_STALL_BIT
-            } else {
-                0
-            };
-            self.hdma_cycles_remaining = dots | legacy_stall;
-        } else if self.hdma_active && self.hdma_hblank && old_hdma_remaining != 0
-            && self.hdma_cycles_remaining & Self::HDMA_LEGACY_STALL_BIT == 0
-        {
-            // Normal-speed legacy HBlank DMA also copied the current block
-            // immediately; its remaining counter represented only the stall.
-            self.hdma_cycles_remaining |= Self::HDMA_LEGACY_STALL_BIT;
+        // Old payloads have no dot-domain marker. Their HDMA counter was
+        // measured in CPU T-cycles, and their active block was copied at once.
+        // Convert once, then retain only the old in-flight stall for HBlank DMA.
+        if self.hdma_cycles_remaining & Self::HDMA_DOT_DOMAIN_BIT == 0 {
+            let old_remaining = self.hdma_cycles_remaining;
+            if old_remaining <= 8192 {
+                let dots = if self.double_speed {
+                    old_remaining.div_ceil(2)
+                } else {
+                    old_remaining
+                };
+                let legacy_stall = if self.hdma_active && self.hdma_hblank && dots != 0 {
+                    Self::HDMA_LEGACY_STALL_BIT
+                } else {
+                    0
+                };
+                self.hdma_cycles_remaining = Self::HDMA_DOT_DOMAIN_BIT | dots | legacy_stall;
+            }
         }
     }
 
@@ -586,7 +582,7 @@ impl MemoryBus {
         self.hdma_remaining_blocks=u16::from(value&0x7F)+1;
         self.hdma_hblank=value&0x80!=0&&self.io[0x40]&0x80!=0;
         self.hdma_active=true;
-        self.hdma_cycles_remaining=0;
+        self.hdma_cycles_remaining=Self::HDMA_DOT_DOMAIN_BIT;
         if !self.hdma_hblank {
             self.set_hdma_dots_remaining(self.hdma_remaining_blocks * 32);
         }
@@ -632,7 +628,7 @@ impl MemoryBus {
         }
         let flags=self.hdma_cycles_remaining & !Self::HDMA_TRANSFER_MASK;
         if next==0 {
-            self.hdma_cycles_remaining=0;
+            self.hdma_cycles_remaining=Self::HDMA_DOT_DOMAIN_BIT;
             if self.hdma_legacy_stall() || self.hdma_cancel_after_block()
                 || self.hdma_remaining_blocks==0
             {
@@ -685,7 +681,10 @@ impl MemoryBus {
             self.set_oam_dma_t_phase(false);
             t_cycles
         };
-        for _ in 0..dots {
+        let active_dots = dots.min(
+            u32::from(self.oam_dma_dots_remaining().max(self.hdma_dots_remaining())),
+        );
+        for _ in 0..active_dots {
             self.tick_dma_dot();
         }
         self.commit_interrupt_requests(requests);
