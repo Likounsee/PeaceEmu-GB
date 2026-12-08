@@ -47,15 +47,22 @@ pub struct CpuMicroState {
     phase: CpuMicroPhase,
 }
 
+impl CpuMicroState {
+    /// True when the CPU is between instructions and ready to fetch an opcode.
+    pub fn is_instruction_boundary(&self) -> bool {
+        matches!(self.phase, CpuMicroPhase::Fetch)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 enum CpuMicroPhase {
     #[default]
     Fetch,
     Immediate8 { opcode: u8 },
-    ReadHl { opcode: u8 },
-    WriteHl { opcode: u8, value: u8 },
-    Immediate16Low { opcode: u8 },
-    Immediate16High { opcode: u8, low: u8 },
+    ReadHl,
+    WriteHl { value: u8 },
+    Immediate16Low,
+    Immediate16High { low: u8 },
 }
 
 /// Result of advancing the CPU by one micro-operation.
@@ -234,17 +241,17 @@ impl Sm83 {
 
             match opcode {
                 0x7E => {
-                    state.phase = CpuMicroPhase::ReadHl { opcode };
+                    state.phase = CpuMicroPhase::ReadHl;
                     bus.tick(4);
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
                 }
                 0x77 => {
-                    state.phase = CpuMicroPhase::WriteHl { opcode, value: self.a };
+                    state.phase = CpuMicroPhase::WriteHl { value: self.a };
                     bus.tick(4);
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
                 }
                 0xC3 => {
-                    state.phase = CpuMicroPhase::Immediate16Low { opcode };
+                    state.phase = CpuMicroPhase::Immediate16Low;
                     bus.tick(4);
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
                 }
@@ -273,25 +280,25 @@ impl Sm83 {
                     bus.tick(4);
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
                 }
-                CpuMicroPhase::ReadHl { opcode: _ } => {
+                CpuMicroPhase::ReadHl => {
                     self.a = bus.read8(self.hl());
                     self.retire_micro_instruction();
                     bus.tick(4);
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
                 }
-                CpuMicroPhase::WriteHl { opcode: _, value } => {
+                CpuMicroPhase::WriteHl { value } => {
                     bus.write8(self.hl(), value);
                     self.retire_micro_instruction();
                     bus.tick(4);
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
                 }
-                CpuMicroPhase::Immediate16Low { opcode } => {
+                CpuMicroPhase::Immediate16Low => {
                     let low = self.fetch8(bus);
-                    state.phase = CpuMicroPhase::Immediate16High { opcode, low };
+                    state.phase = CpuMicroPhase::Immediate16High { low };
                     bus.tick(4);
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
                 }
-                CpuMicroPhase::Immediate16High { opcode: _, low } => {
+                CpuMicroPhase::Immediate16High { low } => {
                     let high = self.fetch8(bus);
                     self.pc = u16::from_le_bytes([low, high]);
                     self.retire_micro_instruction();
