@@ -6,6 +6,7 @@ use bincode;
 use serde::{Deserialize, Serialize};
 
 use crate::gdb_support::{DebuggerRequestHandler, gdb_thread::start_gdb_server_thread};
+use crate::{GBAError, GBAResult};
 
 use super::cartridge::Cartridge;
 use super::dma::DmaController;
