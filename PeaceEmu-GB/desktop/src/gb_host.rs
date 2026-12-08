@@ -410,6 +410,36 @@ fn run(default_model:ModelSelection)->Result<(),String>{
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Minimal ARM BIOS program that refuses to switch to legacy mode unless
+    /// the physical GB-cartridge detect input is visible at WAITCNT bit 15.
+    /// This exercises the signal through the ARM7TDMI bus, not just a direct
+    /// register read in a unit test.
+    fn synthetic_bios_that_checks_gb_cartridge_detect() -> Vec<u8> {
+        let mut bios = vec![0; GBA_BIOS_SIZE];
+        let instructions = [
+            0xE59F_0024u32, // LDR r0, [pc, #36] -> WAITCNT (0x04000204)
+            0xE1D0_10B0,    // LDRH r1, [r0]
+            0xE311_0880,    // TST r1, #0x8000
+            0x0AFF_FFFE,    // BEQ . (do not hand off without cartridge detect)
+            0xE59F_0018,    // LDR r0, [pc, #24] -> DISPCNT (0x04000000)
+            0xE3A0_1008,    // MOV r1, #8
+            0xE1C0_10B0,    // STRH r1, [r0]
+            0xE59F_0014,    // LDR r0, [pc, #20] -> HALTCNT (0x04000301)
+            0xE3A0_1080,    // MOV r1, #0x80
+            0xE5C0_1000,    // STRB r1, [r0]
+            0xEAFF_FFFE,    // B . (must remain unused after HALTCNT)
+            0x0400_0204,    // WAITCNT
+            0x0400_0000,    // DISPCNT
+            0x0000_0000,    // alignment / unused literal
+            0x0400_0301,    // HALTCNT
+        ];
+        for (index, instruction) in instructions.into_iter().enumerate() {
+            let offset = index * 4;
+            bios[offset..offset + 4].copy_from_slice(&instruction.to_le_bytes());
+        }
+        bios
+    }
     #[test]
     fn gba_bootstrap_cartridge_is_valid_for_the_arm7tdmi_machine() {
         let _cartridge=build_gba_bootstrap_cartridge().expect("bootstrap Game Pak header should parse");
@@ -417,25 +447,7 @@ mod tests {
 
     #[test]
     fn synthetic_gba_bios_executes_until_the_legacy_switch_and_starts_sm83() {
-        let mut bios=vec![0;GBA_BIOS_SIZE];
-        // ARM7TDMI program: load DISPCNT, set bit 3, then write 0x80 to
-        // HALTCNT. The literal addresses are stored at BIOS offsets 0x1c/0x24.
-        let instructions=[
-            0xE59F_0014u32, // LDR r0, [pc, #20] -> 0x04000000
-            0xE3A0_1008,    // MOV r1, #8
-            0xE1C0_10B0,    // STRH r1, [r0]
-            0xE59F_0010,    // LDR r0, [pc, #16] -> 0x04000301
-            0xE3A0_1080,    // MOV r1, #0x80
-            0xE5C0_1000,    // STRB r1, [r0]
-            0xEAFF_FFFE,    // B . (must remain unused after HALTCNT)
-            0x0400_0000,
-            0x0000_0000,
-            0x0400_0301,
-        ];
-        for (index,instruction) in instructions.into_iter().enumerate(){
-            let offset=index*4;
-            bios[offset..offset+4].copy_from_slice(&instruction.to_le_bytes());
-        }
+        let bios = synthetic_bios_that_checks_gb_cartridge_detect();
 
         let mut rom=vec![0;0x8000];
         rom[0x100..0x104].copy_from_slice(&[0x00,0xC3,0x00,0x01]);
@@ -456,15 +468,7 @@ mod tests {
         let mut cartridge=GbCartridge::from_bytes(rom).expect("MBC1 cartridge should parse");
         cartridge.write(0x2000,2);
 
-        let mut bios=vec![0;GBA_BIOS_SIZE];
-        let instructions=[
-            0xE59F_0014u32,0xE3A0_1008,0xE1C0_10B0,
-            0xE59F_0010,0xE3A0_1080,0xE5C0_1000,0xEAFF_FFFE,
-            0x0400_0000,0x0000_0000,0x0400_0301,
-        ];
-        for (index,instruction) in instructions.into_iter().enumerate(){
-            bios[index*4..index*4+4].copy_from_slice(&instruction.to_le_bytes());
-        }
+        let bios = synthetic_bios_that_checks_gb_cartridge_detect();
         let game=boot_gb_cartridge_through_gba_bios(cartridge,&bios)
             .expect("GBA BIOS should hand off to the SM83");
         assert_eq!(game.bus().read(0x4000),2,"MBC1 bank selection must survive the ownership transfer");
