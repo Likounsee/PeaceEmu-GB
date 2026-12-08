@@ -490,7 +490,7 @@ mod tests {
         let mut rom=vec![0;0x8000];
         rom[0x100..0x104].copy_from_slice(&[0x00,0xC3,0x00,0x01]);
         let cartridge=GbCartridge::from_bytes(rom).expect("test GB cartridge should parse");
-        let game=boot_gb_cartridge_through_gba_bios(cartridge,&bios)
+        let game=boot_gb_cartridge_through_gba_bios(cartridge,&bios,None)
             .expect("synthetic GBA BIOS should request the legacy-mode handoff");
         assert!(game.is_gba_compatibility());
     }
@@ -587,6 +587,7 @@ mod tests {
         let game = boot_gb_cartridge_through_gba_bios(
             cartridge,
             &synthetic_bios_that_checks_gb_cartridge_detect(),
+            None,
         )
         .expect("GBA BIOS should hand off to CGB legacy mode");
 
