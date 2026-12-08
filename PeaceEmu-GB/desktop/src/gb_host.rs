@@ -205,6 +205,18 @@ fn boot_gb_cartridge_through_gba_bios(rom: &[u8], bios: &[u8]) -> Result<GameBoy
     ))
 }
 
+fn build_selected_machine(
+    rom:&[u8],
+    boot:Option<&[u8]>,
+    model:ModelSelection,
+    gba_bios:Option<&[u8]>,
+)->Result<GameBoy,String>{
+    match gba_bios {
+        Some(bytes)=>boot_gb_cartridge_through_gba_bios(rom,bytes),
+        None=>build_machine(rom,boot,model),
+    }
+}
+
 fn parse_model_selection(value:Option<&str>,default_model:ModelSelection)->Result<ModelSelection,String>{
     match value {
         None=>Ok(default_model),
@@ -259,10 +271,7 @@ fn run(default_model:ModelSelection)->Result<(),String>{
             .ok_or("--keys requires eight or ten comma-separated integer codes")?
     }else{DEFAULT_KEYS};
     let mut mapped_keys=key_codes.map(key_from_vk);
-    let mut game=match bios.as_deref(){
-        Some(bytes)=>boot_gb_cartridge_through_gba_bios(&rom,bytes)?,
-        None=>build_machine(&rom,boot.as_deref(),model)?,
-    };
+    let mut game=build_selected_machine(&rom,boot.as_deref(),model,bios.as_deref())?;
     let battery_path=data_path(&rom_path,"sav",game.rom_fingerprint())?;
     if game.has_battery()&&battery_path.is_file(){
         let saved=std::fs::read(&battery_path).map_err(|error|format!("Could not read battery save: {error}"))?;
@@ -335,7 +344,7 @@ fn run(default_model:ModelSelection)->Result<(),String>{
                     "LOAD_STATE"=>match data_path(&rom_path,"state",game.rom_fingerprint()).and_then(|path|std::fs::read(path).map_err(|e|format!("Could not read state: {e}"))).and_then(|bytes|game.load_state(&bytes).map_err(|e|format!("Could not restore state: {e}"))){
                         Ok(())=>send_event("EVENT|LOAD_STATE|OK"),Err(error)=>send_event(&format!("ERROR {error}")),
                     },
-                    "RESET"=>{let _=persist_battery(&game,&battery_path);match build_machine(&rom,boot.as_deref(),model){
+                    "RESET"=>{let _=persist_battery(&game,&battery_path);match build_selected_machine(&rom,boot.as_deref(),model,bios.as_deref()){
                         Ok(mut reset)=>{
                             if reset.has_battery()&&battery_path.is_file(){
                                 if let Ok(saved)=std::fs::read(&battery_path){let _=reset.load_persistent_data(&saved);}
@@ -387,6 +396,26 @@ fn run(default_model:ModelSelection)->Result<(),String>{
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gba_bootstrap_cartridge_is_valid_for_the_arm7tdmi_machine() {
+        let cartridge=build_gba_bootstrap_cartridge().expect("bootstrap Game Pak header should parse");
+        assert_eq!(cartridge.header.game_title.trim(),"PEACEEMU GB");
+        assert_eq!(cartridge.header.game_code,"PEGB");
+    }
+
+    #[test]
+    fn selected_machine_uses_the_gba_bios_only_when_supplied() {
+        let mut rom=vec![0;0x8000];
+        rom[0x147]=0;
+        rom[0x148]=0;
+        rom[0x149]=0;
+        // Header checksum and logo are not validated by the GB core's mapper parser.
+        let game=build_selected_machine(&rom,None,ModelSelection::GbaCompatibility,None)
+            .expect("skip-BIOS legacy mode remains available");
+        assert!(game.is_gba_compatibility());
+        assert!(boot_gb_cartridge_through_gba_bios(&rom,&[0;GBA_BIOS_SIZE-1]).is_err());
+    }
+
     #[test]
     fn eight_key_profile_uses_game_boy_host_order_unchanged() {
         assert_eq!(parse_keys("1,2,3,4,5,6,7,8"), Some([1,2,3,4,5,6,7,8]));
