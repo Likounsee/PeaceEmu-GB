@@ -24,6 +24,8 @@ pub enum ModelSelection {
     Dmg,
     /// Force Game Boy Color hardware.
     Cgb,
+    /// Force CGB silicon to run without CGB color features (DMG compatibility).
+    CgbCompatibility,
     /// Run the cartridge through the Game Boy backward-compatibility mode of a GBA.
     GbaCompatibility,
 }
@@ -57,6 +59,7 @@ impl ModelSelection {
             Self::Dmg => HardwareMode::Dmg,
             Self::Cgb if matches!(cgb_flag, 0x80 | 0xC0) => HardwareMode::Cgb,
             Self::Cgb => HardwareMode::CgbCompatibility,
+            Self::CgbCompatibility => HardwareMode::CgbCompatibility,
             Self::GbaCompatibility if matches!(cgb_flag, 0x80 | 0xC0) => {
                 HardwareMode::GbaCompatibilityCgb
             }
@@ -74,6 +77,8 @@ mod tests {
     #[test]
     fn forcing_cgb_on_a_dmg_only_rom_uses_compatibility_mode() {
         assert_eq!(ModelSelection::Cgb.resolve(0), HardwareMode::CgbCompatibility);
+        assert_eq!(ModelSelection::CgbCompatibility.resolve(0x00), HardwareMode::CgbCompatibility);
+        assert_eq!(ModelSelection::CgbCompatibility.resolve(0x80), HardwareMode::CgbCompatibility);
         assert_eq!(ModelSelection::Cgb.resolve(0x80), HardwareMode::Cgb);
         assert!(!HardwareMode::CgbCompatibility.color_features_enabled());
         assert!(HardwareMode::CgbCompatibility.has_cgb_hardware());
