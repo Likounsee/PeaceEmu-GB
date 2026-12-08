@@ -743,6 +743,20 @@ impl SysBus {
         self.iwram = buffer;
     }
 
+    /// Move the physical EWRAM allocation out after the AGB compatibility handoff.
+    /// The bus is no longer executed after this operation.
+    pub fn take_ewram(&mut self) -> Box<[u8]> {
+        let len = self.ewram.len();
+        std::mem::replace(&mut self.ewram, vec![0; len].into_boxed_slice())
+    }
+
+    /// Move the physical IWRAM allocation out after the AGB compatibility handoff.
+    /// The bus is no longer executed after this operation.
+    pub fn take_iwram(&mut self) -> Box<[u8]> {
+        let len = self.iwram.len();
+        std::mem::replace(&mut self.iwram, vec![0; len].into_boxed_slice())
+    }
+
     #[inline]
     pub(crate) fn cpu_open_bus_latch(&self) -> CpuOpenBusLatch {
         self.cpu_open_bus_latch
