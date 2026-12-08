@@ -69,7 +69,22 @@ impl Ppu {
     #[inline] pub fn framebuffer(&self)->&[u32] { &self.framebuffer[..] }
 
     /// Advance the PPU by LCD dots. Returns true once when a new VBlank frame begins.
+    /// Interrupts are committed immediately for standalone callers.
     pub fn tick(&mut self,bus:&mut MemoryBus,dots:u32)->bool {
+        let mut interrupt_requests = 0;
+        let frame_ready = self.tick_with_interrupts(bus, dots, &mut interrupt_requests);
+        bus.commit_interrupt_requests(interrupt_requests);
+        frame_ready
+    }
+
+    /// Advance PPU state while collecting interrupt requests for the scheduler's
+    /// shared T-cycle arbitration point.
+    pub(crate) fn tick_with_interrupts(
+        &mut self,
+        bus: &mut MemoryBus,
+        dots: u32,
+        interrupt_requests: &mut u8,
+    ) -> bool {
         let mut frame_ready=false;
         for _ in 0..dots {
             let lcdc=bus.read(0xFF40);
@@ -94,7 +109,7 @@ impl Ppu {
                 bus.hblank_dma_transfer();
             }
             self.mode=next_mode;
-            self.update_stat(bus);
+            self.update_stat(bus, interrupt_requests);
             self.dot+=1;
             // LY reads as zero from dot 4 of line 153 until the frame wraps.
             if self.line==153 && self.dot==4 {bus.ppu_set_ly(0);}
@@ -105,7 +120,7 @@ impl Ppu {
                 if self.line>=154 {self.line=0;self.window_line=0;}
                 bus.ppu_set_ly(self.line);
                 if self.line==144 {
-                    bus.request_interrupt(0);
+                    *interrupt_requests |= 1 << 0;
                     self.frame_count=self.frame_count.wrapping_add(1);
                     frame_ready=true;
                 }
@@ -143,7 +158,7 @@ impl Ppu {
         end.min(455)
     }
 
-    fn update_stat(&mut self,bus:&mut MemoryBus) {
+    fn update_stat(&mut self,bus:&mut MemoryBus, interrupt_requests: &mut u8) {
         let old=bus.read(0xFF41);
         let coincidence=bus.read(0xFF44)==bus.read(0xFF45);
         let mode=self.mode as u8;
@@ -153,7 +168,7 @@ impl Ppu {
             ||(mode==1 && old&0x10!=0)
             ||(mode==2 && old&0x20!=0)
             ||(coincidence && old&0x40!=0);
-        if signal&&!self.stat_line {bus.request_interrupt(1);}
+        if signal&&!self.stat_line {*interrupt_requests |= 1 << 1;}
         self.stat_line=signal;
     }
 

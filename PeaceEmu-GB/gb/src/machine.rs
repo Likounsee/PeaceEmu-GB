@@ -49,12 +49,13 @@ pub enum SchedulerPhase {
     Video,
     Audio,
     Cartridge,
+    InterruptArbitration,
 }
 
 /// Fixed-size execution trace; no heap allocation on the emulation hot path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SchedulerTrace {
-    pub phases: [SchedulerPhase; 5],
+    pub phases: [SchedulerPhase; 6],
     pub len: u8,
 }
 
@@ -66,8 +67,9 @@ impl SchedulerTrace {
             SchedulerPhase::Video,
             SchedulerPhase::Audio,
             SchedulerPhase::Cartridge,
+            SchedulerPhase::InterruptArbitration,
         ],
-        len: 5,
+        len: 6,
     };
 }
 
@@ -237,13 +239,21 @@ struct MachineScheduler;
 
 impl MachineScheduler {
     fn advance_t_cycle(bus: &mut MemoryBus, ppu: &mut Ppu, advance_dot: bool) -> bool {
-        bus.tick(1);
-        if !advance_dot {
-            return false;
-        }
-        let frame_ready = ppu.tick(bus, 1);
-        bus.tick_apu(1);
-        bus.cartridge_mut().advance_cycles(1);
+        // CPU-clocked devices and dot-clocked devices contribute requests to
+        // one mask. IF is updated once, after every device on this edge ran.
+        let mut interrupt_requests = bus.tick_devices(1);
+        let frame_ready = if advance_dot {
+            let frame_ready = ppu.tick_with_interrupts(bus, 1, &mut interrupt_requests);
+            bus.tick_apu(1);
+            bus.cartridge_mut().advance_cycles(1);
+            frame_ready
+        } else {
+            false
+        };
+        // Same-edge policy: device-generated requests are OR-latched last.
+        // Thus a request on this edge wins over a CPU IF clear/ack sampled
+        // immediately before the edge; simultaneous sources cannot erase one another.
+        bus.commit_interrupt_requests(interrupt_requests);
         frame_ready
     }
 
@@ -1876,5 +1886,54 @@ mod tests {
         assert_eq!(after-before,4);
         gb.step().unwrap();
         assert_eq!(gb.ppu().dot()-after,2);
+    }
+}
+
+#[cfg(test)]
+mod scheduler_arbitration_tests {
+    use super::*;
+
+    fn test_cartridge() -> Cartridge {
+        let mut rom = vec![0; 0x8000];
+        rom[0x147] = 0;
+        rom[0x148] = 0;
+        rom[0x149] = 0;
+        Cartridge::from_bytes(rom).unwrap()
+    }
+
+    #[test]
+    fn timer_and_vblank_requests_are_committed_together_on_one_t_cycle() {
+        let mut bus = MemoryBus::new(HardwareMode::Dmg, test_cartridge());
+        let mut ppu = Ppu::new();
+
+        bus.write(0xFF40, 0x80);
+        assert!(!ppu.tick(&mut bus, 456 * 143 + 455));
+        assert_eq!(ppu.line(), 143);
+        assert_eq!(ppu.dot(), 455);
+
+        // Arrange for the timer's delayed overflow reload to happen on the
+        // exact T-cycle that advances the PPU from line 143 into VBlank.
+        bus.write(0xFF06, 0xA7);
+        bus.write(0xFF05, 0xFF);
+        bus.write(0xFF07, 0x05);
+        bus.tick(19);
+        bus.write(0xFF0F, 0);
+
+        assert!(MachineScheduler::advance_t_cycle(&mut bus, &mut ppu, true));
+        assert_eq!(bus.interrupt_flags() & 0x05, 0x05);
+        assert_eq!(bus.read(0xFF05), 0xA7);
+    }
+
+    #[test]
+    fn device_interrupt_requests_win_over_same_edge_if_clear() {
+        let mut bus = MemoryBus::new(HardwareMode::Dmg, test_cartridge());
+        let mut ppu = Ppu::new();
+        bus.write(0xFF06, 0x42);
+        bus.write(0xFF05, 0xFF);
+        bus.write(0xFF07, 0x05);
+        bus.tick(19);
+        bus.write(0xFF0F, 0);
+        MachineScheduler::advance_t_cycle(&mut bus, &mut ppu, false);
+        assert_eq!(bus.interrupt_flags() & 0x04, 0x04);
     }
 }

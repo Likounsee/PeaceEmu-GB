@@ -478,12 +478,29 @@ impl MemoryBus {
     /// Drain generated stereo frames into caller-owned storage.
     pub fn drain_audio_samples(&mut self,output:&mut [[i16;2]])->usize { self.apu.drain_samples(output) }
     #[inline] pub fn apu(&self)->&Apu { &self.apu }
-    /// Advance the timer in CPU T-cycles and latch its interrupt request in IF.
-    pub fn tick(&mut self, t_cycles: u32) {
-        if self.timer.tick(t_cycles) { self.request_interrupt(2); }
+    /// Advance CPU-clocked devices and return interrupt requests for this edge.
+    ///
+    /// The caller commits the returned mask only after all devices for the same
+    /// T-cycle have advanced. This gives device requests one deterministic
+    /// arbitration point instead of exposing timer/serial IF changes early.
+    pub(crate) fn tick_devices(&mut self, t_cycles: u32) -> u8 {
+        let mut requests = 0;
+        if self.timer.tick(t_cycles) { requests |= 1 << 2; }
         self.dma_cycles_remaining = self.dma_cycles_remaining.saturating_sub(t_cycles.min(u32::from(u16::MAX)) as u16);
         self.hdma_cycles_remaining = self.hdma_cycles_remaining.saturating_sub(t_cycles.min(u32::from(u16::MAX)) as u16);
-        if self.serial.tick(t_cycles,self.cgb_registers_accessible()) { self.request_interrupt(3); }
+        if self.serial.tick(t_cycles,self.cgb_registers_accessible()) { requests |= 1 << 3; }
+        requests
+    }
+    /// Atomically latch all interrupt requests generated on one device edge.
+    #[inline]
+    pub(crate) fn commit_interrupt_requests(&mut self, requests: u8) {
+        self.io[0x0F] |= requests & 0x1F;
+    }
+    /// Advance CPU-clocked devices and immediately commit their interrupt requests.
+    /// Standalone device tests and external callers retain the original API.
+    pub fn tick(&mut self, t_cycles: u32) {
+        let requests = self.tick_devices(t_cycles);
+        self.commit_interrupt_requests(requests);
     }
     /// Clock an externally-driven serial transfer edge (for a linked second console).
     pub fn serial_external_clock(&mut self, incoming_bit: u8) { if self.serial.external_clock(incoming_bit) { self.request_interrupt(3); } }
