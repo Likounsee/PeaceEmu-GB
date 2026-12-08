@@ -329,6 +329,26 @@ mod tests {
         assert!(game.bus().mode().color_features_enabled());
     }
 
+    #[test]
+    fn explicit_cgb_compatibility_uses_monochrome_features_and_rejects_cgb_only_roms() {
+        let dmg = GameBoy::from_rom(rom(false), ModelSelection::CgbCompatibility).unwrap();
+        assert_eq!(dmg.mode(), HardwareMode::CgbCompatibility);
+        assert!(dmg.mode().has_cgb_hardware());
+        assert!(!dmg.mode().color_features_enabled());
+
+        let mut dual_mode = rom(true);
+        dual_mode[0x143] = 0x80;
+        let compatible = GameBoy::from_rom(dual_mode, ModelSelection::CgbCompatibility).unwrap();
+        assert_eq!(compatible.mode(), HardwareMode::CgbCompatibility);
+
+        let mut cgb_only = rom(true);
+        cgb_only[0x143] = 0xC0;
+        assert!(matches!(
+            GameBoy::from_rom(cgb_only, ModelSelection::CgbCompatibility),
+            Err(CartridgeError::CgbCompatibilityUnsupported)
+        ));
+    }
+
     #[test] fn cgb_only_cartridges_reject_forced_dmg_hardware() {
         let mut bytes=rom(true);bytes[0x143]=0xC0;
         assert!(matches!(GameBoy::from_rom(bytes,ModelSelection::Dmg),Err(CartridgeError::CgbHardwareRequired)));
