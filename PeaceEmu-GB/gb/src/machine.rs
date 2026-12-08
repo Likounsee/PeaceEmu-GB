@@ -108,7 +108,7 @@ impl GameBoy {
         let mut machine = Self::from_cartridge_with_gba_legacy_ram(cartridge, selection, ewram, iwram)?;
         machine.gba_legacy_handoff = Some(metadata);
         if !machine.is_valid() {
-            return Err(CartridgeError::GbaLegacyRamRequiresCompatibilityMode);
+            return Err(CartridgeError::InvalidGbaLegacyHandoffMetadata);
         }
         Ok(machine)
     }
@@ -127,7 +127,7 @@ impl GameBoy {
         )?;
         machine.start_boot_rom(boot_rom)?;
         if !machine.is_valid() {
-            return Err(CartridgeError::GbaLegacyRamRequiresCompatibilityMode);
+            return Err(CartridgeError::InvalidGbaLegacyHandoffMetadata);
         }
         Ok(machine)
     }
