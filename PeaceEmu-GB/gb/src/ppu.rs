@@ -2,7 +2,7 @@
 //! Implements tile background/window and object rendering with DMG/CGB palettes,
 //! variable mode-3 penalties and priority handling. A cycle-accurate FIFO remains follow-up work.
 use serde::{Deserialize, Serialize};
-use crate::{MemoryBus, SCREEN_HEIGHT, SCREEN_WIDTH};
+use crate::{HardwareMode, MemoryBus, SCREEN_HEIGHT, SCREEN_WIDTH};
 
 const WHITE:u32=0xFFFF_FFFF;
 const LIGHT:u32=0xFFAA_AAAA;
@@ -40,6 +40,25 @@ impl Ppu {
             line_rendered:false,frame_count:0,framebuffer:Box::new([WHITE;SCREEN_WIDTH*SCREEN_HEIGHT]),
             bg_ids:Box::new([0;SCREEN_WIDTH]),bg_priority:Box::new([false;SCREEN_WIDTH]),transfer_end:252,lcd_enabled:true }
     }
+    /// Construct the LCD state left by the selected hardware boot ROM.
+    pub(crate) fn post_boot(mode: HardwareMode, bus: &mut MemoryBus) -> Self {
+        let (line, dot) = mode.post_boot_ppu_position();
+        let visible_ly = if line == 153 && dot >= 4 { 0 } else { line };
+        let stat = if mode.has_cgb_hardware() { 0x81 } else { 0x85 };
+        let mut ppu = Self::new();
+        ppu.dot = dot;
+        ppu.line = line;
+        ppu.mode = PpuMode::VBlank;
+        ppu.stat_line = false;
+        ppu.window_line = 0;
+        ppu.line_rendered = false;
+        ppu.transfer_end = 252;
+        ppu.lcd_enabled = true;
+        bus.ppu_set_ly(visible_ly);
+        bus.ppu_set_stat(stat);
+        ppu
+    }
+
     pub(crate) fn reset_for_boot(&mut self){self.dot=0;self.line=0;self.mode=PpuMode::HBlank;self.stat_line=false;self.window_line=0;self.line_rendered=false;self.transfer_end=252;self.lcd_enabled=false;}
         pub(crate) fn is_valid(&self)->bool { self.dot<456&&self.line<154&&self.framebuffer.len()==SCREEN_WIDTH*SCREEN_HEIGHT&&self.bg_ids.len()==SCREEN_WIDTH&&self.bg_priority.len()==SCREEN_WIDTH&&self.window_line<=144&&(252..456).contains(&self.transfer_end) }
     #[inline] pub fn lcd_enabled(&self)->bool { self.lcd_enabled }
@@ -245,6 +264,30 @@ mod tests {
         let mut rom=vec![0;0x8000];rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
         MemoryBus::new(HardwareMode::Dmg,Cartridge::from_bytes(rom).unwrap())
     }
+    #[test]
+    fn post_boot_lcd_position_matches_each_hardware_profile() {
+        let profiles = [
+            (HardwareMode::Dmg, (153, 405), 0x00),
+            (HardwareMode::CgbCompatibility, (148, 361), 0x00),
+            (HardwareMode::Cgb, (144, 173), 0x80),
+            (HardwareMode::GbaCompatibilityDmg, (148, 365), 0x00),
+            (HardwareMode::GbaCompatibilityCgb, (144, 177), 0x80),
+        ];
+        for (mode, expected, cgb_flag) in profiles {
+            let mut rom = vec![0; 0x8000];
+            rom[0x143] = cgb_flag;
+            rom[0x147] = 0;
+            rom[0x148] = 0;
+            rom[0x149] = 0;
+            let cartridge = Cartridge::from_bytes(rom).unwrap();
+            let mut bus = MemoryBus::new(mode, cartridge);
+            let ppu = Ppu::post_boot(mode, &mut bus);
+            assert_eq!((ppu.line(), ppu.dot()), expected, "{mode:?}");
+            assert_eq!(ppu.mode(), PpuMode::VBlank, "{mode:?}");
+            assert_eq!(bus.read(0xFF44), if expected.0 == 153 { 0 } else { expected.0 }, "{mode:?}");
+        }
+    }
+
     #[test] fn scanline_renderer_draws_background_tiles() {
         let mut bus=bus();let mut ppu=Ppu::new();
         bus.write(0xFF40,0x91);bus.write(0xFF43,0);bus.write(0xFF47,0xE4);
