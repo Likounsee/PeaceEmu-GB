@@ -64,7 +64,9 @@ impl GameBoy {
             return Err(CartridgeError::CgbCompatibilityUnsupported);
         }
         let mode=selection.resolve(cartridge.header.cgb_flag);
-        Ok(Self { mode,cpu:Sm83::new_for_mode(mode),bus:MemoryBus::new(mode,cartridge),ppu:Ppu::new() })
+        let mut bus=MemoryBus::new(mode,cartridge);
+        let ppu=Ppu::post_boot(mode,&mut bus);
+        Ok(Self { mode,cpu:Sm83::new_for_mode(mode),bus,ppu })
     }
     #[inline] pub fn mode(&self)->HardwareMode {self.mode}
     #[inline] pub fn is_gba_compatibility(&self)->bool {self.mode.is_gba_compatibility()}
