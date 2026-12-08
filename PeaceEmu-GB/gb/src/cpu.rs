@@ -1857,7 +1857,7 @@ mod tests {
         assert!(cpu.is_stopped());
         assert_eq!(bus.ticks, 4, "STOP completes its one machine cycle before freezing");
         assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::Stopped);
-        assert_eq!(bus.ticks, 0);
+        assert_eq!(bus.ticks, 4, "later STOP polling must not advance the already-frozen bus");
         assert!(state.is_instruction_boundary());
     }
 
