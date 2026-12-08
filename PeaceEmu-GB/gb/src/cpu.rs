@@ -61,7 +61,14 @@ impl Sm83 {
     pub fn new() -> Self { Self::default() }
     pub fn new_for_mode(mode: crate::HardwareMode) -> Self {
         match mode {
-            crate::HardwareMode::Dmg | crate::HardwareMode::CgbCompatibility => Self::new(),
+            crate::HardwareMode::Dmg => Self::new(),
+            // The CGB boot ROM hands off with CGB CPU signatures even when
+            // the cartridge is monochrome-only; DE/HL retain compatibility values.
+            crate::HardwareMode::CgbCompatibility => Self {
+                a:0x11, f:0x80, b:0, c:0, d:0, e:0x08, h:0, l:0x7C,
+                sp:0xFFFE, pc:0x0100, ime:false, ime_delay:0, halted:false,
+                stopped:false, halt_bug:false, instructions:0
+            },
             crate::HardwareMode::Cgb => Self {
                 a:0x11, f:0x80, b:0, c:0, d:0xFF, e:0x56, h:0, l:0x0D,
                 sp:0xFFFE, pc:0x0100, ime:false, ime_delay:0, halted:false,
@@ -341,6 +348,14 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn cgb_monochrome_compatibility_uses_cgb_boot_register_signatures() {
+        let compat = Sm83::new_for_mode(crate::HardwareMode::CgbCompatibility);
+        assert_eq!((compat.af(), compat.bc(), compat.de(), compat.hl()),
+            (0x1180, 0x0000, 0x0008, 0x007C));
+        assert_eq!((compat.sp, compat.pc), (0xFFFE, 0x0100));
     }
 
     #[test]
