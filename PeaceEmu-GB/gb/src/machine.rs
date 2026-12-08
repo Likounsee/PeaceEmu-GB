@@ -47,6 +47,24 @@ pub struct StepOutcome {
     pub clock:ClockAdvance,
     /// Interrupt lines observed across the CPU and device work for this step.
     pub interrupts:InterruptSnapshot,
+    /// Cumulative machine timeline after this step.
+    pub timeline: MachineTimeline,
+}
+
+/// Monotonic emulated-time counters owned by the machine scheduler.
+///
+/// CPU T-cycles and CGB dots are deliberately separate domains: in CGB double
+/// speed, one CPU T-cycle is half a PPU dot. Counters saturate rather than wrap.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineTimeline {
+    /// CPU T-cycles actually clocked since this machine instance started.
+    pub cpu_t_cycles: u64,
+    /// CGB LCD/APU/cartridge dots elapsed since this machine instance started.
+    pub cgb_dots: u64,
+    /// Number of completed CPU/device scheduler steps, including zero-clock STOP polls.
+    pub steps: u64,
+    /// Number of VBlank frame boundaries observed by the machine scheduler.
+    pub frames_completed: u64,
 }
 
 /// Errors while encoding or restoring a complete emulator save state.
@@ -67,7 +85,7 @@ impl core::fmt::Display for SaveStateError {
 impl std::error::Error for SaveStateError {}
 
 const SAVE_STATE_MAGIC:&[u8;8]=b"PGGBSTAT";
-const SAVE_STATE_VERSION:u16=3;
+const SAVE_STATE_VERSION:u16=4;
 const MAX_SAVE_STATE_BYTES:usize=64*1024*1024;
 /// Provenance captured by the AGB core when its BIOS requested CGB legacy mode.
 /// This records the validated request; it does not claim cycle-accurate bus switching.
@@ -102,6 +120,17 @@ struct GameBoySaveStateV2 {
 }
 
 
+/// Version-three payload layout, before cumulative scheduler counters were serialized.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GameBoySaveStateV3 {
+    mode: HardwareMode,
+    cpu: Sm83,
+    bus: MemoryBus,
+    ppu: Ppu,
+    gba_legacy_handoff: Option<GbaLegacyHandoffMetadata>,
+    gba_legacy_elapsed_dots: u64,
+}
+
 /// One shared machine implementation for original DMG and CGB hardware.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameBoy {
@@ -115,6 +144,9 @@ pub struct GameBoy {
     /// One CGB dot corresponds to four AGB master-clock cycles.
     #[serde(default)]
     gba_legacy_elapsed_dots: u64,
+    /// Cumulative scheduler timeline, persisted independently of the handoff epoch.
+    #[serde(default)]
+    timeline: MachineTimeline,
 }
 impl GameBoy {
     pub fn from_rom(rom:Vec<u8>,selection:ModelSelection)->Result<Self,CartridgeError> {
@@ -225,7 +257,7 @@ impl GameBoy {
             None=>MemoryBus::new(mode,cartridge),
         };
         let ppu=Ppu::post_boot(mode,&mut bus);
-        Ok(Self { mode,cpu:Sm83::new_for_mode(mode),bus,ppu,gba_legacy_handoff:None,gba_legacy_elapsed_dots:0 })
+        Ok(Self { mode,cpu:Sm83::new_for_mode(mode),bus,ppu,gba_legacy_handoff:None,gba_legacy_elapsed_dots:0,timeline:MachineTimeline::default() })
     }
     #[inline] pub fn mode(&self)->HardwareMode {self.mode}
     #[inline] pub fn is_gba_compatibility(&self)->bool {self.mode.is_gba_compatibility()}
@@ -233,6 +265,8 @@ impl GameBoy {
     #[inline] pub fn gba_legacy_handoff(&self)->Option<GbaLegacyHandoffMetadata> {self.gba_legacy_handoff}
     /// Number of CGB master-clock dots elapsed since the validated AGB STOP boundary.
     #[inline] pub fn gba_legacy_elapsed_dots(&self)->u64 {self.gba_legacy_elapsed_dots}
+    /// Cumulative scheduler clock and frame counters.
+    #[inline] pub fn timeline(&self) -> MachineTimeline { self.timeline }
     /// AGB-domain master-clock position corresponding to the current CGB execution point.
     /// CGB PPU dots run at 1/4 of the AGB master-clock frequency. GBA compatibility mode does not expose the native CGB KEY1 speed switch.
     #[inline] pub fn gba_master_cycles(&self)->Option<u64> {
@@ -267,6 +301,13 @@ impl GameBoy {
         self.bus.tick_apu(dots);
         self.bus.cartridge_mut().advance_cycles(u64::from(dots));
 
+        self.timeline.cpu_t_cycles = self.timeline.cpu_t_cycles.saturating_add(u64::from(cpu_t_cycles));
+        self.timeline.cgb_dots = self.timeline.cgb_dots.saturating_add(u64::from(dots));
+        self.timeline.steps = self.timeline.steps.saturating_add(1);
+        if frame_ready {
+            self.timeline.frames_completed = self.timeline.frames_completed.saturating_add(1);
+        }
+
         let requested=self.bus.interrupt_flags()&0x1F;
         let enabled=self.bus.interrupt_enable()&0x1F;
         let interrupts=InterruptSnapshot {
@@ -285,7 +326,7 @@ impl GameBoy {
             double_speed_during_step,
             oscillator_stopped,
         };
-        Ok(StepOutcome {machine_cycles,frame_ready,clock,interrupts})
+        Ok(StepOutcome {machine_cycles,frame_ready,clock,interrupts,timeline:self.timeline})
     }
 
     /// Advance a bounded number of LCD master-clock dots, preserving frame pacing
@@ -293,12 +334,13 @@ impl GameBoy {
     pub fn run_for_master_dots(&mut self,dot_budget:u32)->Result<bool,CpuFault>{
         let mut elapsed=0u32;
         while elapsed<dot_budget{
-            let was_double_speed=self.bus.double_speed();
             let outcome=self.step()?;
             if outcome.frame_ready{return Ok(true);}
-            if outcome.machine_cycles==0{return Ok(false);}
-            let dots_per_machine_cycle=if was_double_speed{2}else{4};
-            elapsed+=u32::from(outcome.machine_cycles)*dots_per_machine_cycle;
+            // Use the clock actually advanced by the scheduler. Estimating from
+            // machine_cycles incorrectly consumes budget on the STOP-entry step,
+            // where the instruction executes but the oscillator produces no dots.
+            if outcome.clock.cgb_dots==0{return Ok(false);}
+            elapsed=elapsed.saturating_add(outcome.clock.cgb_dots);
         }
         Ok(false)
     }
@@ -313,8 +355,10 @@ impl GameBoy {
         while elapsed<cycle_budget{
             let outcome=self.step()?;
             if outcome.frame_ready{return Ok(true);}
-            if outcome.machine_cycles==0{return Ok(false);}
-            elapsed+=u32::from(outcome.machine_cycles);
+            // STOP may retire its opcode but clocks no CPU cycles. Do not spend
+            // the caller's cycle budget on a zero-time transition.
+            if outcome.clock.cpu_t_cycles==0{return Ok(false);}
+            elapsed=elapsed.saturating_add(u32::from(outcome.clock.cpu_t_cycles / 4));
         }
         Ok(false)
     }
@@ -341,7 +385,9 @@ impl GameBoy {
     }
     fn is_valid(&self)->bool{
         let visible_ly=if self.ppu.line()==153&&self.ppu.dot()>=4{0}else{self.ppu.line()};
-        let clock_valid=self.gba_legacy_handoff.is_some() || self.gba_legacy_elapsed_dots==0;
+        let clock_valid=(self.gba_legacy_handoff.is_some() || self.gba_legacy_elapsed_dots==0)
+            &&self.timeline.frames_completed==self.ppu.frame_count()
+            &&(self.gba_legacy_handoff.is_none() || self.timeline.cgb_dots==self.gba_legacy_elapsed_dots);
         let handoff_valid=self.gba_legacy_handoff.is_none_or(|handoff|
             self.mode.is_gba_compatibility()
                 &&handoff.cartridge_detected
@@ -372,7 +418,7 @@ impl GameBoy {
     pub fn load_state(&mut self,data:&[u8])->Result<(),SaveStateError> {
         if data.len()<18||&data[..8]!=SAVE_STATE_MAGIC{return Err(SaveStateError::InvalidHeader);}
         let version=u16::from_le_bytes([data[8],data[9]]);
-        if version!=1&&version!=2&&version!=SAVE_STATE_VERSION{return Err(SaveStateError::UnsupportedVersion(version));}
+        if version!=1&&version!=2&&version!=3&&version!=SAVE_STATE_VERSION{return Err(SaveStateError::UnsupportedVersion(version));}
         let payload_len_u64=u64::from_le_bytes(data[10..18].try_into().map_err(|_|SaveStateError::InvalidHeader)?);
         if payload_len_u64>MAX_SAVE_STATE_BYTES as u64{return Err(SaveStateError::TooLarge);}
         let payload_len=payload_len_u64 as usize;
@@ -382,14 +428,23 @@ impl GameBoy {
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
             ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
             if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
-            Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu, gba_legacy_handoff:None, gba_legacy_elapsed_dots:0 }
+            Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu, gba_legacy_handoff:None, gba_legacy_elapsed_dots:0, timeline:MachineTimeline::default() }
         } else if version==2 {
             let (old,consumed)=bincode::serde::decode_from_slice::<GameBoySaveStateV2,_>(
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
             ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
             if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
             Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu,
-                gba_legacy_handoff:old.gba_legacy_handoff,gba_legacy_elapsed_dots:0 }
+                gba_legacy_handoff:old.gba_legacy_handoff,gba_legacy_elapsed_dots:0,timeline:MachineTimeline::default() }
+        } else if version==3 {
+            let (old,consumed)=bincode::serde::decode_from_slice::<GameBoySaveStateV3,_>(
+                &data[18..],bincode::config::standard().with_limit::<67108864>(),
+            ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
+            if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
+            Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu,
+                gba_legacy_handoff:old.gba_legacy_handoff,
+                gba_legacy_elapsed_dots:old.gba_legacy_elapsed_dots,
+                timeline:MachineTimeline::default() }
         } else {
             let (current,consumed)=bincode::serde::decode_from_slice::<Self,_>(
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
@@ -816,8 +871,8 @@ mod tests {
         let mut other=GameBoy::from_rom(other_rom,ModelSelection::Auto).unwrap();
         assert_eq!(other.load_state(&state),Err(SaveStateError::WrongRom));
         assert_eq!(source.load_state(&state[..state.len()-1]),Err(SaveStateError::InvalidHeader));
-        let mut bad=state.clone();bad[8]=4;
-        assert_eq!(source.load_state(&bad),Err(SaveStateError::UnsupportedVersion(4)));
+        let mut bad=state.clone();bad[8]=5;
+        assert_eq!(source.load_state(&bad),Err(SaveStateError::UnsupportedVersion(5)));
     }
 
     #[test]
@@ -998,6 +1053,46 @@ mod tests {
             assert_eq!(game.bus().read(0xFF41) & 0x83, 0x81, "{expected_mode:?}");
             assert_eq!(game.ppu().mode(), PpuMode::VBlank, "{expected_mode:?}");
         }
+    }
+
+    #[test]
+    fn machine_timeline_accumulates_real_clock_domains_and_survives_save_load() {
+        let mut game = GameBoy::from_rom(rom(false), ModelSelection::Auto).unwrap();
+        let first = game.step().unwrap();
+        assert_eq!(first.timeline.cpu_t_cycles, 4);
+        assert_eq!(first.timeline.cgb_dots, 4);
+        assert_eq!(first.timeline.steps, 1);
+        assert_eq!(first.timeline.frames_completed, 0);
+
+        game.run_for_master_dots(64).unwrap();
+        let expected = game.timeline();
+        assert!(expected.cpu_t_cycles >= expected.cgb_dots);
+        assert_eq!(expected.steps, game.cpu().instructions);
+        let state = game.save_state().unwrap();
+
+        game.step().unwrap();
+        game.load_state(&state).unwrap();
+        assert_eq!(game.timeline(), expected);
+    }
+
+    #[test]
+    fn stop_entry_does_not_consume_emulated_clock_budgets() {
+        let mut bytes = rom(false);
+        bytes[0x100..0x102].copy_from_slice(&[0x10, 0x00]);
+        let mut game = GameBoy::from_rom(bytes, ModelSelection::Auto).unwrap();
+
+        let outcome = game.step().unwrap();
+        assert!(outcome.clock.oscillator_stopped);
+        assert_eq!(outcome.clock.cpu_t_cycles, 0);
+        assert_eq!(outcome.clock.cgb_dots, 0);
+        assert_eq!(outcome.timeline.steps, 1);
+        assert_eq!(outcome.timeline.cpu_t_cycles, 0);
+        assert_eq!(outcome.timeline.cgb_dots, 0);
+        assert!(!game.run_for_master_dots(64).unwrap());
+        assert!(!game.run_for_machine_cycles(16).unwrap());
+        assert_eq!(game.timeline().steps, 3);
+        assert_eq!(game.timeline().cpu_t_cycles, 0);
+        assert_eq!(game.timeline().cgb_dots, 0);
     }
 
     #[test] fn one_machine_steps_cpu_timer_and_ppu_together() {
