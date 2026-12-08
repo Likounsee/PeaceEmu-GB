@@ -1450,12 +1450,12 @@ mod tests {
         assert_eq!(game.cpu().de(), 0x1234);
         assert_eq!(game.cpu().sp, 0xFFFE);
 
-        game.bus_mut().write(0xFFFE, 0x78);
-        game.bus_mut().write(0xFFFF, 0x56);
-        game.cpu_mut().sp = 0xFFFE;
+        game.bus_mut().write(0xC100, 0x78);
+        game.bus_mut().write(0xC101, 0x56);
+        game.cpu_mut().sp = 0xC100;
         for _ in 0..4 { game.step_micro_op(&mut cursor).unwrap(); }
         assert_eq!(game.cpu().pc, 0x5678);
-        assert_eq!(game.cpu().sp, 0x0000);
+        assert_eq!(game.cpu().sp, 0xC102);
         assert!(game.cpu().ime);
         assert!(cursor.is_instruction_boundary());
     }
