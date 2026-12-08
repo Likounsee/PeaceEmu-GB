@@ -72,6 +72,20 @@ enum CpuMicroPhase {
     LoadPairHigh { pair: u8, low: u8 },
     ReadIndirectA { address: u16, hl_delta: i8 },
     WriteIndirectA { address: u16, value: u8, hl_delta: i8 },
+    CallImmediateLow { condition: Option<u8> },
+    CallImmediateHigh { low: u8, condition: Option<u8> },
+    CallInternal { target: u16 },
+    CallPushHigh { target: u16, return_address: u16 },
+    CallPushLow { target: u16, return_address: u16 },
+    RetConditionInternal { condition: u8, reti: bool },
+    RetReadLow { reti: bool },
+    RetReadHigh { low: u8, reti: bool },
+    RetInternal { target: u16, reti: bool },
+    PushInternal { value: u16 },
+    PushHigh { value: u16 },
+    PushLow { value: u16 },
+    PopLow { pair: u8 },
+    PopHigh { pair: u8, low: u8 },
 }
 
 /// Result of advancing the CPU by one micro-operation.
@@ -317,6 +331,43 @@ impl Sm83 {
                     bus.tick(4);
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
                 }
+                0xCD => {
+                    state.phase = CpuMicroPhase::CallImmediateLow { condition: None };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                0xC4 | 0xCC | 0xD4 | 0xDC => {
+                    state.phase = CpuMicroPhase::CallImmediateLow {
+                        condition: Some((opcode >> 3) & 3),
+                    };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                0xC9 | 0xD9 => {
+                    state.phase = CpuMicroPhase::RetReadLow { reti: opcode == 0xD9 };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                0xC0 | 0xC8 | 0xD0 | 0xD8 => {
+                    state.phase = CpuMicroPhase::RetConditionInternal {
+                        condition: (opcode >> 3) & 3,
+                        reti: false,
+                    };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                0xC5 | 0xD5 | 0xE5 | 0xF5 => {
+                    state.phase = CpuMicroPhase::PushInternal {
+                        value: self.rp2((opcode >> 4) & 3),
+                    };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                0xC1 | 0xD1 | 0xE1 | 0xF1 => {
+                    state.phase = CpuMicroPhase::PopLow { pair: (opcode >> 4) & 3 };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
                 0xCB => {
                     let cb_opcode = self.fetch8(bus);
                     let cycles = self.exec_cb(bus, cb_opcode);
@@ -433,6 +484,116 @@ impl Sm83 {
                 }
                 CpuMicroPhase::JumpInternal { target } => {
                     self.pc = target;
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::CallImmediateLow { condition } => {
+                    let low = self.fetch8(bus);
+                    state.phase = CpuMicroPhase::CallImmediateHigh { low, condition };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::CallImmediateHigh { low, condition } => {
+                    let high = self.fetch8(bus);
+                    let target = u16::from_le_bytes([low, high]);
+                    if condition.is_some_and(|code| !self.condition(code)) {
+                        self.retire_micro_instruction();
+                        bus.tick(4);
+                        Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                    } else {
+                        state.phase = CpuMicroPhase::CallInternal { target };
+                        bus.tick(4);
+                        Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                    }
+                }
+                CpuMicroPhase::CallInternal { target } => {
+                    state.phase = CpuMicroPhase::CallPushHigh { target, return_address: self.pc };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::CallPushHigh { target, return_address } => {
+                    let [high, _] = return_address.to_be_bytes();
+                    self.sp = self.sp.wrapping_sub(1);
+                    bus.write8(self.sp, high);
+                    state.phase = CpuMicroPhase::CallPushLow { target, return_address };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::CallPushLow { target, return_address } => {
+                    let [_, low] = return_address.to_be_bytes();
+                    self.sp = self.sp.wrapping_sub(1);
+                    bus.write8(self.sp, low);
+                    self.pc = target;
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::RetConditionInternal { condition, reti } => {
+                    if self.condition(condition) {
+                        state.phase = CpuMicroPhase::RetReadLow { reti };
+                        bus.tick(4);
+                        Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                    } else {
+                        self.retire_micro_instruction();
+                        bus.tick(4);
+                        Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                    }
+                }
+                CpuMicroPhase::RetReadLow { reti } => {
+                    let low = bus.read8(self.sp);
+                    self.sp = self.sp.wrapping_add(1);
+                    state.phase = CpuMicroPhase::RetReadHigh { low, reti };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::RetReadHigh { low, reti } => {
+                    let high = bus.read8(self.sp);
+                    self.sp = self.sp.wrapping_add(1);
+                    state.phase = CpuMicroPhase::RetInternal {
+                        target: u16::from_le_bytes([low, high]),
+                        reti,
+                    };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::RetInternal { target, reti } => {
+                    self.pc = target;
+                    if reti { self.ime = true; self.ime_delay = 0; }
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::PushInternal { value } => {
+                    state.phase = CpuMicroPhase::PushHigh { value };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::PushHigh { value } => {
+                    self.sp = self.sp.wrapping_sub(1);
+                    bus.write8(self.sp, (value >> 8) as u8);
+                    state.phase = CpuMicroPhase::PushLow { value };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::PushLow { value } => {
+                    self.sp = self.sp.wrapping_sub(1);
+                    bus.write8(self.sp, value as u8);
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::PopLow { pair } => {
+                    let low = bus.read8(self.sp);
+                    self.sp = self.sp.wrapping_add(1);
+                    state.phase = CpuMicroPhase::PopHigh { pair, low };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::PopHigh { pair, low } => {
+                    let high = bus.read8(self.sp);
+                    self.sp = self.sp.wrapping_add(1);
+                    self.set_rp2(pair, u16::from_le_bytes([low, high]));
                     self.retire_micro_instruction();
                     bus.tick(4);
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
