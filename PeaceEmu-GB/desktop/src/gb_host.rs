@@ -210,22 +210,32 @@ fn boot_gb_cartridge_through_gba_bios(
             // The ARM7 has stopped. Move the physical EWRAM/IWRAM allocations
             // out of the GBA bus and attach them as the CGB WRAM/VRAM backing stores.
             // No RAM snapshot or copy is performed at this boundary.
-            let (ewram, iwram) = gba
+            let handoff = gba
                 .into_legacy_ram(request)
                 .map_err(|_| "GBA legacy request became stale before RAM transfer".to_owned())?;
+            let (request, ewram, iwram) = handoff.into_parts();
+            let metadata = GbaLegacyHandoffMetadata {
+                arm7_pc: request.arm7_pc,
+                arm7_next_pc: request.arm7_next_pc,
+                cartridge_detected: request.cartridge_detected,
+                cgb_mode_requested: request.cgb_mode_requested,
+                stop_keyinput: request.stop_keyinput,
+            };
             return match cgb_boot_rom {
-                Some(boot_rom) => GameBoy::from_cartridge_with_gba_legacy_ram_and_boot_rom(
+                Some(boot_rom) => GameBoy::from_cartridge_with_gba_legacy_handoff_and_boot_rom(
                     gb_cartridge,
                     ModelSelection::GbaCompatibility,
                     ewram,
                     iwram,
+                    metadata,
                     boot_rom.to_vec(),
                 ),
-                None => GameBoy::from_cartridge_with_gba_legacy_ram(
+                None => GameBoy::from_cartridge_with_gba_legacy_handoff(
                     gb_cartridge,
                     ModelSelection::GbaCompatibility,
                     ewram,
                     iwram,
+                    metadata,
                 ),
             }
             .map_err(|error| format!("Could not attach GB cartridge and GBA RAM after handoff: {error}"));
