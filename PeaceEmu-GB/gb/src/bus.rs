@@ -154,7 +154,7 @@ impl MemoryBus {
     #[inline] pub(crate) fn cpu_read(&self,address:u16)->u8 {
         if self.dma_cycles_remaining!=0 && !(0xFF80..=0xFFFE).contains(&address) { return 0xFF; }
         if self.io[0x40]&0x80!=0 && ((0x8000..=0x9FFF).contains(&address)&&self.ppu_mode==3 || (0xFE00..=0xFE9F).contains(&address)&&(self.ppu_mode==2||self.ppu_mode==3)) { return 0xFF; }
-        if self.mode.color_features_enabled() && self.ppu_mode==3 && matches!(address,0xFF69|0xFF6B) { return 0xFF; }
+        if self.cgb_registers_accessible() && self.ppu_mode==3 && matches!(address,0xFF69|0xFF6B) { return 0xFF; }
         self.read(address)
     }
     /// CPU-visible write path, including OAM DMA bus ownership.
@@ -262,7 +262,7 @@ impl MemoryBus {
             },
             0xFF4D if self.speed_switch_available() => self.speed_switch_prepared = value & 1 != 0,
             0xFF4D => {},
-            0xFF4F | 0xFF51..=0xFF56 | 0xFF68..=0xFF6B | 0xFF70..=0xFF75 if !self.mode.color_features_enabled() => {},
+            0xFF4F | 0xFF51..=0xFF56 | 0xFF68..=0xFF6B | 0xFF70..=0xFF75 if !self.cgb_registers_accessible() => {},
             0xFF51 => { self.io[0x51]=value; self.hdma_source = (u16::from(value)<<8)|(self.hdma_source&0x00F0); },
             0xFF52 => { self.io[0x52]=value&0xF0; self.hdma_source = (self.hdma_source&0xFF00)|u16::from(value&0xF0); },
             0xFF53 => { self.io[0x53]=value&0x1F; self.hdma_destination = 0x8000|((u16::from(value&0x1F))<<8)|(self.hdma_destination&0x00F0); },
@@ -293,7 +293,7 @@ impl MemoryBus {
     #[inline] pub(crate) fn ppu_set_ly(&mut self, value: u8) { self.io[0x44] = value; }
     #[inline] pub(crate) fn ppu_set_stat(&mut self, value: u8) { self.io[0x41] = value; self.ppu_mode = value & 3; }
     #[inline] pub(crate) fn ppu_read_vram(&self, bank: u8, address: u16) -> u8 {
-        let bank = if self.mode.color_features_enabled() { bank & 1 } else { 0 };
+        let bank = if self.cgb_registers_accessible() { bank & 1 } else { 0 };
         self.vram[usize::from(bank) * 0x2000 + usize::from(address.wrapping_sub(0x8000) & 0x1FFF)]
     }
     #[inline] pub(crate) fn ppu_read_oam(&self, index: usize) -> u8 { self.oam.get(index).copied().unwrap_or(0xFF) }
@@ -319,7 +319,7 @@ impl MemoryBus {
     }
     fn copy_hdma_block(&mut self) {
         if !self.hdma_active||self.hdma_remaining_blocks==0{return;}
-        let bank=if self.mode.color_features_enabled(){self.vram_bank&1}else{0};
+        let bank=if self.cgb_registers_accessible(){self.vram_bank&1}else{0};
         for offset in 0..16u16 {
             let value=self.read(self.hdma_source.wrapping_add(offset));
             let index=usize::from(bank)*0x2000+usize::from(self.hdma_destination.wrapping_add(offset).wrapping_sub(0x8000)&0x1FFF);
