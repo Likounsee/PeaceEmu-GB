@@ -39,6 +39,8 @@ pub struct GbaLegacyHandoffMetadata {
     pub cartridge_detected: bool,
     pub cgb_mode_requested: bool,
     pub stop_keyinput: u16,
+    /// AGB master-clock epoch captured when the BIOS entered STOP.
+    pub gba_master_cycles_at_handoff: u64,
 }
 
 /// Version-one payload layout retained for backwards-compatible save-state loading.
@@ -370,6 +372,7 @@ mod tests {
             cartridge_detected: true,
             cgb_mode_requested: true,
             stop_keyinput: 0x03FF,
+            gba_master_cycles_at_handoff: 123_456,
         };
         let cartridge = Cartridge::from_bytes(rom(true)).unwrap();
         let mut game = GameBoy::from_cartridge_with_gba_legacy_handoff(
@@ -426,6 +429,7 @@ mod tests {
             cartridge_detected: false,
             cgb_mode_requested: true,
             stop_keyinput: 0x03FF,
+            gba_master_cycles_at_handoff: 123_456,
         };
         let result = GameBoy::from_cartridge_with_gba_legacy_handoff(
             Cartridge::from_bytes(rom(true)).unwrap(),
