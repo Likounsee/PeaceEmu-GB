@@ -4,7 +4,7 @@
 
 ## Executive finding
 
-The current emulator is composed of two independent machine implementations. The GBA core owns an ARM7TDMI, a GBA system bus and scheduler, GBA I/O devices, and a GBA GPU. The GB core owns an SM83, a separate GB memory bus, a separate PPU, timer, APU, and cartridge. The desktop bridge currently runs the GBA BIOS and, after its request, constructs a new GB machine from the already-parsed GB cartridge. It preserves the cartridge object and mapper state, but it does not transfer the GBA's physical machine state into the GB core.
+The current emulator is composed of two independent machine implementations. The GBA core owns an ARM7TDMI, a GBA system bus and scheduler, GBA I/O devices, and a GBA GPU. The GB core owns an SM83, a separate GB memory bus, a separate PPU, timer, APU, and cartridge. The desktop bridge runs the GBA BIOS and, after its validated request, moves the physical EWRAM/IWRAM allocations into the GB memory decoder while preserving the already-parsed cartridge and mapper. The two CPU/device graphs remain separate, and the host still constructs a GB machine rather than continuing a unified physical machine lifecycle.
 
 A true transition is therefore not a small register-copy operation. It requires an explicit machine lifecycle and a documented mapping of the hardware state that survives the AGB compatibility-mode switch.
 
@@ -30,6 +30,8 @@ A true transition is therefore not a small register-copy operation. It requires 
 - The GBA core exposes the physical GB/CGB cartridge-detect input as read-only WAITCNT bit 15.
 - The legacy request is gated by cartridge detect, DISPCNT bit 3, ARM7 execution still in the BIOS address range, and HALTCNT STOP.
 - The desktop host runs the supplied 16 KiB AGB BIOS before observing that request.
+- The GBA core produces a consuming LegacyModeSwitchHandoff token that retains the exact request snapshot alongside the physical EWRAM/IWRAM allocations until the desktop bridge consumes it.
+- The GB machine stores the request provenance as GbaLegacyHandoffMetadata, validates its invariants, and serializes it with the machine state.
 - The already-parsed GB cartridge is moved into the GB machine; mapper and battery-RAM state are not reconstructed from ROM bytes.
 - The new GB machine initializes its own CPU, bus, timer, APU and PPU. Without external CGB firmware, it uses the selected profile's post-boot register/device state. With external firmware, the GB bus and PPU are reset for that boot image.
 - The GBA and GB cores have distinct scheduler, audio, memory, graphics and save-state implementations.
@@ -75,7 +77,7 @@ A first executable memory-ownership increment is now implemented in the feature 
 - CGB WRAM byte index \`i\` maps to EWRAM byte \`0x10000 + 2*i\`. This implements the documented low-byte-per-halfword mapping, including bank 0 at \`$C000-$CFFF\` and switchable banks 1-7 at \`$D000-$DFFF\`.
 - CGB VRAM byte index \`i\` maps to IWRAM byte \`(i % 0x2000 % 0x1000) * 4 + (i / 0x2000) * 2 + ((i % 0x2000) / 0x1000)\`. This maps the four physical byte lanes to bank 0/1 and the \`$8000/$9000\` windows.
 - CPU reads/writes, PPU VRAM reads, and CGB HDMA writes all route through the same alias helpers.
-- The backing-store state is serialized as part of the GB machine. The new optional field is appended to the serialized bus structure with a default, preserving the prior field order for existing states.
+- The backing-store state is serialized as part of the GB machine. The optional physical RAM backing is appended to the serialized bus structure with a default. The outer GB save-state version is now 2 to include transition provenance; version 1 payloads are explicitly migrated.
 
 ### Tests added
 
@@ -84,6 +86,19 @@ A first executable memory-ownership increment is now implemented in the feature 
 - IWRAM mapping checks all four byte lanes, both VRAM banks, both 4 KiB windows, and PPU reads.
 - Invalid physical RAM allocation sizes are rejected.
 - GB machine save/load round-trips the aliased WRAM and VRAM values.
+
+## Implementation update: typed handoff provenance and save-state continuity
+
+The RAM transfer now carries its validated request context across the core boundary instead of reducing the transition to an anonymous pair of byte buffers.
+
+- LegacyModeSwitchHandoff owns the exact LegacyModeSwitchRequest snapshot plus the EWRAM/IWRAM allocations. Its fields are private; the receiver must explicitly consume it through into_parts().
+- The token is only created after GameBoyAdvance::into_legacy_ram(request) revalidates the full snapshot. Stale snapshots return the original GBA machine and do not move memory.
+- The desktop bridge translates the request into GbaLegacyHandoffMetadata at the boundary. This keeps the standalone GB core independent of the GBA crate while retaining the BIOS PC/pipeline sample, cartridge-detect state, CGB request bit and STOP KEYINPUT sample.
+- GameBoy retains this metadata for the lifetime of the compatibility machine. The constructor rejects metadata that does not satisfy the BIOS request invariants.
+- GB save-state format is now version 2 and serializes the provenance together with the existing machine and physical RAM backing stores. Version 1 states are still accepted through an explicit legacy payload decoder and restore with no handoff provenance.
+- Integration coverage verifies that the request reaches the GB machine, remains present after CGB boot-ROM startup, and survives save/load. Unit coverage exercises stale request rejection, metadata validation and version-1 save-state migration.
+
+This records the transition's provenance; it does not claim that the GBA GPU, timers, interrupts, audio, scheduler or LCD timing have already been transferred.
 
 ### Display/PPU boundary audit
 
