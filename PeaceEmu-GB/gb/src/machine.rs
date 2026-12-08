@@ -990,7 +990,7 @@ mod tests {
         game.bus_mut().write(0xFF53, 0);
         game.bus_mut().write(0xFF54, 0);
         game.bus_mut().write(0xFF55, 0);
-        game.bus_mut().tick(8); // Four dots: two bytes have committed.
+        game.bus_mut().tick(4); // Four normal-speed dots: two bytes have committed.
         assert_eq!(game.bus().hdma_cycles_remaining(), 28);
         assert_eq!(game.bus().read(0x8000), 0);
         assert_eq!(game.bus().read(0x8001), 7);
