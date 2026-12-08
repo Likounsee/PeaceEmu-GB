@@ -190,3 +190,11 @@ This audit is a source-level architecture review. It does not claim cycle-accura
 - MachineScheduler::advance_devices is the single dispatch boundary after each CPU step. It advances CPU-clocked timer/serial/DMA first, then PPU (including HBlank DMA triggers), APU, and cartridge/RTC using the same clock deltas.
 - StepOutcome.scheduler exposes a fixed-size, allocation-free phase trace (CpuExecution, CpuClockDevices, Video, Audio, Cartridge). A regression test locks down the order.
 - This is a real centralization of the existing instruction-boundary scheduling contract. It does not make memory accesses cycle-timed: the CPU still performs an instruction atomically, and device events within an instruction are not interleaved at individual T-cycles. A future micro-operation CPU interface is still required for sub-instruction bus timing and a priority event queue.
+
+
+## Ordered CPU bus-operation trace
+
+- DeferredClockBus now captures each CPU-issued memory read/write, interrupt acknowledgement and STOP signal in a fixed-capacity 16-entry trace. The trace is allocation-free in the emulation hot path and reports overflow explicitly.
+- StepOutcome exposes this ordered logical bus trace, allowing tests and future CPU micro-operation work to inspect the exact order of externally visible operations.
+- The trace intentionally has no cycle offsets: the current CPU still executes an entire instruction atomically and reports aggregate elapsed T-cycles. Do not interpret operation order as cycle-accurate bus timing. The next CPU refactor must move fetch/read/write/idle boundaries into resumable machine-cycle micro-operations before attaching timestamps.
+- Regression tests cover opcode fetch followed by an indirect memory read and opcode fetch followed by a memory write.
