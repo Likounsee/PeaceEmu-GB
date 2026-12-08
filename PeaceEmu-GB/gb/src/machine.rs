@@ -470,6 +470,45 @@ mod tests {
     }
 
     #[test]
+    fn version_two_save_states_migrate_handoff_provenance_without_inventing_elapsed_time() {
+        let metadata = GbaLegacyHandoffMetadata {
+            arm7_pc: 0x100,
+            arm7_next_pc: 0xF8,
+            cartridge_detected: true,
+            cgb_mode_requested: true,
+            stop_keyinput: 0x03FF,
+            gba_master_cycles_at_handoff: 987_654,
+        };
+        let mut game = GameBoy::from_cartridge_with_gba_legacy_handoff(
+            Cartridge::from_bytes(rom(true)).unwrap(),
+            ModelSelection::GbaCompatibility,
+            vec![0x42; 0x40000].into_boxed_slice(),
+            vec![0xA5; 0x8000].into_boxed_slice(),
+            metadata,
+        ).unwrap();
+        let old = GameBoySaveStateV2 {
+            mode: game.mode,
+            cpu: game.cpu.clone(),
+            bus: game.bus.clone(),
+            ppu: game.ppu.clone(),
+            gba_legacy_handoff: Some(metadata),
+        };
+        let payload = bincode::serde::encode_to_vec(old, bincode::config::standard()).unwrap();
+        let mut legacy_state = Vec::with_capacity(18 + payload.len());
+        legacy_state.extend_from_slice(SAVE_STATE_MAGIC);
+        legacy_state.extend_from_slice(&2u16.to_le_bytes());
+        legacy_state.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        legacy_state.extend_from_slice(&payload);
+
+        let _ = game.run_for_master_dots(64).unwrap();
+        assert!(game.gba_legacy_elapsed_dots() > 0);
+        game.load_state(&legacy_state).unwrap();
+        assert_eq!(game.gba_legacy_handoff(), Some(metadata));
+        assert_eq!(game.gba_legacy_elapsed_dots(), 0);
+        assert_eq!(game.gba_master_cycles(), Some(metadata.gba_master_cycles_at_handoff));
+    }
+
+    #[test]
     fn invalid_gba_handoff_provenance_is_rejected() {
         let metadata = GbaLegacyHandoffMetadata {
             arm7_pc: 0x100,
