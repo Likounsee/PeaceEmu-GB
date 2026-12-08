@@ -271,14 +271,14 @@ impl MemoryBus {
     // The serialized counter stores remaining LCD dots. Its high bit carries
     // the half-dot phase for standalone T-cycle ticking in CGB double speed.
     const OAM_DMA_PHASE_BIT: u16 = 0x8000;
-    const OAM_DMA_TOTAL_DOTS: u16 = 640;
+    const OAM_DMA_TOTAL_T_CYCLES: u16 = 640;
     const HDMA_DOT_DOMAIN_BIT: u16 = 0x8000;
     const HDMA_CANCEL_AFTER_BLOCK_BIT: u16 = 0x4000;
     const HDMA_LEGACY_STALL_BIT: u16 = 0x2000;
     const HDMA_TRANSFER_MASK: u16 = !(Self::HDMA_DOT_DOMAIN_BIT | Self::HDMA_CANCEL_AFTER_BLOCK_BIT | Self::HDMA_LEGACY_STALL_BIT);
 
     #[inline]
-    fn oam_dma_dots_remaining(&self) -> u16 {
+    fn oam_dma_t_cycles_remaining(&self) -> u16 {
         self.dma_cycles_remaining & !Self::OAM_DMA_PHASE_BIT
     }
 
@@ -288,8 +288,8 @@ impl MemoryBus {
     }
 
     #[inline]
-    fn set_oam_dma_dots_remaining(&mut self, dots: u16) {
-        self.dma_cycles_remaining = dots | if self.oam_dma_t_phase() {
+    fn set_oam_dma_t_cycles_remaining(&mut self, t_cycles: u16) {
+        self.dma_cycles_remaining = t_cycles | if self.oam_dma_t_phase() {
             Self::OAM_DMA_PHASE_BIT
         } else {
             0
@@ -298,19 +298,19 @@ impl MemoryBus {
 
     #[inline]
     fn set_oam_dma_t_phase(&mut self, phase: bool) {
-        self.dma_cycles_remaining = self.oam_dma_dots_remaining()
+        self.dma_cycles_remaining = self.oam_dma_t_cycles_remaining()
             | if phase { Self::OAM_DMA_PHASE_BIT } else { 0 };
     }
 
-    /// Advance the OAM DMA engine by one LCD dot. A byte is committed every
-    /// fourth dot, and the final byte lands on dot 640.
-    pub(crate) fn tick_oam_dma_dot(&mut self) {
-        let remaining = self.oam_dma_dots_remaining();
+    /// Advance OAM DMA by one CPU T-cycle. Four T-cycles commit one byte:
+    /// 640 LCD dots at normal speed and 320 dots at CGB double speed.
+    pub(crate) fn tick_oam_dma_t_cycle(&mut self) {
+        let remaining = self.oam_dma_t_cycles_remaining();
         if remaining == 0 {
             return;
         }
 
-        let elapsed = Self::OAM_DMA_TOTAL_DOTS - remaining;
+        let elapsed = Self::OAM_DMA_TOTAL_T_CYCLES - remaining;
         let next_elapsed = elapsed + 1;
         if next_elapsed % 4 == 0 {
             let index = usize::from(next_elapsed / 4 - 1);
@@ -318,12 +318,11 @@ impl MemoryBus {
             let value = self.read(source);
             self.oam[index] = value;
         }
-        self.set_oam_dma_dots_remaining(remaining - 1);
+        self.set_oam_dma_t_cycles_remaining(remaining - 1);
     }
 
     pub(crate) fn tick_dma_dot(&mut self) {
         self.tick_hdma_dot();
-        self.tick_oam_dma_dot();
     }
 
     /// Convert legacy save-state counters, which measured CPU T-cycles, to
@@ -350,14 +349,26 @@ impl MemoryBus {
                 & (Self::HDMA_LEGACY_STALL_BIT | Self::HDMA_CANCEL_AFTER_BLOCK_BIT));
     }
 
-    pub(crate) fn migrate_legacy_dma_counters(&mut self) {
-        let oam_remaining = self.oam_dma_dots_remaining();
-        if !self.oam_dma_t_phase()
-            && oam_remaining > Self::OAM_DMA_TOTAL_DOTS
+    pub(crate) fn migrate_legacy_dma_counters(&mut self, save_state_version: u16) {
+        let oam_remaining = self.oam_dma_t_cycles_remaining();
+        if save_state_version < 5
+            && !self.oam_dma_t_phase()
+            && oam_remaining > Self::OAM_DMA_TOTAL_T_CYCLES
             && oam_remaining <= 1280
         {
-            let elapsed_dots = (1280 - oam_remaining) / 2;
-            self.dma_cycles_remaining = Self::OAM_DMA_TOTAL_DOTS - elapsed_dots;
+            let elapsed_old_t_cycles = 1280 - oam_remaining;
+            let copied_bytes = elapsed_old_t_cycles / 8;
+            let phase_t_cycles = (elapsed_old_t_cycles % 8) / 2;
+            let elapsed_new_t_cycles = copied_bytes * 4 + phase_t_cycles;
+            self.dma_cycles_remaining = Self::OAM_DMA_TOTAL_T_CYCLES - elapsed_new_t_cycles;
+        } else if save_state_version == 5 && self.double_speed && oam_remaining != 0 {
+            let elapsed_dots = 640 - oam_remaining;
+            let copied_bytes = elapsed_dots / 4;
+            let phase_t_cycles = ((elapsed_dots % 4) * 2
+                + u16::from(self.oam_dma_t_phase())) % 4;
+            let elapsed_t_cycles = copied_bytes * 4 + phase_t_cycles;
+            self.dma_cycles_remaining = (Self::OAM_DMA_TOTAL_T_CYCLES - elapsed_t_cycles)
+                | (self.dma_cycles_remaining & Self::OAM_DMA_PHASE_BIT);
         }
 
         // Old payloads have no dot-domain marker. Their HDMA counter was
@@ -386,7 +397,7 @@ impl MemoryBus {
     /// restricted to HRAM until the transfer releases the bus.
     #[inline]
     fn oam_dma_cpu_accessible(&self,address:u16)->bool {
-        if self.oam_dma_dots_remaining()==0 || (0xFF80..=0xFFFE).contains(&address) {
+        if self.oam_dma_t_cycles_remaining()==0 || (0xFF80..=0xFFFE).contains(&address) {
             return true;
         }
         if !self.mode.has_cgb_hardware() {
@@ -428,7 +439,7 @@ impl MemoryBus {
 
     #[cfg(test)]
     pub(crate) fn dma_cycles_remaining(&self) -> u16 {
-        self.oam_dma_dots_remaining()
+        self.oam_dma_t_cycles_remaining()
     }
     pub(crate) fn is_valid(&self)->bool {
         let hdma_mid_block = self.hdma_dots_remaining() != 0 && !self.hdma_legacy_stall();
@@ -439,7 +450,7 @@ impl MemoryBus {
             None => self.vram.len() == 0x4000 && self.wram.len() == 0x8000,
         }) && self.oam.len()==0xA0&&self.hram.len()==0x7F&&self.io.len()==0x80
         &&self.bg_palette_ram.len()==64&&self.obj_palette_ram.len()==64&&self.vram_bank<=1&&(1..=7).contains(&self.wram_bank)
-        &&self.ppu_mode<=3&&self.ppu_mode==(self.io[0x41]&3)&&self.oam_dma_dots_remaining()<=640&&self.hdma_remaining_blocks<=128&&(self.hdma_cycles_remaining & Self::HDMA_DOT_DOMAIN_BIT)!=0&&self.hdma_dots_remaining()<=4096
+        &&self.ppu_mode<=3&&self.ppu_mode==(self.io[0x41]&3)&&self.oam_dma_t_cycles_remaining()<=Self::OAM_DMA_TOTAL_T_CYCLES&&self.hdma_remaining_blocks<=128&&(self.hdma_cycles_remaining & Self::HDMA_DOT_DOMAIN_BIT)!=0&&self.hdma_dots_remaining()<=4096
         &&(hdma_mid_block||self.hdma_source&0x0F==0)&&(0x8000..=0x9FFF).contains(&self.hdma_destination)&&(hdma_mid_block||self.hdma_destination&0x0F==0)
         &&self.bg_palette_index&0x40==0&&self.obj_palette_index&0x40==0
         &&self.boot_rom.as_ref().is_none_or(|rom|rom.len()==if self.mode.has_cgb_hardware(){0x900}else{0x100})
@@ -529,7 +540,7 @@ impl MemoryBus {
                 self.io[0x46] = value;
                 // The bus lock and data movement both last 640 LCD dots,
                 // independent of the CPU clock domain.
-                self.set_oam_dma_dots_remaining(Self::OAM_DMA_TOTAL_DOTS);
+                self.set_oam_dma_t_cycles_remaining(Self::OAM_DMA_TOTAL_T_CYCLES);
             },
             0xFF4D if self.speed_switch_available() => self.speed_switch_prepared = value & 1 != 0,
             0xFF4D => {},
@@ -570,7 +581,7 @@ impl MemoryBus {
     /// OAM DMA owns the OAM port while active; the PPU sees unavailable data
     /// rather than racing a DMA write on the same LCD dot.
     #[inline] pub(crate) fn ppu_read_oam(&self, index: usize) -> u8 {
-        if self.oam_dma_dots_remaining()!=0 { return 0xFF; }
+        if self.oam_dma_t_cycles_remaining()!=0 { return 0xFF; }
         self.oam.get(index).copied().unwrap_or(0xFF)
     }
     #[inline] fn hdma_status(&self)->u8 {
@@ -694,11 +705,13 @@ impl MemoryBus {
             self.set_oam_dma_t_phase(false);
             t_cycles
         };
-        let active_dots = dots.min(
-            u32::from(self.oam_dma_dots_remaining().max(self.hdma_dots_remaining())),
-        );
+        let active_t_cycles = t_cycles.min(u32::from(self.oam_dma_t_cycles_remaining()));
+        for _ in 0..active_t_cycles {
+            self.tick_oam_dma_t_cycle();
+        }
+        let active_dots = dots.min(u32::from(self.hdma_dots_remaining()));
         for _ in 0..active_dots {
-            self.tick_dma_dot();
+            self.tick_hdma_dot();
         }
         self.commit_interrupt_requests(requests);
     }
@@ -725,7 +738,7 @@ impl MemoryBus {
     #[inline] pub fn pending_interrupts(&self) -> u8 { self.interrupt_enable & self.io[0x0F] & 0x1F }
     /// CPU interrupt sampling remains deferred for the full OAM DMA transfer.
     /// This is conservative even when CGB leaves the opposite data bus available.
-    #[inline] pub(crate) fn cpu_pending_interrupts(&self)->u8 { if self.oam_dma_dots_remaining()!=0 {0}else{self.pending_interrupts()} }
+    #[inline] pub(crate) fn cpu_pending_interrupts(&self)->u8 { if self.oam_dma_t_cycles_remaining()!=0 {0}else{self.pending_interrupts()} }
     /// Interrupt acknowledge is internal to the CPU/interrupt controller and bypasses bus gating.
     #[inline] pub(crate) fn acknowledge_interrupt(&mut self,bit:u8) { if bit<5 {self.io[0x0F]&=!(1<<bit);} }
     #[inline] pub fn interrupt_flags(&self) -> u8 { self.io[0x0F] | 0xE0 }
@@ -768,7 +781,7 @@ mod tests {
         assert_eq!(bus.read(0xFF00)&1,0);
         assert_ne!(bus.interrupt_flags()&0x10,0);
     }
-    #[test] fn oam_dma_copies_one_byte_per_four_lcd_dots_and_keeps_hram_accessible() {
+    #[test] fn oam_dma_copies_one_byte_per_four_cpu_t_cycles_and_keeps_hram_accessible() {
         let mut bus=MemoryBus::new(HardwareMode::Dmg,test_cart());
         for i in 0..0xA0u16 {bus.write(0xC000+i,(i as u8)^0x5A);}
         bus.write(0xFE00,0xCC);
@@ -782,7 +795,7 @@ mod tests {
         assert_eq!(bus.cpu_read(0xFF80),0x5A);
 
         bus.tick(3);
-        assert_eq!(bus.read(0xFE00),0xCC,"first byte is not visible before dot four");
+        assert_eq!(bus.read(0xFE00),0xCC,"first byte is not visible before T-cycle four");
         bus.tick(1);
         assert_eq!(bus.read(0xFE00),0x5A);
         assert_eq!(bus.read(0xFE9F),0xDD);
@@ -871,29 +884,29 @@ mod tests {
         assert!(!bus.cpu_stalled());
         assert_eq!(bus.dma_cycles_remaining,632);
     }
-    #[test] fn oam_dma_duration_is_640_lcd_dots_even_at_cgb_double_speed() {
+    #[test] fn oam_dma_uses_cpu_clock_and_finishes_in_320_dots_at_cgb_double_speed() {
         let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cart());
         bus.write(0xFF4D,1);assert!(bus.handle_stop());assert!(bus.double_speed());
         bus.write(0xC000,0xA5);
         bus.write(0xFF46,0xC0);
         assert_eq!(bus.dma_cycles_remaining(),640);
-        bus.tick(7);
-        assert_eq!(bus.read(0xFE00),0,"the first byte needs four LCD dots / eight CPU T-cycles");
+        bus.tick(3);
+        assert_eq!(bus.read(0xFE00),0,"the first byte needs four CPU T-cycles");
         bus.tick(1);
         assert_eq!(bus.read(0xFE00),0xA5);
         assert_eq!(bus.dma_cycles_remaining(),636);
-        bus.tick(1271);assert_eq!(bus.dma_cycles_remaining(),1);
+        bus.tick(635);assert_eq!(bus.dma_cycles_remaining(),1);
         bus.tick(1);assert_eq!(bus.dma_cycles_remaining(),0);
         assert!(!bus.cpu_stalled());
     }
 
     #[test]
-    fn legacy_double_speed_dma_counter_migrates_from_t_cycles_to_lcd_dots() {
+    fn legacy_double_speed_dma_counter_migrates_to_cpu_t_cycle_cadence() {
         let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cart());
         bus.write(0xFF4D,1);
         assert!(bus.handle_stop());
         bus.dma_cycles_remaining=1272; // Eight old-domain T-cycles = four LCD dots.
-        bus.migrate_legacy_dma_counters();
+        bus.migrate_legacy_dma_counters(4);
         assert_eq!(bus.dma_cycles_remaining(),636);
     }
     #[test] fn cpu_vram_and_oam_access_follow_ppu_modes() {
@@ -1016,7 +1029,7 @@ mod tests {
         bus.hdma_cycles_remaining=64; // Legacy 32-dot HBlank block at double speed.
         bus.write(0x8010,0xA5); // The legacy implementation had already copied it.
 
-        bus.migrate_legacy_dma_counters();
+        bus.migrate_legacy_dma_counters(4);
         assert_eq!(bus.hdma_cycles_remaining(),32);
         assert!(bus.cpu_stalled());
         bus.tick(64);

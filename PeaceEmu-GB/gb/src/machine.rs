@@ -252,11 +252,12 @@ impl MachineScheduler {
             let frame_ready = ppu.tick_with_interrupts(bus, 1, &mut interrupt_requests);
             // The PPU samples the current dot before the OAM DMA write is
             // committed at its trailing edge.
-            bus.tick_oam_dma_dot();
+            bus.tick_oam_dma_t_cycle();
             bus.tick_apu(1);
             bus.cartridge_mut().advance_cycles(1);
             frame_ready
         } else {
+            bus.tick_oam_dma_t_cycle();
             false
         };
         // Same-edge policy: device-generated requests are OR-latched last.
@@ -357,7 +358,7 @@ impl core::fmt::Display for SaveStateError {
 impl std::error::Error for SaveStateError {}
 
 const SAVE_STATE_MAGIC:&[u8;8]=b"PGGBSTAT";
-const SAVE_STATE_VERSION:u16=5;
+const SAVE_STATE_VERSION:u16=6;
 const MAX_SAVE_STATE_BYTES:usize=64*1024*1024;
 /// Provenance captured by the AGB core when its BIOS requested CGB legacy mode.
 /// This records the validated request; it does not claim cycle-accurate bus switching.
@@ -851,7 +852,7 @@ impl GameBoy {
             if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
             current
         };
-        restored.bus.migrate_legacy_dma_counters();
+        restored.bus.migrate_legacy_dma_counters(version);
         if restored.mode!=self.mode{return Err(SaveStateError::WrongHardwareMode);}
         if !restored.is_valid(){return Err(SaveStateError::InvalidHeader);}
         if restored.bus.cartridge().rom_fingerprint()!=self.bus.cartridge().rom_fingerprint(){return Err(SaveStateError::WrongRom);}
