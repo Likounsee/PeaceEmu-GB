@@ -323,7 +323,6 @@ fn run(default_model:ModelSelection)->Result<(),String>{
 mod tests {
     use super::*;
     #[test]
-    #[test]
     fn eight_key_profile_uses_game_boy_host_order_unchanged() {
         assert_eq!(parse_keys("1,2,3,4,5,6,7,8"), Some([1,2,3,4,5,6,7,8]));
     }
@@ -343,6 +342,7 @@ mod tests {
         assert_eq!(parse_keys("1,2,3,4,5,6,7,8,9,10,11"), None);
     }
 
+    #[test]
     fn combined_module_defaults_gb_roms_to_gba_compatibility_but_allows_override() {
         assert_eq!(
             parse_model_selection(None, ModelSelection::GbaCompatibility).unwrap(),
