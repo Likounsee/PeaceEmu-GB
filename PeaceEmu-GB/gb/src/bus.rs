@@ -431,7 +431,7 @@ impl MemoryBus {
             None => self.vram.len() == 0x4000 && self.wram.len() == 0x8000,
         }) && self.oam.len()==0xA0&&self.hram.len()==0x7F&&self.io.len()==0x80
         &&self.bg_palette_ram.len()==64&&self.obj_palette_ram.len()==64&&self.vram_bank<=1&&(1..=7).contains(&self.wram_bank)
-        &&self.ppu_mode<=3&&self.ppu_mode==(self.io[0x41]&3)&&self.oam_dma_dots_remaining()<=640&&self.hdma_remaining_blocks<=128&&self.hdma_dots_remaining()<=4096
+        &&self.ppu_mode<=3&&self.ppu_mode==(self.io[0x41]&3)&&self.oam_dma_dots_remaining()<=640&&self.hdma_remaining_blocks<=128&&self.hdma_cycles_remaining&Self::HDMA_DOT_DOMAIN_BIT!=0&&self.hdma_dots_remaining()<=4096
         &&self.hdma_source&0x0F==0&&(0x8000..=0x9FFF).contains(&self.hdma_destination)&&self.hdma_destination&0x0F==0
         &&self.bg_palette_index&0x40==0&&self.obj_palette_index&0x40==0
         &&self.boot_rom.as_ref().is_none_or(|rom|rom.len()==if self.mode.has_cgb_hardware(){0x900}else{0x100})
@@ -926,6 +926,28 @@ mod tests {
         assert!(!bus.cpu_stalled());
         assert_eq!(bus.read(0xFF55),0xFF);
     }
+    #[test]
+    fn legacy_double_speed_hblank_dma_migrates_as_stall_only_without_recopying() {
+        let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cart());
+        bus.double_speed=true;
+        bus.hdma_source=0xC010;
+        bus.hdma_destination=0x8010;
+        bus.hdma_remaining_blocks=1;
+        bus.hdma_active=true;
+        bus.hdma_hblank=true;
+        bus.hdma_cycles_remaining=64; // Legacy 32-dot HBlank block at double speed.
+        bus.write(0x8010,0xA5); // The legacy implementation had already copied it.
+
+        bus.migrate_legacy_dma_counters();
+        assert_eq!(bus.hdma_cycles_remaining(),32);
+        assert!(bus.cpu_stalled());
+        bus.tick(64);
+        assert_eq!(bus.hdma_cycles_remaining(),0);
+        assert!(!bus.cpu_stalled());
+        assert!(bus.hdma_active,"the next HBlank block remains scheduled");
+        assert_eq!(bus.read(0x8010),0xA5,"legacy migration must not replay the completed block");
+    }
+
     #[test] fn cgb_hblank_dma_supports_128_blocks_and_cancels_after_the_active_block() {
         let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cart());
         for i in 0..0x800u16 {bus.write(0xC000+i,(i as u8).wrapping_mul(3));}
@@ -936,7 +958,7 @@ mod tests {
         bus.hblank_dma_transfer();
         bus.tick(2);
         assert_eq!(bus.read(0x8000),0);
-        assert_eq!(bus.read(0x8001),3);
+        assert_eq!(bus.read(0x8001),0,"the second byte has not reached its two-dot slot yet");
         assert!(bus.cpu_stalled());
         bus.write(0xFF55,0); // Cancel only after the current 16-byte block completes.
         assert!(bus.cpu_stalled());
