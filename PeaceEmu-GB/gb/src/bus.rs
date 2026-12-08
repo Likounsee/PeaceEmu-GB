@@ -110,7 +110,11 @@ fn fill_compatibility_palette(ram: &mut [u8]) {
 }
 
 impl MemoryBus {
-    pub fn new(mode: HardwareMode, cartridge: Cartridge) -> Self {
+    fn new_inner(
+        mode: HardwareMode,
+        cartridge: Cartridge,
+        gba_legacy_ram: Option<GbaLegacyRam>,
+    ) -> Self {
         let mut io = Box::new([0xFF; 0x80]);
         let cgb_hardware = mode.has_cgb_hardware();
         let (line, dot) = mode.post_boot_ppu_position();
@@ -143,9 +147,9 @@ impl MemoryBus {
         Self {
             mode,
             cartridge,
-            vram: Box::new([0; 0x4000]),
-            wram: Box::new([0; 0x8000]),
-            gba_legacy_ram: None,
+            vram: if gba_legacy_ram.is_some() { Vec::new().into_boxed_slice() } else { Box::new([0; 0x4000]) },
+            wram: if gba_legacy_ram.is_some() { Vec::new().into_boxed_slice() } else { Box::new([0; 0x8000]) },
+            gba_legacy_ram,
             oam: Box::new([0; 0xA0]),
             hram: Box::new([0; 0x7F]),
             io,
@@ -175,6 +179,11 @@ impl MemoryBus {
         }
     }
 
+    /// Construct a standalone GB/CGB memory bus with owned native RAM.
+    pub fn new(mode: HardwareMode, cartridge: Cartridge) -> Self {
+        Self::new_inner(mode, cartridge, None)
+    }
+
     /// Build a CGB compatibility bus over the exact RAM allocations used by the
     /// preceding GBA BIOS. This moves the buffers and never snapshots/copies them.
     pub(crate) fn new_with_gba_legacy_ram(
@@ -187,11 +196,7 @@ impl MemoryBus {
             return Err(crate::CartridgeError::GbaLegacyRamRequiresCompatibilityMode);
         }
         let legacy_ram = GbaLegacyRam::new(ewram, iwram)?;
-        let mut bus = Self::new(mode, cartridge);
-        bus.vram = Vec::new().into_boxed_slice();
-        bus.wram = Vec::new().into_boxed_slice();
-        bus.gba_legacy_ram = Some(legacy_ram);
-        Ok(bus)
+        Ok(Self::new_inner(mode, cartridge, Some(legacy_ram)))
     }
 
     #[inline]
