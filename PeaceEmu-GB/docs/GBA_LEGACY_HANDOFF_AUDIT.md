@@ -65,6 +65,30 @@ The first source pass above identified the two cores' separate software-owned me
 
 These references are sufficient to design the memory aliasing layer, but not to claim exact cycle-level switching or every retained register value. Those still require traces or trusted test ROM results.
 
+## Implementation update: zero-copy RAM ownership transfer
+
+A first executable memory-ownership increment is now implemented in the feature branch.
+
+- The GBA core exposes a one-shot \`take_legacy_ram()\` operation. It returns nothing until the BIOS request is valid, then moves the existing 256 KiB EWRAM and 32 KiB IWRAM allocations out of the stopped \`SysBus\`. The operation cannot be repeated.
+- The desktop bridge invokes this only after the ARM7 has stopped and passes the two allocations to the GB machine constructor. The already-parsed cartridge and mapper are still moved as before.
+- The GB \`MemoryBus\` stores these boxes as its physical legacy backing stores. Its ordinary 16 KiB VRAM and 32 KiB WRAM arrays are empty in this mode, so there is no duplicate CGB RAM allocation and no buffer snapshot.
+- CGB WRAM byte index \`i\` maps to EWRAM byte \`0x10000 + 2*i\`. This implements the documented low-byte-per-halfword mapping, including bank 0 at \`$C000-$CFFF\` and switchable banks 1-7 at \`$D000-$DFFF\`.
+- CGB VRAM byte index \`i\` maps to IWRAM byte \`(i % 0x2000 % 0x1000) * 4 + (i / 0x2000) * 2 + ((i % 0x2000) / 0x1000)\`. This maps the four physical byte lanes to bank 0/1 and the \`$8000/$9000\` windows.
+- CPU reads/writes, PPU VRAM reads, and CGB HDMA writes all route through the same alias helpers.
+- The backing-store state is serialized as part of the GB machine. The new optional field is appended to the serialized bus structure with a default, preserving the prior field order for existing states.
+
+### Tests added
+
+- GBA RAM extraction is rejected before the validated BIOS request and can happen only once.
+- EWRAM mapping checks the low-byte selection, bank 0, bank 1, bank 7, and writes preserving the unused high byte.
+- IWRAM mapping checks all four byte lanes, both VRAM banks, both 4 KiB windows, and PPU reads.
+- Invalid physical RAM allocation sizes are rejected.
+- GB machine save/load round-trips the aliased WRAM and VRAM values.
+
+### Current boundary
+
+This increment transfers RAM ownership; it does not yet model the cartridge switch's live availability while the ARM7 is still running, the exact IWRAM disconnect instant around DISPCNT/HALTCNT, or the GBA GPU's palette/OAM/LCD state. Those remain separate milestones. The hardware references explicitly mark the IWRAM disconnect timing as unresolved, so this code models the post-request backing-store mapping only.
+
 ## Recommended implementation sequence
 
 ### Phase 1 — typed transition contract (started in this change)
