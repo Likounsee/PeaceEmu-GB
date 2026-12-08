@@ -323,6 +323,26 @@ fn run(default_model:ModelSelection)->Result<(),String>{
 mod tests {
     use super::*;
     #[test]
+    #[test]
+    fn eight_key_profile_uses_game_boy_host_order_unchanged() {
+        assert_eq!(parse_keys("1,2,3,4,5,6,7,8"), Some([1,2,3,4,5,6,7,8]));
+    }
+
+    #[test]
+    fn shared_ten_key_profile_is_reordered_to_game_boy_button_order() {
+        assert_eq!(
+            parse_keys("10,11,12,13,14,15,16,17,18,19"),
+            Some([14,15,16,17,10,11,12,13]),
+        );
+    }
+
+    #[test]
+    fn invalid_key_profile_lengths_are_rejected() {
+        assert_eq!(parse_keys("1,2,3,4,5,6,7"), None);
+        assert_eq!(parse_keys("1,2,3,4,5,6,7,8,9"), None);
+        assert_eq!(parse_keys("1,2,3,4,5,6,7,8,9,10,11"), None);
+    }
+
     fn combined_module_defaults_gb_roms_to_gba_compatibility_but_allows_override() {
         assert_eq!(
             parse_model_selection(None, ModelSelection::GbaCompatibility).unwrap(),
@@ -379,28 +399,4 @@ fn run_entry_with_default_model(default_model:ModelSelection){
     if let Err(error)=run(default_model){eprintln!("PeaceEmu GB/GBC module: {error}");send_event(&format!("ERROR {error}"));std::process::exit(1);}
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn eight_key_profile_uses_game_boy_host_order_unchanged() {
-        assert_eq!(parse_keys("1,2,3,4,5,6,7,8"), Some([1,2,3,4,5,6,7,8]));
-    }
-
-    #[test]
-    fn shared_ten_key_profile_is_reordered_to_game_boy_button_order() {
-        // Input order: A, B, Select, Start, Right, Left, Up, Down, R, L.
-        assert_eq!(
-            parse_keys("10,11,12,13,14,15,16,17,18,19"),
-            Some([14,15,16,17,10,11,12,13]),
-        );
-    }
-
-    #[test]
-    fn invalid_key_profile_lengths_are_rejected() {
-        assert_eq!(parse_keys("1,2,3,4,5,6,7"), None);
-        assert_eq!(parse_keys("1,2,3,4,5,6,7,8,9"), None);
-        assert_eq!(parse_keys("1,2,3,4,5,6,7,8,9,10,11"), None);
-    }
-}
