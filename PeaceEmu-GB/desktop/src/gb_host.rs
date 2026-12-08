@@ -486,6 +486,27 @@ mod tests {
     }
 
     #[test]
+    fn selected_machine_rejects_gba_bios_for_non_gba_models() {
+        let rom=test_rom();
+        assert!(build_selected_machine(&rom,None,ModelSelection::Cgb,Some(&vec![0;GBA_BIOS_SIZE]))
+            .unwrap_err().contains("only valid with --model gba"));
+    }
+
+    #[test]
+    fn selected_machine_rejects_two_boot_firmware_sources() {
+        let rom=test_rom();
+        assert!(build_selected_machine(&rom,Some(&[0;256]),ModelSelection::GbaCompatibility,Some(&vec![0;GBA_BIOS_SIZE]))
+            .unwrap_err().contains("cannot be combined"));
+    }
+
+    fn test_rom()->Vec<u8>{
+        let mut rom=vec![0;0x8000];
+        rom[0x100..0x104].copy_from_slice(&[0x00,0xC3,0x00,0x01]);
+        rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
+        rom
+    }
+
+    #[test]
     fn eight_key_profile_uses_game_boy_host_order_unchanged() {
         assert_eq!(parse_keys("1,2,3,4,5,6,7,8"), Some([1,2,3,4,5,6,7,8]));
     }
