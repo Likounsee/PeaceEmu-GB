@@ -300,7 +300,7 @@ impl Sm83 {
                 || ((0x80..=0xBF).contains(&opcode) && opcode & 7 != 6)
                 || (opcode & 0xC7 == 0x04 && (opcode >> 3) & 7 != 6)
                 || (opcode & 0xC7 == 0x05 && (opcode >> 3) & 7 != 6)
-                || matches!(opcode, 0x07 | 0x0F | 0x17 | 0x1F | 0x27 | 0x2F | 0x37 | 0x3F | 0x76)
+                || matches!(opcode, 0x07 | 0x0F | 0x17 | 0x1F | 0x27 | 0x2F | 0x37 | 0x3F | 0x76 | 0xF3 | 0xFB)
             {
                 let cycles = self.exec(bus, opcode, instruction_pc)?;
                 debug_assert_eq!(cycles, 1, "single-cycle micro-op classification drifted");
