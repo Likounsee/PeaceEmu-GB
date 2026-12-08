@@ -1490,19 +1490,54 @@ mod dma_execution_tests {
         ))
     }
 
-    fn test_gba() -> GameBoyAdvance {
+    fn test_cartridge() -> Cartridge {
         let mut rom = vec![0; 0x200];
         rom[0xa0..0xac].copy_from_slice(b"DMA TEST    ");
         rom[0xac..0xb0].copy_from_slice(b"DMAT");
         rom[0xb0..0xb2].copy_from_slice(b"01");
         rom[0xb2] = 0x96;
-        let cartridge = GamepakBuilder::new()
+        GamepakBuilder::new()
             .buffer(&rom)
             .without_backup_to_file()
             .build()
-            .expect("minimal test ROM should load");
+            .expect("minimal test ROM should load")
+    }
 
-        GameBoyAdvance::new(vec![0; 0x4000].into_boxed_slice(), cartridge, NullAudio::new())
+    fn test_gba() -> GameBoyAdvance {
+        GameBoyAdvance::new(
+            vec![0; crate::GBA_BIOS_SIZE].into_boxed_slice(),
+            test_cartridge(),
+            NullAudio::new(),
+        )
+    }
+
+    #[test]
+    fn fallible_constructor_rejects_truncated_and_oversized_bios_images() {
+        for actual in [0, crate::GBA_BIOS_SIZE - 1, crate::GBA_BIOS_SIZE + 1] {
+            let error = GameBoyAdvance::try_new(
+                vec![0; actual].into_boxed_slice(),
+                test_cartridge(),
+                NullAudio::new(),
+            )
+            .err()
+            .expect("invalid BIOS size must be rejected before bus construction");
+            assert!(matches!(
+                error,
+                GBAError::InvalidBiosSize { actual: size, expected }
+                    if size == actual && expected == crate::GBA_BIOS_SIZE
+            ));
+        }
+    }
+
+    #[test]
+    fn fallible_constructor_accepts_exactly_sized_external_bios() {
+        let gba = GameBoyAdvance::try_new(
+            vec![0; crate::GBA_BIOS_SIZE].into_boxed_slice(),
+            test_cartridge(),
+            NullAudio::new(),
+        )
+        .expect("16 KiB BIOS should initialize the ARM7TDMI machine");
+        assert_eq!(gba.cpu.pc, 0);
     }
 
     #[test]
