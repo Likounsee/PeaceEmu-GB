@@ -20,6 +20,8 @@ pub enum ObjMapping {
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct DisplayControl {
     pub mode: u16,
+    /// AGB compatibility-mode request (DISPCNT bit 3).
+    pub cgb_mode: bool,
     pub display_frame_select: u16,
     pub hblank_interval_free: bool,
     pub obj_character_vram_mapping: bool,
@@ -58,6 +60,7 @@ impl GpuMemoryMappedIO for DisplayControl {
     #[inline]
     fn write(&mut self, value: u16) {
         self.mode = value & 0b111;
+        self.cgb_mode = value & (1 << 3) != 0;
         self.display_frame_select = (value >> 4) & 1;
         self.hblank_interval_free = (value >> 5) & 1 != 0;
         self.obj_character_vram_mapping = (value >> 6) & 1 != 0;
@@ -74,6 +77,7 @@ impl GpuMemoryMappedIO for DisplayControl {
     #[inline]
     fn read(&self) -> u16 {
         self.mode
+            | u16::from(self.cgb_mode) << 3
             | self.display_frame_select << 4
             | u16::from(self.hblank_interval_free) << 5
             | u16::from(self.obj_character_vram_mapping) << 6
