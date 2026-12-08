@@ -1645,13 +1645,14 @@ mod tests {
     fn instruction_step_reports_central_scheduler_dispatch_order() {
         let mut game = GameBoy::from_rom(rom(false), ModelSelection::Auto).unwrap();
         let outcome = game.step().unwrap();
-        assert_eq!(outcome.scheduler.len, 5);
+        assert_eq!(outcome.scheduler.len, 6);
         assert_eq!(outcome.scheduler.phases, [
             SchedulerPhase::CpuExecution,
             SchedulerPhase::CpuClockDevices,
             SchedulerPhase::Video,
             SchedulerPhase::Audio,
             SchedulerPhase::Cartridge,
+            SchedulerPhase::InterruptArbitration,
         ]);
         assert_eq!(outcome.clock.cpu_t_cycles, 4);
         assert_eq!(outcome.clock.cgb_dots, 4);
