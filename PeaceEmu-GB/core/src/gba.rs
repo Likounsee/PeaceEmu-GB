@@ -1123,12 +1123,18 @@ impl GameBoyAdvance {
     ///
     /// An invalid request returns the original machine unchanged. On success the
     /// ARM7 owner is consumed and cannot be resumed after its RAM has moved.
-    pub fn into_legacy_ram(mut self) -> Result<(Box<[u8]>, Box<[u8]>), Self> {
-        if self.legacy_mode_switch_request().is_none() {
+    pub fn into_legacy_ram(
+        self,
+        request: LegacyModeSwitchRequest,
+    ) -> Result<(Box<[u8]>, Box<[u8]>), Self> {
+        // The request is a capability tied to the exact stopped machine state.
+        // Reject stale snapshots if any hardware prerequisite changed after polling.
+        if self.legacy_mode_switch_request() != Some(request) {
             return Err(self);
         }
-        let ewram = self.sysbus.take_ewram();
-        let iwram = self.sysbus.take_iwram();
+        let mut machine = self;
+        let ewram = machine.sysbus.take_ewram();
+        let iwram = machine.sysbus.take_iwram();
         Ok((ewram, iwram))
     }
 
@@ -1649,7 +1655,13 @@ mod dma_execution_tests {
     #[test]
     fn legacy_ram_transfer_requires_a_valid_bios_request_and_moves_both_allocations() {
         let gba = test_gba();
-        let mut gba = match gba.into_legacy_ram() {
+        let mut gba = match gba.into_legacy_ram(LegacyModeSwitchRequest {
+            arm7_pc: 0,
+            arm7_next_pc: 0,
+            cartridge_detected: false,
+            cgb_mode_requested: false,
+            stop_keyinput: 0,
+        }) {
             Ok(_) => panic!("an unrequested transition must not transfer physical RAM"),
             Err(gba) => gba,
         };
@@ -1662,8 +1674,11 @@ mod dma_execution_tests {
         gba.sysbus.ewram[0x10000] = 0xA5;
         gba.sysbus.iwram[0x0000] = 0x5A;
 
+        let request = gba
+            .legacy_mode_switch_request()
+            .expect("BIOS handoff prerequisites must produce a typed request");
         let (ewram, iwram) = gba
-            .into_legacy_ram()
+            .into_legacy_ram(request)
             .unwrap_or_else(|_| panic!("validated BIOS handoff must consume the stopped GBA machine"));
         assert_eq!(ewram.len(), 0x40000);
         assert_eq!(iwram.len(), 0x8000);
