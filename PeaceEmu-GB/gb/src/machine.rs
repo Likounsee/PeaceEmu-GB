@@ -1914,10 +1914,14 @@ mod scheduler_arbitration_tests {
 
         // Arrange for the timer's delayed overflow reload to happen on the
         // exact T-cycle that advances the PPU from line 143 into VBlank.
+        bus.write(0xFF04, 0);
         bus.write(0xFF06, 0xA7);
         bus.write(0xFF05, 0xFF);
         bus.write(0xFF07, 0x05);
-        bus.tick(19);
+        bus.tick(16);
+        bus.tick(3);
+        assert_eq!(bus.read(0xFF05), 0);
+        assert_eq!(bus.interrupt_flags() & 0x04, 0);
         bus.write(0xFF0F, 0);
 
         assert!(MachineScheduler::advance_t_cycle(&mut bus, &mut ppu, true));
@@ -1929,10 +1933,14 @@ mod scheduler_arbitration_tests {
     fn device_interrupt_requests_win_over_same_edge_if_clear() {
         let mut bus = MemoryBus::new(HardwareMode::Dmg, test_cartridge());
         let mut ppu = Ppu::new();
+        bus.write(0xFF04, 0);
         bus.write(0xFF06, 0x42);
         bus.write(0xFF05, 0xFF);
         bus.write(0xFF07, 0x05);
-        bus.tick(19);
+        bus.tick(16);
+        bus.tick(3);
+        assert_eq!(bus.read(0xFF05), 0);
+        assert_eq!(bus.interrupt_flags() & 0x04, 0);
         bus.write(0xFF0F, 0);
         MachineScheduler::advance_t_cycle(&mut bus, &mut ppu, false);
         assert_eq!(bus.interrupt_flags() & 0x04, 0x04);
