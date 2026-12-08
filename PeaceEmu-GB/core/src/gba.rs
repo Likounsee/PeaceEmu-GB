@@ -1059,6 +1059,18 @@ impl GameBoyAdvance {
         Some(response[..len].to_vec())
     }
 
+    /// Set the physical GB/CGB cartridge detect line sampled by the GBA BIOS.
+    /// When true, WAITCNT bit 15 reads high; writes to WAITCNT cannot change it.
+    /// The desktop bridge must set this before the first BIOS instruction.
+    pub fn set_game_boy_cartridge_detected(&mut self, detected: bool) {
+        self.io_devs.gb_cart_detected = detected;
+    }
+
+    /// Current level of the physical GB/CGB cartridge detect line.
+    pub fn game_boy_cartridge_detected(&self) -> bool {
+        self.io_devs.gb_cart_detected
+    }
+
     /// Report the hardware request to hand control from the ARM7TDMI to the
     /// integrated SM83 compatibility CPU. The request is valid only when
     /// DISPCNT bit 3 was prepared while execution is still in the GBA BIOS,
@@ -1523,6 +1535,24 @@ mod dma_execution_tests {
             test_cartridge(),
             NullAudio::new(),
         )
+    }
+
+    #[test]
+    fn game_boy_cartridge_detect_is_read_only_waitcnt_bit_15() {
+        let mut gba = test_gba();
+        let waitcnt = 0x0400_0204;
+        assert_eq!(gba.sysbus.load_16(waitcnt, MemoryAccess::NonSeq) & (1 << 15), 0);
+
+        gba.set_game_boy_cartridge_detected(true);
+        assert!(gba.game_boy_cartridge_detected());
+        assert_ne!(gba.sysbus.load_16(waitcnt, MemoryAccess::NonSeq) & (1 << 15), 0);
+
+        // The detect pin is physical input, not a writable WAITCNT bit.
+        gba.sysbus.store_16(waitcnt, 0, MemoryAccess::NonSeq);
+        assert_ne!(gba.sysbus.load_16(waitcnt, MemoryAccess::NonSeq) & (1 << 15), 0);
+
+        gba.set_game_boy_cartridge_detected(false);
+        assert_eq!(gba.sysbus.load_16(waitcnt, MemoryAccess::NonSeq) & (1 << 15), 0);
     }
 
     #[test]
