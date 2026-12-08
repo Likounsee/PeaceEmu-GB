@@ -268,7 +268,7 @@ impl MemoryBus {
         index.and_then(|i|rom.get(i).copied())
     }
     /// CPU-visible read path, including OAM DMA bus ownership.
-    // The serialized counter stores remaining LCD dots. Its high bit carries
+    // The serialized counter stores remaining CPU T-cycles. Its high bit carries
     // the half-dot phase for standalone T-cycle ticking in CGB double speed.
     const OAM_DMA_PHASE_BIT: u16 = 0x8000;
     const OAM_DMA_TOTAL_T_CYCLES: u16 = 640;
@@ -321,12 +321,7 @@ impl MemoryBus {
         self.set_oam_dma_t_cycles_remaining(remaining - 1);
     }
 
-    pub(crate) fn tick_dma_dot(&mut self) {
-        self.tick_hdma_dot();
-    }
-
-    /// Convert legacy save-state counters, which measured CPU T-cycles, to
-    /// the current LCD-dot counter without changing the serialized layout.
+    /// Migrate legacy OAM/HDMA counters while retaining the serialized layout.
     fn hdma_dots_remaining(&self) -> u16 {
         self.hdma_cycles_remaining & Self::HDMA_TRANSFER_MASK
     }
@@ -909,6 +904,28 @@ mod tests {
         bus.migrate_legacy_dma_counters(4);
         assert_eq!(bus.dma_cycles_remaining(),636);
     }
+    #[test]
+    fn version_five_double_speed_oam_dma_migrates_without_replaying_a_byte() {
+        let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cart());
+        bus.write(0xFF4D,1);
+        assert!(bus.handle_stop());
+        bus.write(0xC000,0x5A);
+        bus.write(0xC001,0xA5);
+        bus.write(0xFF46,0xC0);
+        // v5 had completed four LCD dots and copied byte zero. Its counter
+        // therefore records 636 remaining dots, not T-cycles.
+        bus.oam[0]=0x5A;
+        bus.dma_cycles_remaining=636;
+        bus.migrate_legacy_dma_counters(5);
+        assert_eq!(bus.dma_cycles_remaining(),636);
+        assert_eq!(bus.read(0xFE00),0x5A);
+        bus.tick(3);
+        assert_eq!(bus.read(0xFE01),0);
+        bus.tick(1);
+        assert_eq!(bus.read(0xFE01),0xA5);
+        assert_eq!(bus.dma_cycles_remaining(),632);
+    }
+
     #[test] fn cpu_vram_and_oam_access_follow_ppu_modes() {
         let mut bus=MemoryBus::new(HardwareMode::Dmg,test_cart());
         bus.write(0xFF40,0x80);

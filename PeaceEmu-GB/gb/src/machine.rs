@@ -2078,6 +2078,32 @@ mod scheduler_arbitration_tests {
     }
 
     #[test]
+    fn live_scheduler_completes_oam_dma_in_320_dots_at_cgb_double_speed() {
+        let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cartridge());
+        bus.write(0xFF4D,1);
+        assert!(bus.handle_stop());
+        for index in 0..0xA0u16 {
+            bus.write(0xC000+index,(index as u8)^0x3C);
+        }
+        bus.write(0xFE9F,0xEE);
+        bus.write(0xFF46,0xC0);
+        let mut ppu=Ppu::new();
+
+        for cycle in 0..639u32 {
+            let advance_dot=cycle&1!=0;
+            MachineScheduler::advance_t_cycle(&mut bus,&mut ppu,advance_dot);
+        }
+        assert_eq!(bus.dma_cycles_remaining(),1);
+        assert_eq!(bus.read(0xFE9E),0x9E^0x3C);
+        assert_eq!(bus.read(0xFE9F),0xEE);
+
+        // T-cycle 640 is the 320th LCD dot in double speed.
+        MachineScheduler::advance_t_cycle(&mut bus,&mut ppu,true);
+        assert_eq!(bus.dma_cycles_remaining(),0);
+        assert_eq!(bus.read(0xFE9F),0x9F^0x3C);
+    }
+
+    #[test]
     fn gdma_commits_its_final_vram_byte_before_same_dot_ppu_hblank_sampling() {
         let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cartridge());
         let mut ppu=Ppu::new();
