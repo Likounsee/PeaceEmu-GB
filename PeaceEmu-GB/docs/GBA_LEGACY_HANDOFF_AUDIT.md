@@ -186,7 +186,7 @@ This audit is a source-level architecture review. It does not claim cycle-accura
 
 ## Instruction-boundary and machine-cycle device scheduling
 
-- The SM83 runs against a `LiveClockBus` connected to the same `MemoryBus` and PPU. Every requested CPU T-cycle advances timer/serial/DMA immediately; each corresponding LCD dot advances PPU (including HBlank DMA), APU and cartridge/RTC.
+- The SM83 runs against a `LiveClockBus` connected to the same `MemoryBus` and PPU. Every requested CPU T-cycle advances timer/serial immediately; OAM DMA advances on LCD dots, and each corresponding LCD dot advances PPU (including HBlank DMA), APU and cartridge/RTC.
 - Production execution no longer defers device clocks until the CPU micro-operation returns. `MachineScheduler::advance_t_cycle` is called while the CPU cycle is in progress; the bulk `advance_devices` helper remains for focused scheduler tests.
 - `StepOutcome.scheduler` exposes a fixed-size, allocation-free phase trace (`CpuExecution`, `CpuClockDevices`, `Video`, `Audio`, `Cartridge`, `InterruptArbitration`). Device requests are committed only after all participating devices have advanced for the edge.
 - The public `GameBoy::step` API still returns one completed instruction, but internally drains resumable CPU micro-operations. Each memory access advances to the T3 bus sample, executes against the live bus state, then completes the remaining T-cycles; DMA stalls retain the in-flight cursor.
@@ -214,7 +214,7 @@ This audit is a source-level architecture review. It does not claim cycle-accura
 
 The machine scheduler now advances CPU-clocked peripherals one T-cycle at a time instead of passing the complete machine-cycle delta to the timer/serial/DMA path in one batch.
 
-- Timer, serial and OAM/HDMA clock accounting is advanced one CPU T-cycle at a time.
+- Timer and serial clock accounting is advanced one CPU T-cycle at a time. OAM DMA is dot-clocked: its 160-byte transfer commits one byte every four LCD dots and releases the external bus after 640 dots, independent of normal/double CPU speed.
 - The scheduler interleaves each CGB LCD dot at its corresponding point in that T-cycle sequence: one dot per T-cycle at normal speed and one dot per two T-cycles at CGB double speed.
 - PPU mode transitions and HBlank DMA are therefore processed during the machine-cycle dispatch, before the next CPU micro-operation can access the bus.
 - APU and cartridge/RTC clocks advance alongside each LCD dot, preserving their CGB master-dot clock domain.
@@ -226,10 +226,10 @@ The machine scheduler now advances CPU-clocked peripherals one T-cycle at a time
 The production SM83 path now uses `LiveClockBus` rather than a deferred bus adapter.
 
 - Every memory read/write first advances T1 and T2, samples the CPU-visible bus in T3, then advances the remaining T3/T4 clock edges when the microcode completes its four-T-cycle request.
-- Timer, serial and DMA advance during those individual T-cycle edges. PPU, APU and cartridge/RTC advance on each associated LCD dot (one dot per T-cycle normally, one dot per two T-cycles in CGB double speed).
+- Timer and serial advance during individual T-cycle edges. OAM DMA transfers one byte every four associated LCD dots; PPU, APU and cartridge/RTC advance on each dot (one dot per T-cycle normally, one dot per two T-cycles in CGB double speed).
 - A PPU mode transition is visible to the next bus sample; a VRAM access sampled immediately before the mode-3 edge remains valid, while accesses sampled after that edge are blocked.
-- Writes that start OAM DMA are applied at their T3 sample. The two remaining T-cycles in that machine cycle already count toward DMA duration.
+- Writes that start OAM DMA are applied at their T3 sample. The remaining T-cycles in that machine cycle immediately advance the dot-clocked transfer; at normal speed the first byte is committed after four total dots.
 - `CpuBusTrace::timed_iter` reports instruction-relative T-cycle sample offsets. Tests assert T3 offsets for opcode/immediate/data reads and writes.
 - STOP's opcode and padding are fetched in the same machine cycle. The cycle finishes at the old speed before DIV reset/speed-switch handling; ordinary STOP then freezes subsequent device clocks.
 
-The model is now T-cycle aware for device progression, T3 bus sampling, and same-edge interrupt arbitration. At each edge, timer/serial and PPU sources contribute to a shared IF request mask; requests are committed once after the device phase, so requests are deterministic and cannot overwrite one another. Address setup, data hold, exact bus/DMA ownership transitions and sub-T-cycle arbitration remain simplified. The actual AGB-to-SM83 CPU/bus/PPU ownership transfer and internal CGB system-ROM phase remain unfinished.
+The model is now T-cycle aware for device progression, T3 bus sampling, same-edge interrupt arbitration, and progressive OAM DMA. OAM DMA no longer fills all 160 OAM bytes immediately when FF46 is written: it commits one byte every four LCD dots and completes after 640 dots at both normal and double CPU speed. Its serialized remaining-dot count is retained without changing the save-state payload layout; legacy double-speed counters are normalized during load. Timer/serial and PPU interrupt requests are still OR-committed once after the device phase. Exact electrical bus contention, HDMA byte cadence, address setup/data hold, and sub-T-cycle arbitration remain simplified. The actual AGB-to-SM83 CPU/bus/PPU ownership transfer and internal CGB system-ROM phase remain unfinished.

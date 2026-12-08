@@ -718,6 +718,16 @@ mod tests {
         bus.tick(1);assert_eq!(bus.dma_cycles_remaining(),0);
         assert!(!bus.cpu_stalled());
     }
+
+    #[test]
+    fn legacy_double_speed_dma_counter_migrates_from_t_cycles_to_lcd_dots() {
+        let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cart());
+        bus.write(0xFF4D,1);
+        assert!(bus.handle_stop());
+        bus.dma_cycles_remaining=1272; // Eight old-domain T-cycles = four LCD dots.
+        bus.migrate_legacy_oam_dma_counter();
+        assert_eq!(bus.dma_cycles_remaining(),636);
+    }
     #[test] fn cpu_vram_and_oam_access_follow_ppu_modes() {
         let mut bus=MemoryBus::new(HardwareMode::Dmg,test_cart());
         bus.write(0xFF40,0x80);

@@ -976,6 +976,32 @@ mod tests {
     }
 
     #[test]
+    fn oam_dma_progress_survives_machine_save_state_round_trip() {
+        let mut game = GameBoy::from_rom(rom(false), ModelSelection::Auto).unwrap();
+        for index in 0..0xA0u16 {
+            game.bus_mut().write(0xC000 + index, (index as u8) ^ 0xA5);
+        }
+        game.bus_mut().write(0xFE00, 0xCC);
+        game.bus_mut().write(0xFE9F, 0xDD);
+        game.bus_mut().write(0xFF46, 0xC0);
+        game.bus_mut().tick(12);
+        assert_eq!(game.bus().dma_cycles_remaining(), 628);
+        assert_eq!(game.bus().read(0xFE00), 0xA5);
+        assert_eq!(game.bus().read(0xFE9F), 0xDD);
+
+        let state = game.save_state().unwrap();
+        let mut restored = GameBoy::from_rom(rom(false), ModelSelection::Auto).unwrap();
+        restored.load_state(&state).unwrap();
+        assert_eq!(restored.bus().dma_cycles_remaining(), 628);
+        assert_eq!(restored.bus().read(0xFE00), 0xA5);
+        assert_eq!(restored.bus().read(0xFE9F), 0xDD);
+
+        restored.bus_mut().tick(628);
+        assert_eq!(restored.bus().dma_cycles_remaining(), 0);
+        assert_eq!(restored.bus().read(0xFE9F), 0x9F ^ 0xA5);
+    }
+
+    #[test]
     fn gba_legacy_physical_ram_aliases_survive_machine_save_state_round_trip() {
         let ewram = {
             let mut ram = vec![0xEE; 0x40000].into_boxed_slice();
