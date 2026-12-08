@@ -507,6 +507,17 @@ mod tests {
         assert_eq!(game.bus().read(0x4000),2,"MBC1 bank selection must survive the ownership transfer");
     }
 
+    /// BIOS sequence that requests CGB legacy mode without checking WAITCNT.
+    /// The GBA core must still reject the handoff when no GB cartridge is present.
+    fn synthetic_bios_that_requests_legacy_mode_without_detect_check() -> Vec<u8> {
+        let mut bios = synthetic_bios_that_checks_gb_cartridge_detect();
+        for index in 0..4 {
+            let offset = index * 4;
+            bios[offset..offset + 4].copy_from_slice(&0xE1A0_0000u32.to_le_bytes()); // NOP
+        }
+        bios
+    }
+
     #[test]
     fn gba_bios_cannot_request_legacy_handoff_without_cartridge_detect() {
         let bios = synthetic_bios_that_checks_gb_cartridge_detect();
@@ -540,6 +551,26 @@ mod tests {
         // Raising the physical detect input must let the running BIOS proceed.
         gba.set_game_boy_cartridge_detected(true);
         gba.frame();
+        assert!(gba.is_legacy_mode_switch_pending());
+    }
+
+    #[test]
+    fn gba_core_rejects_unchecked_legacy_handoff_without_cartridge_detect() {
+        let bios = synthetic_bios_that_requests_legacy_mode_without_detect_check();
+        let gba_gamepak = build_gba_bootstrap_cartridge().unwrap();
+        let mut gba = GameBoyAdvance::try_new(
+            bios.into_boxed_slice(),
+            gba_gamepak,
+            NullAudio::new(),
+        )
+        .expect("synthetic BIOS should initialize");
+
+        gba.frame();
+        assert!(!gba.game_boy_cartridge_detected());
+        assert!(!gba.is_legacy_mode_switch_pending());
+
+        // The same request becomes valid once the physical detect input is high.
+        gba.set_game_boy_cartridge_detected(true);
         assert!(gba.is_legacy_mode_switch_pending());
     }
 
