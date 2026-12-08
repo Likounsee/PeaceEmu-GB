@@ -1,6 +1,6 @@
 # Game Boy family core — implementation plan
 
-The `PeaceEmu-GB/gb` crate is the shared machine family for DMG, CGB, CGB monochrome compatibility and GBA legacy compatibility profiles. It is intentionally separate from the ARM7TDMI GBA core: GBA backwards compatibility switches to GB-family CPU/devices and cannot be implemented by running GB ROMs as ARM code.
+The `PeaceEmu-GB/gb` crate is the shared machine family for five selectable hardware profiles: native DMG, native CGB, CGB monochrome compatibility, GBA legacy DMG compatibility and GBA legacy CGB compatibility. The desktop host exposes `--model cgb-compat` for explicit monochrome compatibility; automatic selection remains header-driven. It is intentionally separate from the ARM7TDMI GBA core: GBA backwards compatibility switches to GB-family CPU/devices and cannot be implemented by running GB ROMs as ARM code.
 
 ## Implemented foundation
 
