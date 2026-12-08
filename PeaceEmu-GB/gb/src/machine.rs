@@ -28,8 +28,28 @@ impl core::fmt::Display for SaveStateError {
 impl std::error::Error for SaveStateError {}
 
 const SAVE_STATE_MAGIC:&[u8;8]=b"PGGBSTAT";
-const SAVE_STATE_VERSION:u16=1;
+const SAVE_STATE_VERSION:u16=2;
 const MAX_SAVE_STATE_BYTES:usize=64*1024*1024;
+/// Provenance captured by the AGB core when its BIOS requested CGB legacy mode.
+/// This records the validated request; it does not claim cycle-accurate bus switching.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GbaLegacyHandoffMetadata {
+    pub arm7_pc: u32,
+    pub arm7_next_pc: u32,
+    pub cartridge_detected: bool,
+    pub cgb_mode_requested: bool,
+    pub stop_keyinput: u16,
+}
+
+/// Version-one payload layout retained for backwards-compatible save-state loading.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GameBoySaveStateV1 {
+    mode: HardwareMode,
+    cpu: Sm83,
+    bus: MemoryBus,
+    ppu: Ppu,
+}
+
 
 /// One shared machine implementation for original DMG and CGB hardware.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,6 +58,8 @@ pub struct GameBoy {
     cpu:Sm83,
     bus:MemoryBus,
     ppu:Ppu,
+    #[serde(default)]
+    gba_legacy_handoff: Option<GbaLegacyHandoffMetadata>,
 }
 impl GameBoy {
     pub fn from_rom(rom:Vec<u8>,selection:ModelSelection)->Result<Self,CartridgeError> {
@@ -75,6 +97,41 @@ impl GameBoy {
     )->Result<Self,CartridgeError> {
         Self::from_cartridge_inner(cartridge,selection,Some((ewram,iwram)))
     }
+    /// Attach transferred GBA RAM and retain the validated BIOS request provenance.
+    pub fn from_cartridge_with_gba_legacy_handoff(
+        cartridge: Cartridge,
+        selection: ModelSelection,
+        ewram: Box<[u8]>,
+        iwram: Box<[u8]>,
+        metadata: GbaLegacyHandoffMetadata,
+    ) -> Result<Self, CartridgeError> {
+        let mut machine = Self::from_cartridge_with_gba_legacy_ram(cartridge, selection, ewram, iwram)?;
+        machine.gba_legacy_handoff = Some(metadata);
+        if !machine.is_valid() {
+            return Err(CartridgeError::GbaLegacyRamRequiresCompatibilityMode);
+        }
+        Ok(machine)
+    }
+
+    /// Same handoff constructor, with an explicit CGB boot image for testing/debugging.
+    pub fn from_cartridge_with_gba_legacy_handoff_and_boot_rom(
+        cartridge: Cartridge,
+        selection: ModelSelection,
+        ewram: Box<[u8]>,
+        iwram: Box<[u8]>,
+        metadata: GbaLegacyHandoffMetadata,
+        boot_rom: Vec<u8>,
+    ) -> Result<Self, CartridgeError> {
+        let mut machine = Self::from_cartridge_with_gba_legacy_handoff(
+            cartridge, selection, ewram, iwram, metadata,
+        )?;
+        machine.start_boot_rom(boot_rom)?;
+        if !machine.is_valid() {
+            return Err(CartridgeError::GbaLegacyRamRequiresCompatibilityMode);
+        }
+        Ok(machine)
+    }
+
     /// Same as the legacy RAM constructor, but starts a caller-supplied CGB boot image.
     pub fn from_cartridge_with_gba_legacy_ram_and_boot_rom(
         cartridge:Cartridge,
@@ -113,10 +170,12 @@ impl GameBoy {
             None=>MemoryBus::new(mode,cartridge),
         };
         let ppu=Ppu::post_boot(mode,&mut bus);
-        Ok(Self { mode,cpu:Sm83::new_for_mode(mode),bus,ppu })
+        Ok(Self { mode,cpu:Sm83::new_for_mode(mode),bus,ppu,gba_legacy_handoff:None })
     }
     #[inline] pub fn mode(&self)->HardwareMode {self.mode}
     #[inline] pub fn is_gba_compatibility(&self)->bool {self.mode.is_gba_compatibility()}
+    /// BIOS request provenance, present only for the explicit GBA handoff path.
+    #[inline] pub fn gba_legacy_handoff(&self)->Option<GbaLegacyHandoffMetadata> {self.gba_legacy_handoff}
     /// Logical host surface size for the selected console display.
     /// The framebuffer itself remains 160×144; GBA legacy mode centers it
     /// using GBA_LEGACY_VIEWPORT_X/Y inside the returned 240×160 surface.
@@ -195,7 +254,14 @@ impl GameBoy {
     }
     fn is_valid(&self)->bool{
         let visible_ly=if self.ppu.line()==153&&self.ppu.dot()>=4{0}else{self.ppu.line()};
+        let handoff_valid=self.gba_legacy_handoff.is_none_or(|handoff|
+            self.mode.is_gba_compatibility()
+                &&handoff.cartridge_detected
+                &&handoff.cgb_mode_requested
+                &&handoff.arm7_pc>=8
+                &&handoff.arm7_next_pc<0x4000);
         self.bus.mode()==self.mode&&self.bus.is_valid()&&self.ppu.is_valid()&&self.cpu.is_valid()
+            &&handoff_valid
             &&self.bus.read(0xFF44)==visible_ly&&self.bus.read(0xFF41)&3==self.ppu.mode() as u8
             &&self.ppu.lcd_enabled()==(self.bus.read(0xFF40)&0x80!=0)
     }
@@ -217,14 +283,24 @@ impl GameBoy {
     pub fn load_state(&mut self,data:&[u8])->Result<(),SaveStateError> {
         if data.len()<18||&data[..8]!=SAVE_STATE_MAGIC{return Err(SaveStateError::InvalidHeader);}
         let version=u16::from_le_bytes([data[8],data[9]]);
-        if version!=SAVE_STATE_VERSION{return Err(SaveStateError::UnsupportedVersion(version));}
+        if version!=1&&version!=SAVE_STATE_VERSION{return Err(SaveStateError::UnsupportedVersion(version));}
         let payload_len_u64=u64::from_le_bytes(data[10..18].try_into().map_err(|_|SaveStateError::InvalidHeader)?);
         if payload_len_u64>MAX_SAVE_STATE_BYTES as u64{return Err(SaveStateError::TooLarge);}
         let payload_len=payload_len_u64 as usize;
         if data.len()!=18+payload_len{return Err(SaveStateError::InvalidHeader);}
-        let (restored,consumed)=bincode::serde::decode_from_slice::<Self,_>(&data[18..],bincode::config::standard().with_limit::<67108864>())
-            .map_err(|error|SaveStateError::Codec(error.to_string()))?;
-        if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
+        let restored=if version==1 {
+            let (old,consumed)=bincode::serde::decode_from_slice::<GameBoySaveStateV1,_>(
+                &data[18..],bincode::config::standard().with_limit::<67108864>(),
+            ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
+            if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
+            Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu, gba_legacy_handoff:None }
+        } else {
+            let (current,consumed)=bincode::serde::decode_from_slice::<Self,_>(
+                &data[18..],bincode::config::standard().with_limit::<67108864>(),
+            ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
+            if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
+            current
+        };
         if restored.mode!=self.mode{return Err(SaveStateError::WrongHardwareMode);}
         if !restored.is_valid(){return Err(SaveStateError::InvalidHeader);}
         if restored.bus.cartridge().rom_fingerprint()!=self.bus.cartridge().rom_fingerprint(){return Err(SaveStateError::WrongRom);}
