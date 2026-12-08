@@ -223,10 +223,14 @@ impl Sm83 {
 
     /// Advance one resumable SM83 micro-operation.
     ///
-    /// The initial vertical slice handles register-only one-cycle operations,
-    /// LD r,d8, LD A,(HL), LD (HL),A, and JP a16 as separate machine cycles.
-    /// Other instructions are explicitly reported as atomic fallbacks until
-    /// their bus sequencing has been migrated.
+    /// Migrated instruction families expose one resumable machine cycle per call:
+    /// register operations, immediate/register and indirect loads/stores, ALU
+    /// operations on (HL), INC/DEC (HL), 16-bit pair loads, absolute and relative
+    /// jumps, CALL/RET/RETI, PUSH/POP, RST, and absolute accumulator transfers.
+    /// Interrupt entry, CB-prefixed instructions, STOP/HALT edge handling and
+    /// the remaining unmigrated opcodes still use the explicitly reported
+    /// atomic fallback path. This API models machine-cycle boundaries, not
+    /// individual T-cycle bus phases.
     pub fn step_micro_op<B: CpuBus>(
         &mut self,
         bus: &mut B,
