@@ -13,7 +13,7 @@ The `PeaceEmu-GB/gb` crate is the shared machine family for five selectable hard
 - SM83 decoder for all 256 base opcodes and all 256 CB-prefixed opcodes; illegal opcodes are reported, with register/ALU/stack/interrupt/EI-delay/HALT-bug/STOP behavior and machine-cycle accounting.
 - DIV/TIMA/TMA/TAC timer with falling-edge clocking, overflow reload delay and timer interrupt.
 - Scanline PPU foundation: 456 dots/line, 154 lines/frame, mode/STAT/LY/LYC including the line-153 readback quirk, VBlank interrupt, tile backgrounds, window, 8×8/8×16 sprites, DMG palettes, CGB RGB555 palettes and BG/OBJ priority handling. LCDC bit-0 behavior now distinguishes monochrome/compatibility profiles (BG and window disabled) from native CGB/GBA-CGB priority semantics.
-- OAM DMA copy and 640 LCD-dot transfer window; CPU accesses outside HRAM are blocked while HRAM execution continues, interrupt service is deferred until the DMA bus is released, and CPU VRAM/OAM restrictions follow PPU modes.
+- OAM DMA copies one byte every four LCD dots over 640 dots. DMG remains HRAM-only; CGB permits CPU access to the opposite cartridge/WRAM bus for ROM/SRAM-vs-WRAM source pages. VRAM-source combinations remain conservative, interrupt service is deferred until an accessible CPU boundary, and PPU VRAM/OAM restrictions remain mode-aware.
 - CGB GDMA and HBlank DMA block transfers (1–128 blocks), source/destination register progression, cancellation and CPU stall timing.
 - DMG/CGB boot ROM overlay mapping, FF50 one-way unmapping and a user-supplied boot ROM startup path.
 - Four-channel APU foundation (square 1 + sweep, square 2, wave, noise), frame sequencer, register/DAC/length/envelope handling, fixed-capacity 44.1 kHz stereo sample queue.
