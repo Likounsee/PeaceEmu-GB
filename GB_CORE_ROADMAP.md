@@ -5,7 +5,7 @@ The `PeaceEmu-GB/gb` crate is the shared machine family for five selectable hard
 ## Implemented foundation
 
 - Cartridge header parsing, CGB capability detection and DMG/CGB/CGB-compatibility/GBA-legacy selection; CGB-only ROMs are rejected on forced DMG hardware. GBA legacy mode chooses DMG-compatible or CGB-capable behavior from the ROM header, disables native CGB KEY1 speed switching, and exposes the 240×160 display viewport with the 160×144 GB picture centered.
-- GBA legacy DMG and CGB profiles initialize the SM83 with the AGB-specific post-BIOS register signatures, rather than incorrectly reusing native CGB register defaults. The profile models the state visible at cartridge entry; it does not yet execute the 16 KiB GBA BIOS startup sequence.
+- Skip-BIOS startup now seeds model-specific SM83 register signatures, DIV phase, JOYP state, STAT/LY, sprite-palette defaults and measured LCD handoff position for all five profiles. CGB monochrome compatibility uses CGB CPU signatures with DMG-compatible DE/HL values. The actual DMG/CGB boot ROM can also be supplied externally; its CGB palette registers and full CGB PPU features remain available only while the boot ROM is mapped, then lock at FF50 while the PPU retains the loaded compatibility palettes.
 - ROM-only, MBC1, MBC2, MBC3 and MBC5 banking, including MBC5 rumble bank semantics.
 - Cartridge RAM banking, MBC2 512 × 4-bit RAM, battery metadata and versioned persistent-data import/export; version-2 battery images are bound to the exact ROM fingerprint (legacy version-1 images remain readable).
 - MBC3 RTC advances in O(1) from master-clock cycles (including very large cycle batches), supports halt/day overflow/carry, and persists with battery data.
