@@ -1643,6 +1643,30 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn legacy_ram_transfer_requires_a_valid_bios_request_and_moves_both_allocations() {
+        let mut gba = test_gba();
+        assert!(gba.take_legacy_ram().is_none());
+
+        gba.set_game_boy_cartridge_detected(true);
+        gba.cpu.pc = 0x100;
+        gba.sysbus.store_16(0x0400_0000, 1 << 3, MemoryAccess::NonSeq);
+        gba.sysbus.store_8(0x0400_0301, 0x80, MemoryAccess::NonSeq);
+        gba.sysbus.ewram[0x10000] = 0xA5;
+        gba.sysbus.iwram[0x0000] = 0x5A;
+
+        let (ewram, iwram) = gba
+            .take_legacy_ram()
+            .expect("validated BIOS handoff must transfer physical RAM");
+        assert_eq!(ewram.len(), 0x40000);
+        assert_eq!(iwram.len(), 0x8000);
+        assert_eq!(ewram[0x10000], 0xA5);
+        assert_eq!(iwram[0], 0x5A);
+        assert_eq!(gba.sysbus.ewram[0x10000], 0);
+        assert_eq!(gba.sysbus.iwram[0], 0);
+        assert!(gba.take_legacy_ram().is_some(), "request remains observable after move");
+    }
+
+    #[test]
     fn fallible_constructor_rejects_truncated_and_oversized_bios_images() {
         for actual in [0, crate::GBA_BIOS_SIZE - 1, crate::GBA_BIOS_SIZE + 1] {
             let error = GameBoyAdvance::try_new(
