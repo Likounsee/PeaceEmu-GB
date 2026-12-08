@@ -1677,6 +1677,7 @@ mod dma_execution_tests {
         assert!(request.cartridge_detected);
         assert!(request.cgb_mode_requested);
         assert_eq!(request.stop_keyinput, gba.get_key_state().to_owned());
+        assert_eq!(request.gba_master_cycles_at_handoff, gba.scheduler.timestamp() as u64, "request must capture the frozen scheduler epoch");
 
         gba.cpu.pc = 0x0800_0000;
         assert!(!gba.is_legacy_mode_switch_pending(), "cartridge code cannot request the BIOS-only switch");
