@@ -418,10 +418,24 @@ mod tests {
         ).unwrap();
 
         assert_eq!(game.gba_legacy_handoff(), Some(metadata));
+        assert_eq!(game.gba_master_cycles(), Some(metadata.gba_master_cycles_at_handoff));
+        assert_eq!(game.gba_legacy_elapsed_dots(), 0);
+
+        // CGB execution advances the AGB-domain clock by four master cycles
+        // per PPU dot, independently of host frame pacing.
+        let _ = game.run_for_master_dots(64).unwrap();
+        let elapsed = game.gba_legacy_elapsed_dots();
+        assert!(elapsed >= 64);
+        assert_eq!(game.gba_master_cycles(), Some(metadata.gba_master_cycles_at_handoff + elapsed * 4));
+
         let state = game.save_state().unwrap();
         game.bus_mut().write(0xC000, 0x11);
+        let _ = game.run_for_master_dots(32).unwrap();
+        assert!(game.gba_legacy_elapsed_dots() > elapsed);
         game.load_state(&state).unwrap();
         assert_eq!(game.gba_legacy_handoff(), Some(metadata));
+        assert_eq!(game.gba_legacy_elapsed_dots(), elapsed);
+        assert_eq!(game.gba_master_cycles(), Some(metadata.gba_master_cycles_at_handoff + elapsed * 4));
         assert_eq!(game.bus().read(0xC000), 0x42);
         assert_eq!(game.bus().read(0x8000), 0xA5);
     }
@@ -574,8 +588,8 @@ mod tests {
         let mut other=GameBoy::from_rom(other_rom,ModelSelection::Auto).unwrap();
         assert_eq!(other.load_state(&state),Err(SaveStateError::WrongRom));
         assert_eq!(source.load_state(&state[..state.len()-1]),Err(SaveStateError::InvalidHeader));
-        let mut bad=state.clone();bad[8]=3;
-        assert_eq!(source.load_state(&bad),Err(SaveStateError::UnsupportedVersion(3)));
+        let mut bad=state.clone();bad[8]=4;
+        assert_eq!(source.load_state(&bad),Err(SaveStateError::UnsupportedVersion(4)));
     }
 
     #[test]
