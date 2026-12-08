@@ -70,7 +70,7 @@ These references are sufficient to design the memory aliasing layer, but not to 
 A first executable memory-ownership increment is now implemented in the feature branch.
 
 - The GBA core exposes a one-shot \`take_legacy_ram()\` operation. It returns nothing until the BIOS request is valid, then moves the existing 256 KiB EWRAM and 32 KiB IWRAM allocations out of the stopped \`SysBus\`. The operation cannot be repeated.
-- The desktop bridge invokes this only after the ARM7 has stopped and passes the two allocations to the GB machine constructor. The already-parsed cartridge and mapper are still moved as before.
+- The desktop bridge invokes this only after the ARM7 has stopped and passes the two allocations to the GB machine constructor. `SysBus` uses `mem::take`, leaving empty boxed slices behind rather than allocating and zeroing replacement buffers. The already-parsed cartridge and mapper are still moved as before.
 - The GB \`MemoryBus\` stores these boxes as its physical legacy backing stores. Its ordinary 16 KiB VRAM and 32 KiB WRAM arrays are empty in this mode, so there is no duplicate CGB RAM allocation and no buffer snapshot.
 - CGB WRAM byte index \`i\` maps to EWRAM byte \`0x10000 + 2*i\`. This implements the documented low-byte-per-halfword mapping, including bank 0 at \`$C000-$CFFF\` and switchable banks 1-7 at \`$D000-$DFFF\`.
 - CGB VRAM byte index \`i\` maps to IWRAM byte \`(i % 0x2000 % 0x1000) * 4 + (i / 0x2000) * 2 + ((i % 0x2000) / 0x1000)\`. This maps the four physical byte lanes to bank 0/1 and the \`$8000/$9000\` windows.
@@ -79,7 +79,7 @@ A first executable memory-ownership increment is now implemented in the feature 
 
 ### Tests added
 
-- GBA RAM extraction is rejected before the validated BIOS request and can happen only once.
+- GBA RAM extraction is rejected before the validated BIOS request; successful extraction consumes the GBA machine, making a second extraction or accidental resume impossible through that owner.
 - EWRAM mapping checks the low-byte selection, bank 0, bank 1, bank 7, and writes preserving the unused high byte.
 - IWRAM mapping checks all four byte lanes, both VRAM banks, both 4 KiB windows, and PPU reads.
 - Invalid physical RAM allocation sizes are rejected.
