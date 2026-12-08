@@ -199,6 +199,7 @@ impl GameBoy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PpuMode;
     fn rom(cgb:bool)->Vec<u8> {
         let mut bytes=vec![0;0x8000];
         bytes[0x143]=if cgb{0x80}else{0};
