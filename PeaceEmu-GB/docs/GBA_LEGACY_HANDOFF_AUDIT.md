@@ -69,7 +69,7 @@ These references are sufficient to design the memory aliasing layer, but not to 
 
 A first executable memory-ownership increment is now implemented in the feature branch.
 
-- The GBA core exposes a one-shot \`take_legacy_ram()\` operation. It returns nothing until the BIOS request is valid, then moves the existing 256 KiB EWRAM and 32 KiB IWRAM allocations out of the stopped \`SysBus\`. The operation cannot be repeated.
+- The GBA core exposes a one-shot \`into_legacy_ram(self)\` operation. It returns nothing until the BIOS request is valid, then moves the existing 256 KiB EWRAM and 32 KiB IWRAM allocations out of the stopped \`SysBus\`. The operation cannot be repeated.
 - The desktop bridge invokes this only after the ARM7 has stopped and passes the two allocations to the GB machine constructor. `SysBus` uses `mem::take`, leaving empty boxed slices behind rather than allocating and zeroing replacement buffers. The already-parsed cartridge and mapper are still moved as before.
 - The GB \`MemoryBus\` stores these boxes as its physical legacy backing stores. Its ordinary 16 KiB VRAM and 32 KiB WRAM arrays are empty in this mode, so there is no duplicate CGB RAM allocation and no buffer snapshot.
 - CGB WRAM byte index \`i\` maps to EWRAM byte \`0x10000 + 2*i\`. This implements the documented low-byte-per-halfword mapping, including bank 0 at \`$C000-$CFFF\` and switchable banks 1-7 at \`$D000-$DFFF\`.
