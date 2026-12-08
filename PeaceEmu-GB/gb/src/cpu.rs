@@ -109,9 +109,11 @@ impl Sm83 {
 
     /// Execute one instruction or service one interrupt. Returns machine cycles.
     pub fn step<B:CpuBus>(&mut self,bus:&mut B)->Result<u8,CpuFault> {
+        // STOP halts the oscillator even if a DMA stall was already pending.
+        // Host input explicitly wakes the CPU before the next step.
+        if self.stopped { return Ok(0); }
         if bus.stalled() { bus.tick(4); return Ok(1); }
         let pending=bus.pending_interrupts();
-        if self.stopped { return Ok(0); }
         if pending != 0 { self.halted=false; }
         if self.ime && pending != 0 {
             let bit=pending.trailing_zeros() as u8;
@@ -263,12 +265,13 @@ impl Sm83 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[derive(Debug)] struct TestBus { mem: [u8;65536], ticks: u32 }
-    impl Default for TestBus { fn default()->Self {Self{mem:[0;65536],ticks:0}} }
+    #[derive(Debug)] struct TestBus { mem: [u8;65536], ticks: u32, stalled: bool }
+    impl Default for TestBus { fn default()->Self {Self{mem:[0;65536],ticks:0,stalled:false}} }
     impl CpuBus for TestBus {
         fn read8(&mut self,a:u16)->u8{self.mem[a as usize]}
         fn write8(&mut self,a:u16,v:u8){self.mem[a as usize]=v;}
         fn tick(&mut self,t_cycles:u32){self.ticks=self.ticks.saturating_add(t_cycles);}
+        fn stalled(&self)->bool{self.stalled}
     }
     #[test]
     fn stop_freezes_the_cpu_clock_without_advancing_the_bus() {
@@ -280,8 +283,9 @@ mod tests {
         assert!(cpu.is_stopped());
         assert_eq!(bus.ticks,0,"STOP must not clock timer, serial or DMA after halting");
 
+        bus.stalled=true;
         assert_eq!(cpu.step(&mut bus).unwrap(),0);
-        assert_eq!(bus.ticks,0,"a stopped CPU must leave the bus clock frozen");
+        assert_eq!(bus.ticks,0,"a stopped CPU must remain frozen even if DMA was pending");
     }
 
     #[test] fn loads_arithmetic_and_cb_bit_operations() {
