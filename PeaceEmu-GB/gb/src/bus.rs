@@ -42,15 +42,59 @@ pub struct MemoryBus {
 impl MemoryBus {
     pub fn new(mode: HardwareMode, cartridge: Cartridge) -> Self {
         let mut io = Box::new([0xFF; 0x80]);
-        io[0x0F] = 1;
-        // Post-boot LCD register state used when the boot ROM is skipped.
-        io[0x40] = 0x91; io[0x41] = 0x85; io[0x42] = 0; io[0x43] = 0;
-        io[0x44] = 0; io[0x45] = 0; io[0x47] = 0xFC; io[0x48] = 0xFF;
-        io[0x49] = 0xFF; io[0x4A] = 0; io[0x4B] = 0;
+        let cgb_hardware = mode.has_cgb_hardware();
+        let (line, dot) = mode.post_boot_ppu_position();
+        let visible_ly = if line == 153 && dot >= 4 { 0 } else { line };
+        io[0x0F] = 1; // IF reads $E1 after the boot ROM handoff.
+        io[0x40] = 0x91;
+        io[0x41] = if cgb_hardware { 0x81 } else { 0x85 };
+        io[0x42] = 0;
+        io[0x43] = 0;
+        io[0x44] = visible_ly;
+        io[0x45] = 0;
+        io[0x46] = if cgb_hardware { 0x00 } else { 0xFF };
+        io[0x47] = 0xFC;
+        io[0x48] = if cgb_hardware { 0x00 } else { 0xFF };
+        io[0x49] = if cgb_hardware { 0x00 } else { 0xFF };
+        io[0x4A] = 0;
+        io[0x4B] = 0;
+        // CGB-revision CPU-only registers remain visible in DMG compatibility.
+        if cgb_hardware {
+            io[0x72] = 0;
+            io[0x73] = 0;
+            io[0x75] = 0;
+        }
         Self {
-            mode, cartridge, vram: Box::new([0; 0x4000]), wram: Box::new([0; 0x8000]),
-            oam: Box::new([0; 0xA0]), hram: Box::new([0; 0x7F]), io,
-            interrupt_enable: 0, vram_bank: 0, wram_bank: 1, timer: Timer::with_divider(if mode.has_cgb_hardware(){0x1E00}else{0xAB00}), double_speed: false, speed_switch_prepared: false, joypad: Joypad::post_boot(), serial: SerialPort::new(), dma_cycles_remaining: 0, ppu_mode: 1, apu: Apu::post_boot(), bg_palette_ram: Box::new([0xFF;64]), obj_palette_ram: Box::new([0xFF;64]), bg_palette_index: 0, obj_palette_index: 0, boot_rom: None, boot_rom_mapped: false, hdma_source: 0, hdma_destination: 0x8000, hdma_remaining_blocks: 0, hdma_active: false, hdma_hblank: false, hdma_cycles_remaining: 0,
+            mode,
+            cartridge,
+            vram: Box::new([0; 0x4000]),
+            wram: Box::new([0; 0x8000]),
+            oam: Box::new([0; 0xA0]),
+            hram: Box::new([0; 0x7F]),
+            io,
+            interrupt_enable: 0,
+            vram_bank: 0,
+            wram_bank: 1,
+            timer: Timer::with_divider(mode.post_boot_divider()),
+            double_speed: false,
+            speed_switch_prepared: false,
+            joypad: Joypad::post_boot_for_mode(mode),
+            serial: SerialPort::new(),
+            dma_cycles_remaining: 0,
+            ppu_mode: 1,
+            apu: Apu::post_boot(),
+            bg_palette_ram: Box::new([0xFF; 64]),
+            obj_palette_ram: Box::new([0xFF; 64]),
+            bg_palette_index: if mode.color_features_enabled() { 0x88 } else { 0 },
+            obj_palette_index: if mode.color_features_enabled() { 0x90 } else { 0 },
+            boot_rom: None,
+            boot_rom_mapped: false,
+            hdma_source: 0,
+            hdma_destination: 0x8000,
+            hdma_remaining_blocks: 0,
+            hdma_active: false,
+            hdma_hblank: false,
+            hdma_cycles_remaining: 0,
         }
     }
     /// Install a DMG (256-byte) or CGB (2304-byte) boot ROM and reset boot-time IO state.
