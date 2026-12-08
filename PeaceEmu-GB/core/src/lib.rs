@@ -80,6 +80,9 @@ impl Error for GBAError {
     }
 }
 
+/// Size of the official Game Boy Advance BIOS image (16 KiB).
+pub const GBA_BIOS_SIZE: usize = 0x4000;
+
 pub type GBAResult<T> = Result<T, GBAError>;
 
 impl From<::std::io::Error> for GBAError {
