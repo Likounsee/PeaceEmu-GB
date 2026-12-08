@@ -51,6 +51,29 @@ impl HardwareMode {
     pub fn supports_cgb_speed_switch(self) -> bool {
         matches!(self, Self::Cgb)
     }
+
+    /// Divider phase left by the corresponding real boot ROM at cartridge entry.
+    pub(crate) fn post_boot_divider(self) -> u16 {
+        match self {
+            Self::Dmg => 0xABCC,
+            Self::CgbCompatibility => 0x2678,
+            Self::Cgb => 0x1EA0,
+            Self::GbaCompatibilityDmg => 0x267C,
+            Self::GbaCompatibilityCgb => 0x1EA4,
+        }
+    }
+
+    /// LCD position at cartridge entry after the boot ROM has completed.
+    /// The GBA and CGB compatibility paths have longer, model-specific handoffs.
+    pub(crate) fn post_boot_ppu_position(self) -> (u8, u16) {
+        match self {
+            Self::Dmg => (153, 405),
+            Self::CgbCompatibility => (148, 361),
+            Self::Cgb => (144, 173),
+            Self::GbaCompatibilityDmg => (148, 365),
+            Self::GbaCompatibilityCgb => (144, 177),
+        }
+    }
 }
 
 impl ModelSelection {
