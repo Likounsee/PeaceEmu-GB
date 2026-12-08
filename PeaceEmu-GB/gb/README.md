@@ -29,7 +29,7 @@ cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceem
 - MBC5 rumble state changes are forwarded as `EVENT|RUMBLE|ON` / `EVENT|RUMBLE|OFF` host events.
 - `--help` and `--version` are supported.
 
-The `gba` model presents the 160 × 144 GB image centered in the GBA's 240 × 160 LCD area, with the DMG/CGB hardware feature set selected from the cartridge header. Supplying `--bios <path>` executes a user-provided 16 KiB GBA BIOS until its CGB-mode handoff request; the host then starts the SM83 from the model-specific post-BIOS state. The internal AGB CGB system-ROM phase, exact cartridge-bus redirection and full CPU ownership transfer are still not emulated. Without `--bios`, the host retains the skip-BIOS path. The GBA's ARM7TDMI application mode remains a separate core.
+The `gba` model presents the 160 × 144 GB image centered in the GBA's 240 × 160 LCD area, with the DMG/CGB hardware feature set selected from the cartridge header. Supplying `--bios <path>` executes a user-provided 16 KiB GBA BIOS until its CGB-mode handoff request; the host transfers the already-parsed GB cartridge and its mapper/RAM state into the SM83-owned bus. The internal AGB CGB system-ROM phase and electrical bus timing are still approximated by model-specific post-BIOS initialization. Without `--bios`, the host retains the skip-BIOS path. The GBA's ARM7TDMI application mode remains a separate core.
 
 This is a playable integration layer, not a claim of full game compatibility. Timing and compatibility acceptance still depends on the external hardware test ROM suites listed in the roadmap.
 
