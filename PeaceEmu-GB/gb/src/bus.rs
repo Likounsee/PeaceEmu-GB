@@ -102,7 +102,7 @@ impl MemoryBus {
         let expected=if self.mode.has_cgb_hardware(){0x900}else{0x100};
         if bytes.len()!=expected {return Err(crate::CartridgeError::InvalidBootRomSize{expected,actual:bytes.len()});}
         self.boot_rom=Some(bytes.into_boxed_slice());self.boot_rom_mapped=true;
-        self.io.fill(0);self.interrupt_enable=0;self.timer.reset();self.apu=Apu::new();
+        self.io.fill(0);self.interrupt_enable=0;self.timer.reset();self.apu=Apu::new();self.bg_palette_ram.fill(0);self.obj_palette_ram.fill(0);self.bg_palette_index=0;self.obj_palette_index=0;
         self.joypad=Joypad::new();self.serial=SerialPort::new();self.vram_bank=0;self.wram_bank=1;
         self.double_speed=false;self.speed_switch_prepared=false;self.ppu_mode=0;
         self.hdma_source=0;self.hdma_destination=0x8000;self.hdma_remaining_blocks=0;self.hdma_active=false;self.hdma_hblank=false;self.hdma_cycles_remaining=0;
@@ -531,8 +531,17 @@ mod tests {
         let compat=MemoryBus::new(HardwareMode::CgbCompatibility,test_cart());
         assert_eq!(dmg.read(0xFF04),0xAB);
         assert_eq!(cgb.read(0xFF04),0x1E);
-        assert_eq!(compat.read(0xFF04),0x1E);
+        assert_eq!(compat.read(0xFF04),0x26);
         assert_eq!(dmg.read(0xFF0F),0xE1);assert_eq!(dmg.read(0xFF00),0xCF);
+        assert_eq!(cgb.read(0xFF00),0xFF);
+        assert_eq!(compat.read(0xFF00),0xFF);
+        assert_eq!(compat.read(0xFF48),0x00);
+        assert_eq!(compat.read(0xFF49),0x00);
+        let gba_dmg=MemoryBus::new(HardwareMode::GbaCompatibilityDmg,test_cart());
+        let gba_cgb=MemoryBus::new(HardwareMode::GbaCompatibilityCgb,test_cart());
+        assert_eq!(gba_dmg.read(0xFF04),0x26);
+        assert_eq!(gba_cgb.read(0xFF04),0x1E);
+        assert_eq!(gba_dmg.read(0xFF00),0xFF);
     }
     #[test] fn post_boot_apu_is_powered_and_exposes_documented_status() {
         let dmg=MemoryBus::new(HardwareMode::Dmg,test_cart());
