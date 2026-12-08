@@ -178,8 +178,8 @@ fn build_gba_bootstrap_cartridge() -> Result<rustboyadvance_core::prelude::Cartr
 }
 
 /// Execute the real user-supplied AGB BIOS until it requests the CGB-mode
-/// handoff. The CGB system-ROM phase and physical bus switch are still
-/// represented by the GB core's post-BIOS state at this stage.
+/// handoff. The CGB system-ROM phase and physical bus switch are skipped;
+/// the GB core is initialized at its model-specific post-BIOS state.
 fn boot_gb_cartridge_through_gba_bios(rom: &[u8], bios: &[u8]) -> Result<GameBoy, String> {
     if bios.len() != GBA_BIOS_SIZE {
         return Err(format!("Invalid GBA BIOS: expected {GBA_BIOS_SIZE} bytes, got {}", bios.len()));
