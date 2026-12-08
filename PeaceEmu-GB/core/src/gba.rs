@@ -1119,10 +1119,6 @@ impl GameBoyAdvance {
         self.legacy_mode_switch_request().is_some()
     }
 
-    /// Move the physical GBA RAM allocations to the CGB compatibility machine.
-    ///
-    /// This is only available after the BIOS has completed a valid legacy-mode
-    /// request. The stopped ARM core must not be resumed after this operation.
     /// Consume the stopped GBA machine and move its physical RAM into the CGB bus.
     ///
     /// An invalid request returns the original machine unchanged. On success the
@@ -1653,9 +1649,13 @@ mod dma_execution_tests {
     #[test]
     fn legacy_ram_transfer_requires_a_valid_bios_request_and_moves_both_allocations() {
         let gba = test_gba();
-        assert!(gba.into_legacy_ram().is_err());
+        let mut gba = match gba.into_legacy_ram() {
+            Ok(_) => panic!("an unrequested transition must not transfer physical RAM"),
+            Err(gba) => gba,
+        };
+        assert!(!gba.is_legacy_mode_switch_pending());
 
-        let mut gba = test_gba();
+        gba.set_game_boy_cartridge_detected(true);
         gba.set_game_boy_cartridge_detected(true);
         gba.cpu.pc = 0x100;
         gba.sysbus.store_16(0x0400_0000, 1 << 3, MemoryAccess::NonSeq);
