@@ -978,6 +978,82 @@ mod tests {
     }
 
     #[test]
+    fn micro_step_splits_conditional_jump_taken_and_not_taken() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0106].copy_from_slice(&[
+            0xC2, 0x08, 0x01, // JP NZ,$0108 (taken with Z clear)
+            0xCA, 0x08, 0x01, // JP Z,$0108 (not taken with Z clear)
+        ]);
+        let mut cpu = Sm83::new();
+        cpu.f = 0;
+        let mut state = CpuMicroState::default();
+
+        for cycle in 0..4 {
+            let outcome = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+            assert_eq!(outcome.kind, if cycle == 3 {
+                CpuMicroStepKind::InstructionRetired
+            } else {
+                CpuMicroStepKind::MicroOperation
+            });
+        }
+        assert_eq!(cpu.pc, 0x0108);
+        assert!(state.is_instruction_boundary());
+
+        cpu.pc = 0x0103;
+        for cycle in 0..3 {
+            let outcome = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+            assert_eq!(outcome.kind, if cycle == 2 {
+                CpuMicroStepKind::InstructionRetired
+            } else {
+                CpuMicroStepKind::MicroOperation
+            });
+        }
+        assert_eq!(cpu.pc, 0x0106, "not-taken JP must retain the sequential PC");
+        assert_eq!(bus.ticks, 28);
+        assert!(state.is_instruction_boundary());
+    }
+
+    #[test]
+    fn micro_step_splits_rst_vector_and_stack_writes() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100] = 0xEF; // RST $28
+        let mut cpu = Sm83::new();
+        let mut state = CpuMicroState::default();
+
+        for cycle in 0..4 {
+            let outcome = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+            assert_eq!(outcome.kind, if cycle == 3 {
+                CpuMicroStepKind::InstructionRetired
+            } else {
+                CpuMicroStepKind::MicroOperation
+            });
+            assert_eq!(outcome.machine_cycles, 1);
+            if cycle < 3 { assert_eq!(cpu.pc, 0x0101); }
+        }
+        assert_eq!(cpu.pc, 0x0028);
+        assert_eq!(cpu.sp, 0xFFFC);
+        assert_eq!(bus.mem[0xFFFD], 0x01);
+        assert_eq!(bus.mem[0xFFFC], 0x01);
+        assert_eq!(bus.ticks, 16);
+        assert!(state.is_instruction_boundary());
+    }
+
+    #[test]
+    fn micro_step_jp_hl_retires_in_one_cycle() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100] = 0xE9; // JP (HL)
+        let mut cpu = Sm83::new();
+        cpu.set_hl(0x4567);
+        let mut state = CpuMicroState::default();
+
+        let outcome = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+        assert_eq!(outcome.kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(outcome.machine_cycles, 1);
+        assert_eq!(cpu.pc, 0x4567);
+        assert_eq!(bus.ticks, 4);
+    }
+
+    #[test]
     fn micro_step_splits_call_into_six_machine_cycles() {
         let mut bus = TestBus::default();
         bus.mem[0x0100..0x0103].copy_from_slice(&[0xCD, 0x08, 0x01]); // CALL $0108
