@@ -171,3 +171,14 @@ The current GBA core's `SysBus` and `IoDevices` use shared references and schedu
 ## Validation status
 
 This audit is a source-level architecture review. It does not claim cycle-accurate AGB-to-SM83 transition behavior or passing runtime tests. The typed request API added alongside this document needs the repository's Rust CI to validate compilation and integration.
+
+
+## Cumulative scheduler timeline (incremental implementation)
+
+- `MachineTimeline` now owns monotonic machine-wide counters for CPU T-cycles, CGB master dots, completed CPU/device steps and VBlank boundaries.
+- `StepOutcome` includes the post-step cumulative snapshot as well as the per-step `ClockAdvance`.
+- CPU T-cycles and CGB dots remain separate domains; CGB double-speed conversion is accounted from the speed active during the instruction, while STOP-entry/STOP polling steps add zero oscillator time.
+- Both bounded runners now consume the actual clock deltas emitted by `GameBoy::step`, instead of estimating elapsed dots from machine-cycle counts. This prevents a STOP instruction that retires while halting the oscillator from incorrectly consuming the requested time budget.
+- Timeline counters are serialized in save-state format v4. Explicit v1/v2/v3 payload decoders migrate older states with zero cumulative timeline history rather than inventing elapsed time. Existing GBA handoff elapsed-dot provenance remains preserved when migrating v3.
+- Save-state validation checks the scheduler frame count against the PPU frame counter and, for GBA handoff machines, checks that cumulative CGB dots agree with the post-handoff elapsed-dot counter.
+- This is a persistent monotonic timeline and an accounting boundary, not yet a shared priority event queue. Timer/serial/DMA still advance through their existing bus/CPU paths; sub-instruction event ordering remains future work.
