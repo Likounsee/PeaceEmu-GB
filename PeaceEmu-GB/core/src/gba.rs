@@ -60,8 +60,6 @@ pub struct GameBoyAdvance {
     frame_overshoot: usize,
     interruptible_frame_overshoot: usize,
     last_keyinput: u16,
-    // Prevent a stopped GBA bus from yielding replacement zero-filled RAM twice.
-    legacy_ram_transferred: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -734,7 +732,6 @@ impl GameBoyAdvance {
             frame_overshoot: 0,
             interruptible_frame_overshoot: 0,
             last_keyinput: keypad::KEYINPUT_ALL_RELEASED,
-            legacy_ram_transferred: false,
         };
 
         gba.sysbus.init(gba.cpu.weak_ptr());
@@ -1127,15 +1124,17 @@ impl GameBoyAdvance {
     ///
     /// This is only available after the BIOS has completed a valid legacy-mode
     /// request. The stopped ARM core must not be resumed after this operation.
-    pub fn take_legacy_ram(&mut self) -> Option<(Box<[u8]>, Box<[u8]>)> {
-        if self.legacy_ram_transferred {
-            return None;
+    /// Consume the stopped GBA machine and move its physical RAM into the CGB bus.
+    ///
+    /// An invalid request returns the original machine unchanged. On success the
+    /// ARM7 owner is consumed and cannot be resumed after its RAM has moved.
+    pub fn into_legacy_ram(mut self) -> Result<(Box<[u8]>, Box<[u8]>), Self> {
+        if self.legacy_mode_switch_request().is_none() {
+            return Err(self);
         }
-        self.legacy_mode_switch_request()?;
         let ewram = self.sysbus.take_ewram();
         let iwram = self.sysbus.take_iwram();
-        self.legacy_ram_transferred = true;
-        Some((ewram, iwram))
+        Ok((ewram, iwram))
     }
 
     pub fn get_game_title(&self) -> String {
@@ -1654,9 +1653,10 @@ mod dma_execution_tests {
 
     #[test]
     fn legacy_ram_transfer_requires_a_valid_bios_request_and_moves_both_allocations() {
-        let mut gba = test_gba();
-        assert!(gba.take_legacy_ram().is_none());
+        let gba = test_gba();
+        assert!(gba.into_legacy_ram().is_err());
 
+        let mut gba = test_gba();
         gba.set_game_boy_cartridge_detected(true);
         gba.cpu.pc = 0x100;
         gba.sysbus.store_16(0x0400_0000, 1 << 3, MemoryAccess::NonSeq);
@@ -1665,15 +1665,12 @@ mod dma_execution_tests {
         gba.sysbus.iwram[0x0000] = 0x5A;
 
         let (ewram, iwram) = gba
-            .take_legacy_ram()
-            .expect("validated BIOS handoff must transfer physical RAM");
+            .into_legacy_ram()
+            .unwrap_or_else(|_| panic!("validated BIOS handoff must consume the stopped GBA machine"));
         assert_eq!(ewram.len(), 0x40000);
         assert_eq!(iwram.len(), 0x8000);
         assert_eq!(ewram[0x10000], 0xA5);
         assert_eq!(iwram[0], 0x5A);
-        assert_eq!(gba.sysbus.ewram[0x10000], 0);
-        assert_eq!(gba.sysbus.iwram[0], 0);
-        assert!(gba.take_legacy_ram().is_none(), "physical RAM can only be transferred once");
     }
 
     #[test]
