@@ -1,6 +1,6 @@
 use ghostengine::prelude::{Color, DesktopHost, Framebuffer, HostEvent, HostRunControl};
 use peaceemu_gb_core::{
-    GameBoy, JoypadButton, ModelSelection, DOTS_PER_FRAME, GBA_SCREEN_WIDTH,
+    Cartridge, GameBoy, JoypadButton, ModelSelection, DOTS_PER_FRAME, GBA_SCREEN_WIDTH,
     GBA_SCREEN_HEIGHT, GBA_LEGACY_VIEWPORT_X, GBA_LEGACY_VIEWPORT_Y,
 };
 use rustboyadvance_core::prelude::{
@@ -180,7 +180,7 @@ fn build_gba_bootstrap_cartridge() -> Result<rustboyadvance_core::prelude::Cartr
 /// Execute the real user-supplied AGB BIOS until it requests the CGB-mode
 /// handoff. The CGB system-ROM phase and physical bus switch are skipped;
 /// the GB core is initialized at its model-specific post-BIOS state.
-fn boot_gb_cartridge_through_gba_bios(rom: &[u8], bios: &[u8]) -> Result<GameBoy, String> {
+fn boot_gb_cartridge_through_gba_bios(cartridge: Cartridge, bios: &[u8]) -> Result<GameBoy, String> {
     if bios.len() != GBA_BIOS_SIZE {
         return Err(format!("Invalid GBA BIOS: expected {GBA_BIOS_SIZE} bytes, got {}", bios.len()));
     }
@@ -197,7 +197,11 @@ fn boot_gb_cartridge_through_gba_bios(rom: &[u8], bios: &[u8]) -> Result<GameBoy
         gba.frame();
         if gba.is_legacy_mode_switch_pending() {
             eprintln!("GBA BIOS requested legacy mode after {} frame(s)", frame + 1);
-            return build_machine(rom, None, ModelSelection::GbaCompatibility);
+            // Transfer the already-parsed physical GB cartridge, including its
+            // mapper/RAM state, to the SM83-owned bus only after the AGB BIOS
+            // has relinquished the ARM7TDMI.
+            return GameBoy::from_cartridge(cartridge, ModelSelection::GbaCompatibility)
+                .map_err(|error| format!("Could not attach GB cartridge after GBA handoff: {error}"));
         }
     }
     Err(format!(
@@ -212,8 +216,18 @@ fn build_selected_machine(
     gba_bios:Option<&[u8]>,
 )->Result<GameBoy,String>{
     match gba_bios {
-        Some(bytes)=>boot_gb_cartridge_through_gba_bios(rom,bytes),
-        None=>build_machine(rom,boot,model),
+        Some(bytes) => {
+            if model != ModelSelection::GbaCompatibility {
+                return Err("--bios is only valid with --model gba".into());
+            }
+            if boot.is_some() {
+                return Err("--boot-rom cannot be combined with --bios; GBA legacy startup uses the AGB BIOS".into());
+            }
+            let cartridge = Cartridge::from_bytes(rom.to_vec())
+                .map_err(|error| format!("Could not parse GB/GBC cartridge before GBA startup: {error}"))?;
+            boot_gb_cartridge_through_gba_bios(cartridge, bytes)
+        }
+        None => build_machine(rom, boot, model),
     }
 }
 
@@ -425,9 +439,35 @@ mod tests {
 
         let mut rom=vec![0;0x8000];
         rom[0x100..0x104].copy_from_slice(&[0x00,0xC3,0x00,0x01]);
-        let game=boot_gb_cartridge_through_gba_bios(&rom,&bios)
+        let cartridge=Cartridge::from_bytes(rom).expect("test GB cartridge should parse");
+        let game=boot_gb_cartridge_through_gba_bios(cartridge,&bios)
             .expect("synthetic GBA BIOS should request the legacy-mode handoff");
         assert!(game.is_gba_compatibility());
+    }
+
+    #[test]
+    fn gba_handoff_moves_the_existing_mapper_state_into_the_sm83_bus() {
+        let mut rom=vec![0;4*0x4000];
+        for (bank,bytes) in rom.chunks_exact_mut(0x4000).enumerate(){bytes.fill(bank as u8);}
+        rom[0x100..0x104].copy_from_slice(&[0x00,0xC3,0x00,0x01]);
+        rom[0x147]=0x01; // MBC1
+        rom[0x148]=0x01; // four ROM banks
+        rom[0x149]=0x00;
+        let mut cartridge=Cartridge::from_bytes(rom).expect("MBC1 cartridge should parse");
+        cartridge.write(0x2000,2);
+
+        let mut bios=vec![0;GBA_BIOS_SIZE];
+        let instructions=[
+            0xE59F_0014u32,0xE3A0_1008,0xE1C0_10B0,
+            0xE59F_0010,0xE3A0_1080,0xE5C0_1000,0xEAFF_FFFE,
+            0x0400_0000,0x0000_0000,0x0400_0301,
+        ];
+        for (index,instruction) in instructions.into_iter().enumerate(){
+            bios[index*4..index*4+4].copy_from_slice(&instruction.to_le_bytes());
+        }
+        let game=boot_gb_cartridge_through_gba_bios(cartridge,&bios)
+            .expect("GBA BIOS should hand off to the SM83");
+        assert_eq!(game.bus().read(0x4000),2,"MBC1 bank selection must survive the ownership transfer");
     }
 
     #[test]
@@ -441,7 +481,8 @@ mod tests {
         let game=build_selected_machine(&rom,None,ModelSelection::GbaCompatibility,None)
             .expect("skip-BIOS legacy mode remains available");
         assert!(game.is_gba_compatibility());
-        assert!(boot_gb_cartridge_through_gba_bios(&rom,&[0;GBA_BIOS_SIZE-1]).is_err());
+        let cartridge=Cartridge::from_bytes(rom.clone()).unwrap();
+        assert!(boot_gb_cartridge_through_gba_bios(cartridge,&[0;GBA_BIOS_SIZE-1]).is_err());
     }
 
     #[test]
