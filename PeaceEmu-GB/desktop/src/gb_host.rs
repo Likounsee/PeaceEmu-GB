@@ -180,7 +180,11 @@ fn build_gba_bootstrap_cartridge() -> Result<rustboyadvance_core::prelude::Cartr
 /// Execute the real user-supplied AGB BIOS until it requests the CGB-mode
 /// handoff. The CGB system-ROM phase and physical bus switch are skipped;
 /// the GB core is initialized at its model-specific post-BIOS state.
-fn boot_gb_cartridge_through_gba_bios(gb_cartridge: GbCartridge, bios: &[u8]) -> Result<GameBoy, String> {
+fn boot_gb_cartridge_through_gba_bios(
+    gb_cartridge: GbCartridge,
+    bios: &[u8],
+    cgb_boot_rom: Option<&[u8]>,
+) -> Result<GameBoy, String> {
     if bios.len() != GBA_BIOS_SIZE {
         return Err(format!("Invalid GBA BIOS: expected {GBA_BIOS_SIZE} bytes, got {}", bios.len()));
     }
@@ -200,8 +204,15 @@ fn boot_gb_cartridge_through_gba_bios(gb_cartridge: GbCartridge, bios: &[u8]) ->
             // Transfer the already-parsed physical GB cartridge, including its
             // mapper/RAM state, to the SM83-owned bus only after the AGB BIOS
             // has relinquished the ARM7TDMI.
-            return GameBoy::from_cartridge(gb_cartridge, ModelSelection::GbaCompatibility)
-                .map_err(|error| format!("Could not attach GB cartridge after GBA handoff: {error}"));
+            return match cgb_boot_rom {
+                Some(boot_rom) => GameBoy::from_cartridge_with_boot_rom(
+                    gb_cartridge,
+                    ModelSelection::GbaCompatibility,
+                    boot_rom.to_vec(),
+                ),
+                None => GameBoy::from_cartridge(gb_cartridge, ModelSelection::GbaCompatibility),
+            }
+            .map_err(|error| format!("Could not attach GB cartridge after GBA handoff: {error}"));
         }
     }
     Err(format!(
@@ -220,12 +231,9 @@ fn build_selected_machine(
             if model != ModelSelection::GbaCompatibility {
                 return Err("--bios is only valid with --model gba".into());
             }
-            if boot.is_some() {
-                return Err("--boot-rom cannot be combined with --bios; GBA legacy startup uses the AGB BIOS".into());
-            }
             let cartridge = GbCartridge::from_bytes(rom.to_vec())
                 .map_err(|error| format!("Could not parse GB/GBC cartridge before GBA startup: {error}"))?;
-            boot_gb_cartridge_through_gba_bios(cartridge, bytes)
+            boot_gb_cartridge_through_gba_bios(cartridge, bytes, boot)
         }
         None => build_machine(rom, boot, model),
     }
@@ -281,7 +289,7 @@ fn run(default_model:ModelSelection)->Result<(),String>{
     let mut args=std::env::args().skip(1);
     let first=args.next().ok_or("Usage: peaceemu-gb-desktop <game.gb|game.gbc> [--model auto|dmg|cgb|cgb-compat|gba] [--boot-rom <path>] [--bios <gba-bios.bin>] [--keys <8 or 10 virtual-key-codes>]")?;
     if first=="--help"||first=="-h"{
-        println!("PeaceEmu GB/GBC {}\n\nUsage: peaceemu-gb-desktop <game.gb|game.gbc> [OPTIONS]\n\nOptions:\n  --model auto|dmg|cgb|cgb-compat|gba\n  --boot-rom <path>\n  --bios <user-supplied 16 KiB GBA BIOS; requires --model gba>\n  --keys <8 or 10 virtual-key-codes>\n  -h, --help\n  -V, --version",env!("CARGO_PKG_VERSION"));
+        println!("PeaceEmu GB/GBC {}\n\nUsage: peaceemu-gb-desktop <game.gb|game.gbc> [OPTIONS]\n\nOptions:\n  --model auto|dmg|cgb|cgb-compat|gba\n  --boot-rom <256-byte DMG or 2304-byte CGB boot image>\n  --bios <user-supplied 16 KiB GBA BIOS; requires --model gba>\n  --keys <8 or 10 virtual-key-codes>\n  -h, --help\n  -V, --version",env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     if first=="--version"||first=="-V"{println!("PeaceEmu GB/GBC {}",env!("CARGO_PKG_VERSION"));return Ok(());}
@@ -292,9 +300,6 @@ fn run(default_model:ModelSelection)->Result<(),String>{
     let rest=args.collect::<Vec<_>>();
     let options=parse_options(&rest)?;
     let model=parse_model_selection(options.model,default_model)?;
-    if model==ModelSelection::GbaCompatibility && options.boot_rom.is_some() {
-        return Err("--boot-rom is not supported in GBA legacy mode; the GBA's internal CGB system-ROM phase is not yet modeled".into());
-    }
     let boot=options.boot_rom
         .map(|path|std::fs::read(path).map_err(|error|format!("Could not read boot ROM: {error}")))
         .transpose()?;
@@ -608,7 +613,7 @@ mod tests {
             .expect("skip-BIOS legacy mode remains available");
         assert!(game.is_gba_compatibility());
         let cartridge=GbCartridge::from_bytes(rom.clone()).unwrap();
-        assert!(boot_gb_cartridge_through_gba_bios(cartridge,&[0;GBA_BIOS_SIZE-1]).is_err());
+        assert!(boot_gb_cartridge_through_gba_bios(cartridge,&[0;GBA_BIOS_SIZE-1],None).is_err());
     }
 
     #[test]
@@ -619,10 +624,25 @@ mod tests {
     }
 
     #[test]
-    fn selected_machine_rejects_two_boot_firmware_sources() {
+    fn selected_machine_runs_cgb_boot_rom_after_agb_bios_handoff() {
         let rom=test_rom();
-        assert!(build_selected_machine(&rom,Some(&[0;256]),ModelSelection::GbaCompatibility,Some(&vec![0;GBA_BIOS_SIZE]))
-            .unwrap_err().contains("cannot be combined"));
+        let agb_bios=synthetic_bios_that_checks_gb_cartridge_detect();
+        let mut cgb_boot=vec![0;0x900];
+        cgb_boot[0]=0x3E; // LD A, d8
+        cgb_boot[1]=0x6D;
+
+        let mut game=build_selected_machine(
+            &rom,
+            Some(&cgb_boot),
+            ModelSelection::GbaCompatibility,
+            Some(&agb_bios),
+        ).expect("AGB BIOS handoff should start the supplied CGB boot ROM");
+
+        assert!(game.is_gba_compatibility());
+        assert_eq!(game.cpu().pc,0);
+        assert_eq!(game.bus().read(0),0x3E);
+        game.step().unwrap();
+        assert_eq!(game.cpu().a,0x6D);
     }
 
     fn test_rom()->Vec<u8>{
