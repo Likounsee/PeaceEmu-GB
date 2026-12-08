@@ -1184,6 +1184,8 @@ pub struct IoDevices {
     #[serde(skip)]
     #[serde(default = "SysBusPtr::default")]
     sysbus_ptr: SysBusPtr,
+    #[serde(skip)]
+    sysbus_connected: bool,
 }
 
 impl IoDevices {
@@ -1212,6 +1214,7 @@ impl IoDevices {
             debug: DebugPort::new(),
             scheduler,
             sysbus_ptr: Default::default(),
+            sysbus_connected: false,
         }
     }
 
@@ -1242,6 +1245,7 @@ impl IoDevices {
 
     pub fn set_sysbus_ptr(&mut self, ptr: SysBusPtr) {
         self.sysbus_ptr = ptr;
+        self.sysbus_connected = true;
     }
 }
 
@@ -1435,7 +1439,7 @@ impl BusIO for IoDevices {
         match io_addr {
             REG_DISPCNT => {
                 // The AGB-to-CGB mode request is protected: only BIOS code may set it.
-                let value = if (*io.sysbus_ptr).cpu_is_executing_bios() {
+                let value = if io.sysbus_connected && (*io.sysbus_ptr).cpu_is_executing_bios() {
                     value
                 } else {
                     value & !(1 << 3)
