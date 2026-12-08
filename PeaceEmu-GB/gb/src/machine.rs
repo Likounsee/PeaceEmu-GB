@@ -1387,6 +1387,80 @@ mod tests {
     }
 
     #[test]
+    fn microcoded_call_and_ret_preserve_stack_bus_order_and_return_address() {
+        let mut bytes = rom(false);
+        bytes[0x0100..0x0103].copy_from_slice(&[0xCD, 0x08, 0x01]); // CALL $0108
+        bytes[0x0108] = 0xC9; // RET
+        let mut game = GameBoy::from_rom(bytes, ModelSelection::Auto).unwrap();
+        let mut cursor = CpuMicroState::default();
+
+        for _ in 0..6 {
+            let outcome = game.step_micro_op(&mut cursor).unwrap();
+            assert_eq!(outcome.cpu.machine_cycles, 1);
+        }
+        assert_eq!(game.cpu().pc, 0x0108);
+        assert_eq!(game.cpu().sp, 0xFFFC);
+        assert_eq!(game.bus().read(0xFFFD), 0x01);
+        assert_eq!(game.bus().read(0xFFFC), 0x03);
+        assert!(cursor.is_instruction_boundary());
+
+        for _ in 0..4 {
+            let outcome = game.step_micro_op(&mut cursor).unwrap();
+            assert_eq!(outcome.cpu.machine_cycles, 1);
+        }
+        assert_eq!(game.cpu().pc, 0x0103);
+        assert_eq!(game.cpu().sp, 0xFFFE);
+        assert!(cursor.is_instruction_boundary());
+        assert_eq!(game.timeline().cpu_t_cycles, 40);
+    }
+
+    #[test]
+    fn conditional_call_not_taken_retires_after_three_machine_cycles() {
+        let mut bytes = rom(false);
+        bytes[0x0100..0x0103].copy_from_slice(&[0xC4, 0x08, 0x01]); // CALL NZ,$0108
+        let mut game = GameBoy::from_rom(bytes, ModelSelection::Auto).unwrap();
+        game.cpu_mut().f = 0x80; // Z=1, so NZ is false.
+        let mut cursor = CpuMicroState::default();
+
+        for _ in 0..3 {
+            let outcome = game.step_micro_op(&mut cursor).unwrap();
+            assert_eq!(outcome.cpu.machine_cycles, 1);
+        }
+        assert_eq!(game.cpu().pc, 0x0103);
+        assert_eq!(game.cpu().sp, 0xFFFE);
+        assert!(cursor.is_instruction_boundary());
+        assert_eq!(game.timeline().cpu_t_cycles, 12);
+    }
+
+    #[test]
+    fn microcoded_push_pop_and_reti_use_separate_stack_bus_cycles() {
+        let mut bytes = rom(false);
+        bytes[0x0100..0x0102].copy_from_slice(&[0xC5, 0xD1]); // PUSH BC; POP DE
+        bytes[0x0102] = 0xD9; // RETI
+        let mut game = GameBoy::from_rom(bytes, ModelSelection::Auto).unwrap();
+        game.cpu_mut().set_bc(0x1234);
+        let mut cursor = CpuMicroState::default();
+
+        for _ in 0..4 { game.step_micro_op(&mut cursor).unwrap(); }
+        assert_eq!(game.cpu().sp, 0xFFFC);
+        assert_eq!(game.bus().read(0xFFFD), 0x12);
+        assert_eq!(game.bus().read(0xFFFC), 0x34);
+
+        for _ in 0..3 { game.step_micro_op(&mut cursor).unwrap(); }
+        assert_eq!(game.cpu().de(), 0x1234);
+        assert_eq!(game.cpu().sp, 0xFFFE);
+
+        game.bus_mut().write(0xFFFE, 0x78);
+        game.bus_mut().write(0xFFFF, 0x56);
+        game.cpu_mut().sp = 0xFFFE;
+        for _ in 0..4 { game.step_micro_op(&mut cursor).unwrap(); }
+        assert_eq!(game.cpu().pc, 0x5678);
+        assert_eq!(game.cpu().sp, 0x0000);
+        assert!(game.cpu().ime);
+        assert!(cursor.is_instruction_boundary());
+    }
+
+    #[test]
     fn instruction_step_reports_central_scheduler_dispatch_order() {
         let mut game = GameBoy::from_rom(rom(false), ModelSelection::Auto).unwrap();
         let outcome = game.step().unwrap();
