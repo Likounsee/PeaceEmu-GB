@@ -1273,7 +1273,7 @@ mod tests {
         for _ in 0..3 { cpu.step_micro_op(&mut bus, &mut state).unwrap(); }
         assert_eq!(cpu.hl(), 0x00FF);
         assert_eq!(cpu.sp, 0x0100);
-        assert_eq!(cpu.f, H | C);
+        assert_eq!(cpu.f, 0, "SP=0100 plus -1 has no low-byte or low-nibble carry");
         assert_eq!(bus.ticks, 28);
     }
 
