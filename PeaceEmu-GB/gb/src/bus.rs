@@ -413,12 +413,12 @@ impl MemoryBus {
     /// CPU-visible write path, including model-specific OAM DMA bus ownership.
     #[inline] pub(crate) fn cpu_write(&mut self,address:u16,value:u8) {
         if address!=0xFF46 && !self.oam_dma_cpu_accessible(address) { return; }
-        if self.io[0x40]&0x80!=0 && ((0x8000..=0x9FFF).contains(&address)&&self.ppu_mode==3 || (0xFE00..=0x9FFF).contains(&address)&&(self.ppu_mode==2||self.ppu_mode==3)) { return; }
+        if self.io[0x40]&0x80!=0 && ((0x8000..=0x9FFF).contains(&address)&&self.ppu_mode==3 || (0xFE00..=0xFE9F).contains(&address)&&(self.ppu_mode==2||self.ppu_mode==3)) { return; }
         if self.cgb_registers_accessible() && self.ppu_mode==3 && matches!(address,0xFF69|0xFF6B) { return; }
         self.write(address,value);
     }
-    /// CGB General DMA halts the CPU; OAM DMA only blocks non-HRAM bus accesses.
-    /// The CPU must keep executing HRAM-resident code while OAM DMA owns the bus.
+    /// CGB General DMA halts the CPU; OAM DMA applies source-bus-specific locks.
+    /// DMG still requires HRAM execution while OAM DMA owns the external bus.
     #[inline] pub(crate) fn cpu_stalled(&self)->bool {self.hdma_dots_remaining()!=0}
 
     #[cfg(test)]
