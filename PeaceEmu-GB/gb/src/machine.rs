@@ -272,7 +272,7 @@ impl GameBoy {
         let interrupts=InterruptSnapshot {
             requested,
             enabled,
-            pending:requested&enabled,
+            pending:self.bus.cpu_pending_interrupts()&0x1F,
             raised:requested&!requested_before,
             cleared:requested_before&!requested,
         };
