@@ -1433,7 +1433,15 @@ impl BusIO for IoDevices {
         }
 
         match io_addr {
-            REG_DISPCNT => io.gpu.write_dispcnt(value),
+            REG_DISPCNT => {
+                // The AGB-to-CGB mode request is protected: only BIOS code may set it.
+                let value = if (*io.sysbus_ptr).cpu_is_executing_bios() {
+                    value
+                } else {
+                    value & !(1 << 3)
+                };
+                io.gpu.write_dispcnt(value);
+            },
             REG_GREENSWAP => io.gpu.green_swap = value & 1 != 0,
             REG_DISPSTAT => io.gpu.dispstat.write(value),
             REG_BG0CNT => io.gpu.bgcnt[0].write(value),
