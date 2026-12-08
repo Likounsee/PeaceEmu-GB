@@ -453,6 +453,7 @@ mod tests {
         bytes[0x100..0x104].copy_from_slice(&[0x00,0x00,0x00,0x00]);
         let mut gb=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
         gb.bus_mut().write(0xFFFF,0x04); // timer interrupt enabled
+        gb.bus_mut().write(0xFF04,0); // establish a known divider phase before enabling TIMA
         gb.bus_mut().write(0xFF06,0x42);
         gb.bus_mut().write(0xFF05,0xFF);
         gb.bus_mut().write(0xFF07,0x05); // timer enabled, divider bit 3
