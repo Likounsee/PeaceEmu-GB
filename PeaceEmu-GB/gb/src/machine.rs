@@ -360,6 +360,74 @@ mod tests {
         assert_eq!(gb.bus().read(0x8000), 0x22);
     }
 
+    #[test]
+    fn gba_handoff_provenance_survives_machine_save_state_round_trip() {
+        let ewram = vec![0x42; 0x40000].into_boxed_slice();
+        let iwram = vec![0xA5; 0x8000].into_boxed_slice();
+        let metadata = GbaLegacyHandoffMetadata {
+            arm7_pc: 0x100,
+            arm7_next_pc: 0xF8,
+            cartridge_detected: true,
+            cgb_mode_requested: true,
+            stop_keyinput: 0x03FF,
+        };
+        let cartridge = Cartridge::from_bytes(rom(true)).unwrap();
+        let mut game = GameBoy::from_cartridge_with_gba_legacy_handoff(
+            cartridge,
+            ModelSelection::GbaCompatibility,
+            ewram,
+            iwram,
+            metadata,
+        ).unwrap();
+
+        assert_eq!(game.gba_legacy_handoff(), Some(metadata));
+        let state = game.save_state().unwrap();
+        game.bus_mut().write(0xC000, 0x11);
+        game.load_state(&state).unwrap();
+        assert_eq!(game.gba_legacy_handoff(), Some(metadata));
+        assert_eq!(game.bus().read(0xC000), 0x42);
+        assert_eq!(game.bus().read(0x8000), 0xA5);
+    }
+
+    #[test]
+    fn version_one_save_states_load_without_handoff_provenance() {
+        let mut game = GameBoy::from_rom(rom(true), ModelSelection::GbaCompatibility).unwrap();
+        let old = GameBoySaveStateV1 {
+            mode: game.mode,
+            cpu: game.cpu.clone(),
+            bus: game.bus.clone(),
+            ppu: game.ppu.clone(),
+        };
+        let payload = bincode::serde::encode_to_vec(old, bincode::config::standard()).unwrap();
+        let mut legacy_state = Vec::with_capacity(18 + payload.len());
+        legacy_state.extend_from_slice(SAVE_STATE_MAGIC);
+        legacy_state.extend_from_slice(&1u16.to_le_bytes());
+        legacy_state.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        legacy_state.extend_from_slice(&payload);
+
+        game.load_state(&legacy_state).unwrap();
+        assert_eq!(game.gba_legacy_handoff(), None);
+    }
+
+    #[test]
+    fn invalid_gba_handoff_provenance_is_rejected() {
+        let metadata = GbaLegacyHandoffMetadata {
+            arm7_pc: 0x100,
+            arm7_next_pc: 0xF8,
+            cartridge_detected: false,
+            cgb_mode_requested: true,
+            stop_keyinput: 0x03FF,
+        };
+        let result = GameBoy::from_cartridge_with_gba_legacy_handoff(
+            Cartridge::from_bytes(rom(true)).unwrap(),
+            ModelSelection::GbaCompatibility,
+            vec![0; 0x40000].into_boxed_slice(),
+            vec![0; 0x8000].into_boxed_slice(),
+            metadata,
+        );
+        assert!(matches!(result, Err(CartridgeError::GbaLegacyRamRequiresCompatibilityMode)));
+    }
+
     #[test] fn machine_save_api_round_trips_battery_ram() {
         let mut bytes=rom(false);bytes[0x147]=0x03;bytes[0x149]=0x02;
         let mut gb=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
