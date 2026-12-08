@@ -3,9 +3,8 @@ use serde::{Deserialize, Serialize};
 use crate::MemoryBus;
 
 /// CPU bus interface. `tick` reports elapsed CPU T-cycles; the production
-/// machine scheduler interleaves CPU-clocked and dot-clocked devices at those
-/// boundaries. A memory access is still issued at the start of its machine-cycle
-/// micro-operation, not at a modeled individual T-cycle bus phase.
+/// machine adapter advances devices live and samples memory accesses in T3.
+/// The default MemoryBus implementation remains available for standalone CPU tests.
 pub trait CpuBus {
     fn read8(&mut self, address: u16) -> u8;
     fn write8(&mut self, address: u16, value: u8);
