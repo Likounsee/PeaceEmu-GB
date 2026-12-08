@@ -117,7 +117,10 @@ impl Ppu {
             }
         }
         let wx=bus.read(0xFF4B);let wy=bus.read(0xFF4A);
-        if lcdc&0x20!=0&&self.line>=wy&&wx<=166 {end+=6;}
+        let window_enabled=lcdc&0x20!=0
+            &&(bus.mode().color_features_enabled()||lcdc&1!=0)
+            &&self.line>=wy&&wx<=166;
+        if window_enabled {end+=6;}
         end.min(455)
     }
 
@@ -150,7 +153,9 @@ impl Ppu {
     }
 
     fn background_pixel(&self,bus:&MemoryBus,lcdc:u8,x:usize,y:usize)->(u8,u32,bool,bool) {
-        if lcdc&1==0 && bus.mode()==crate::HardwareMode::Dmg {return (0,self.dmg_color(0,bus.read(0xFF47)),false,false);}
+        if lcdc&1==0 && !bus.mode().color_features_enabled() {
+            return (0,self.dmg_color(0,bus.read(0xFF47)),false,false);
+        }
         let wx=bus.read(0xFF4B);
         let wy=bus.read(0xFF4A);
         let window=lcdc&0x20!=0 && self.line>=wy && wx<=166 && x+7>=usize::from(wx);
@@ -269,6 +274,40 @@ mod tests {
         assert_eq!(ppu.framebuffer()[0],WHITE);
         assert!(!ppu.lcd_enabled());
     }
+    #[test]
+    fn monochrome_profiles_disable_window_when_lcdc_bg_enable_is_clear() {
+        for mode in [
+            HardwareMode::Dmg,
+            HardwareMode::CgbCompatibility,
+            HardwareMode::GbaCompatibilityDmg,
+        ] {
+            let mut rom=vec![0;0x8000];
+            rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
+            let mut bus=MemoryBus::new(mode,Cartridge::from_bytes(rom).unwrap());
+            bus.write(0xFF40,0xA0); // LCD on, window on, BG/window enable clear
+            bus.write(0xFF4A,0);bus.write(0xFF4B,7);
+            let mut ppu=Ppu::new();
+            assert_eq!(ppu.background_pixel(&bus,0xA0,0,0).2,false,"{mode:?}");
+            ppu.tick(&mut bus,1);
+            assert_eq!(ppu.transfer_end,252,"{mode:?}");
+        }
+    }
+
+    #[test]
+    fn color_profiles_keep_window_enabled_when_lcdc_priority_bit_is_clear() {
+        for mode in [HardwareMode::Cgb,HardwareMode::GbaCompatibilityCgb] {
+            let mut rom=vec![0;0x8000];
+            rom[0x143]=0x80;rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
+            let mut bus=MemoryBus::new(mode,Cartridge::from_bytes(rom).unwrap());
+            bus.write(0xFF40,0xA0); // CGB bit 0 controls priority, not BG/window display
+            bus.write(0xFF4A,0);bus.write(0xFF4B,7);
+            let mut ppu=Ppu::new();
+            assert!(ppu.background_pixel(&bus,0xA0,0,0).2,"{mode:?}");
+            ppu.tick(&mut bus,1);
+            assert_eq!(ppu.transfer_end,258,"{mode:?}");
+        }
+    }
+
     #[test] fn mode3_duration_includes_sprite_fetch_penalty() {
         let mut bus=bus();
         bus.write(0xFF40,0x93);bus.write(0xFF43,0);bus.write(0xFF42,0);
