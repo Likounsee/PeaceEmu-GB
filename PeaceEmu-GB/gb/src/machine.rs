@@ -538,8 +538,8 @@ impl GameBoy {
     #[inline] pub fn ppu(&self)->&Ppu {&self.ppu}
     #[inline] pub fn framebuffer(&self)->&[u32] {self.ppu.framebuffer()}
 
-    /// Execute one complete CPU instruction, scheduling devices after every
-    /// resumable machine-cycle micro-operation.
+    /// Execute one complete CPU instruction, advancing devices on every
+    /// T-cycle and sampling CPU memory accesses in the T3 bus phase.
     ///
     /// HALT idle and STOP polling still return after one scheduler slice. DMA
     /// stalls encountered inside an instruction are serviced without losing
@@ -614,11 +614,11 @@ impl GameBoy {
         })
     }
 
-    /// Execute one resumable CPU micro-operation and advance the machine scheduler.
+    /// Execute one resumable CPU micro-operation against the live T-cycle scheduler.
     ///
     /// The caller owns and must serialize CpuMicroState alongside save states.
-    /// Migrated instructions advance one machine cycle per call. AtomicFallback
-    /// reports legacy instructions that still execute and clock as a whole.
+    /// Each memory access is sampled in T3; device clocks advance while the
+    /// micro-operation runs, rather than being dispatched after it returns.
     pub fn step_micro_op(
         &mut self,
         state: &mut CpuMicroState,
@@ -671,9 +671,8 @@ impl GameBoy {
         while elapsed<dot_budget{
             let outcome=self.step()?;
             if outcome.frame_ready{return Ok(true);}
-            // Use the clock actually advanced by the scheduler. Estimating from
-            // machine_cycles incorrectly consumes budget on the STOP-entry step,
-            // where the instruction executes but the oscillator produces no dots.
+            // Use the clock actually advanced by the scheduler. The STOP fetch
+            // cycle is included; later stopped polls correctly contribute zero.
             if outcome.clock.cgb_dots==0{return Ok(false);}
             elapsed=elapsed.saturating_add(outcome.clock.cgb_dots);
         }
@@ -824,7 +823,7 @@ mod tests {
         bytes
     }
     #[test]
-    fn public_step_runs_multi_cycle_instructions_through_the_micro_op_scheduler() {
+    fn public_step_runs_multi_cycle_instructions_through_the_t3_bus_scheduler() {
         let mut bytes = rom(false);
         bytes[0x0100..0x0102].copy_from_slice(&[0x36, 0x42]); // LD (HL),$42
         let mut game = GameBoy::from_rom(bytes, ModelSelection::Auto).unwrap();
@@ -844,6 +843,11 @@ mod tests {
                 CpuBusOperation::Read { address: 0x0101, value: 0x42 },
                 CpuBusOperation::Write { address: 0xC000, value: 0x42 },
             ],
+        );
+        assert_eq!(
+            outcome.bus.timed_iter().map(|(offset, _)| offset).collect::<Vec<_>>(),
+            vec![3, 7, 11],
+            "opcode, immediate and data accesses must be sampled in T3 of their respective machine cycles",
         );
     }
 
@@ -1635,6 +1639,48 @@ mod tests {
     }
 
     #[test]
+    fn live_cpu_bus_samples_vram_before_the_t3_ppu_mode_transition() {
+        let mut game = GameBoy::from_rom(rom(false), ModelSelection::Auto).unwrap();
+        game.ppu.reset_for_boot();
+        game.bus_mut().write(0xFF40, 0x91);
+        MachineScheduler::advance_devices(&mut game.bus, &mut game.ppu, 77, 77);
+        assert_eq!(game.ppu().dot(), 77);
+        assert_eq!(game.ppu().mode(), crate::PpuMode::OamSearch);
+
+        game.bus_mut().write(0x8000, 0x5A);
+        let mut live = LiveClockBus::new(&mut game.bus, &mut game.ppu, false);
+        let sampled = live.read8(0x8000);
+        assert_eq!(sampled, 0x5A, "VRAM is still accessible at the start of T3");
+        live.tick(4);
+        let (t_cycles, dots, _, _) = live.into_parts();
+
+        assert_eq!(t_cycles, 4);
+        assert_eq!(dots, 4);
+        assert_eq!(game.ppu().dot(), 81);
+        assert_eq!(game.ppu().mode(), crate::PpuMode::Transfer);
+        assert_eq!(game.bus().cpu_read(0x8000), 0xFF, "the same access is blocked after mode 3 begins");
+    }
+
+    #[test]
+    fn live_cpu_write_starts_oam_dma_at_t3_not_at_machine_cycle_start() {
+        let mut bytes = rom(false);
+        bytes[0x0100] = 0x77; // LD (HL),A
+        let mut game = GameBoy::from_rom(bytes, ModelSelection::Auto).unwrap();
+        game.cpu_mut().set_hl(0xFF46);
+        game.cpu_mut().a = 0xC0;
+
+        let outcome = game.step().unwrap();
+
+        assert_eq!(outcome.clock.cpu_t_cycles, 8);
+        assert_eq!(outcome.bus.timed_iter().map(|(offset, _)| offset).collect::<Vec<_>>(), vec![3, 7]);
+        assert_eq!(
+            game.bus().dma_cycles_remaining(),
+            638,
+            "only the two T-cycles after the T3 FF46 write may elapse in this machine cycle",
+        );
+    }
+
+    #[test]
     fn scheduler_advances_timer_at_each_t_cycle_boundary() {
         let mut game = GameBoy::from_rom(rom(false), ModelSelection::Auto).unwrap();
         game.bus_mut().write(0xFF04, 0);
@@ -1710,23 +1756,23 @@ mod tests {
     }
 
     #[test]
-    fn stop_entry_does_not_consume_emulated_clock_budgets() {
+    fn stop_finishes_its_fetch_cycle_then_freezes_emulated_time() {
         let mut bytes = rom(false);
         bytes[0x100..0x102].copy_from_slice(&[0x10, 0x00]);
         let mut game = GameBoy::from_rom(bytes, ModelSelection::Auto).unwrap();
 
         let outcome = game.step().unwrap();
         assert!(outcome.clock.oscillator_stopped);
-        assert_eq!(outcome.clock.cpu_t_cycles, 0);
-        assert_eq!(outcome.clock.cgb_dots, 0);
+        assert_eq!(outcome.clock.cpu_t_cycles, 4);
+        assert_eq!(outcome.clock.cgb_dots, 4);
         assert_eq!(outcome.timeline.steps, 1);
-        assert_eq!(outcome.timeline.cpu_t_cycles, 0);
-        assert_eq!(outcome.timeline.cgb_dots, 0);
+        assert_eq!(outcome.timeline.cpu_t_cycles, 4);
+        assert_eq!(outcome.timeline.cgb_dots, 4);
         assert!(!game.run_for_master_dots(64).unwrap());
         assert!(!game.run_for_machine_cycles(16).unwrap());
         assert_eq!(game.timeline().steps, 3);
-        assert_eq!(game.timeline().cpu_t_cycles, 0);
-        assert_eq!(game.timeline().cgb_dots, 0);
+        assert_eq!(game.timeline().cpu_t_cycles, 4);
+        assert_eq!(game.timeline().cgb_dots, 4);
     }
 
     #[test] fn one_machine_steps_cpu_timer_and_ppu_together() {
@@ -1760,11 +1806,11 @@ mod tests {
     #[test] fn joypad_press_wakes_the_cpu_from_stop() {
         let mut bytes=rom(false);bytes[0x100..0x104].copy_from_slice(&[0x10,0x00,0x00,0x00]);
         let mut gb=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
-        gb.step().unwrap();assert!(gb.cpu().is_stopped());assert_eq!(gb.ppu().dot(),405);
-        assert_eq!(gb.step().unwrap().machine_cycles,0);assert_eq!(gb.ppu().dot(),405);
+        gb.step().unwrap();assert!(gb.cpu().is_stopped());assert_eq!(gb.ppu().dot(),409);
+        assert_eq!(gb.step().unwrap().machine_cycles,0);assert_eq!(gb.ppu().dot(),409);
         gb.set_button(JoypadButton::A,true);
         assert!(!gb.cpu().is_stopped());
-        gb.step().unwrap();assert_eq!(gb.cpu().pc,0x103);assert_eq!(gb.ppu().dot(),409);
+        gb.step().unwrap();assert_eq!(gb.cpu().pc,0x103);assert_eq!(gb.ppu().dot(),413);
     }
     #[test] fn master_dot_runner_keeps_the_same_lcd_time_in_cgb_double_speed() {
         let mut normal=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
