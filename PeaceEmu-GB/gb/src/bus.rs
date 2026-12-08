@@ -317,15 +317,18 @@ impl MemoryBus {
         self.set_oam_dma_dots_remaining(remaining - 1);
     }
 
-    fn tick_oam_dma_t_cycle(&mut self) {
-        if self.double_speed {
-            let next_phase = !self.oam_dma_t_phase();
-            self.set_oam_dma_t_phase(next_phase);
-            if !next_phase {
-                self.tick_oam_dma_dot();
-            }
+    fn tick_oam_dma_t_cycles(&mut self, t_cycles: u32) {
+        let dots = if self.double_speed {
+            let accumulated = t_cycles + u32::from(self.oam_dma_t_phase());
+            self.set_oam_dma_t_phase(accumulated & 1 != 0);
+            accumulated / 2
         } else {
             self.set_oam_dma_t_phase(false);
+            t_cycles
+        };
+        // Do not iterate over idle CPU time once DMA has released the bus.
+        let active_dots = dots.min(u32::from(self.oam_dma_dots_remaining()));
+        for _ in 0..active_dots {
             self.tick_oam_dma_dot();
         }
     }
@@ -571,9 +574,7 @@ impl MemoryBus {
     /// Standalone device tests and external callers retain the original API.
     pub fn tick(&mut self, t_cycles: u32) {
         let requests = self.tick_devices(t_cycles);
-        for _ in 0..t_cycles {
-            self.tick_oam_dma_t_cycle();
-        }
+        self.tick_oam_dma_t_cycles(t_cycles);
         self.commit_interrupt_requests(requests);
     }
     /// Clock an externally-driven serial transfer edge (for a linked second console).
@@ -713,8 +714,12 @@ mod tests {
         bus.write(0xC000,0xA5);
         bus.write(0xFF46,0xC0);
         assert_eq!(bus.dma_cycles_remaining(),640);
-        bus.tick(1279);assert_eq!(bus.dma_cycles_remaining(),1);
+        bus.tick(7);
+        assert_eq!(bus.read(0xFE00),0,"the first byte needs four LCD dots / eight CPU T-cycles");
+        bus.tick(1);
         assert_eq!(bus.read(0xFE00),0xA5);
+        assert_eq!(bus.dma_cycles_remaining(),636);
+        bus.tick(1271);assert_eq!(bus.dma_cycles_remaining(),1);
         bus.tick(1);assert_eq!(bus.dma_cycles_remaining(),0);
         assert!(!bus.cpu_stalled());
     }
