@@ -987,6 +987,44 @@ mod tests {
     }
 
     #[test]
+    fn micro_step_splits_absolute_accumulator_load_and_store() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0107].copy_from_slice(&[
+            0xEA, 0x00, 0xC0, // LD ($C000),A
+            0xFA, 0x00, 0xC0, // LD A,($C000)
+            0x00,
+        ]);
+        let mut cpu = Sm83::new();
+        cpu.a = 0xA6;
+        let mut state = CpuMicroState::default();
+
+        for cycle in 0..4 {
+            let outcome = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+            assert_eq!(outcome.kind, if cycle == 3 {
+                CpuMicroStepKind::InstructionRetired
+            } else {
+                CpuMicroStepKind::MicroOperation
+            });
+        }
+        assert_eq!(bus.mem[0xC000], 0xA6);
+        assert_eq!(cpu.pc, 0x0103);
+
+        cpu.a = 0;
+        for cycle in 0..4 {
+            let outcome = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+            assert_eq!(outcome.kind, if cycle == 3 {
+                CpuMicroStepKind::InstructionRetired
+            } else {
+                CpuMicroStepKind::MicroOperation
+            });
+        }
+        assert_eq!(cpu.a, 0xA6);
+        assert_eq!(cpu.pc, 0x0106);
+        assert_eq!(bus.ticks, 32);
+        assert!(state.is_instruction_boundary());
+    }
+
+    #[test]
     fn micro_step_splits_conditional_jump_taken_and_not_taken() {
         let mut bus = TestBus::default();
         bus.mem[0x0100..0x0106].copy_from_slice(&[
