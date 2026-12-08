@@ -52,6 +52,15 @@ impl GameBoy {
     /// is not a dump or a cycle-accurate substitute for the GBA's internal BIOS.
     pub fn from_rom_with_boot_rom(rom:Vec<u8>,selection:ModelSelection,boot_rom:Vec<u8>)->Result<Self,CartridgeError> {
         let cartridge=Cartridge::from_bytes(rom)?;
+        Self::from_cartridge_with_boot_rom(cartridge,selection,boot_rom)
+    }
+    /// Attach an already-parsed cartridge and start its supplied boot ROM.
+    /// This preserves the parsed mapper and battery-RAM state across host handoff.
+    pub fn from_cartridge_with_boot_rom(
+        cartridge:Cartridge,
+        selection:ModelSelection,
+        boot_rom:Vec<u8>,
+    )->Result<Self,CartridgeError> {
         let mut machine=Self::from_cartridge(cartridge,selection)?;
         machine.bus.set_boot_rom(boot_rom)?;
         machine.ppu.reset_for_boot();
