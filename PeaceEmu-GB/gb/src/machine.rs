@@ -254,6 +254,36 @@ mod tests {
         bytes[0x100..0x104].copy_from_slice(&[0x00,0xC3,0x00,0x01]);
         bytes
     }
+    #[test]
+    fn gba_legacy_physical_ram_aliases_survive_machine_save_state_round_trip() {
+        let ewram = {
+            let mut ram = vec![0xEE; 0x40000].into_boxed_slice();
+            ram[0x10000] = 0x42;
+            ram
+        };
+        let iwram = {
+            let mut ram = vec![0xCC; 0x8000].into_boxed_slice();
+            ram[0] = 0xA5;
+            ram
+        };
+        let cartridge = Cartridge::from_bytes(rom(true)).unwrap();
+        let mut gb = GameBoy::from_cartridge_with_gba_legacy_ram(
+            cartridge, ModelSelection::GbaCompatibility, ewram, iwram,
+        ).unwrap();
+
+        assert_eq!(gb.bus().read(0xC000), 0x42);
+        assert_eq!(gb.bus().read(0x8000), 0xA5);
+        gb.bus_mut().write(0xC000, 0x11);
+        gb.bus_mut().write(0x8000, 0x22);
+        let state = gb.save_state().unwrap();
+
+        gb.bus_mut().write(0xC000, 0x33);
+        gb.bus_mut().write(0x8000, 0x44);
+        gb.load_state(&state).unwrap();
+        assert_eq!(gb.bus().read(0xC000), 0x11);
+        assert_eq!(gb.bus().read(0x8000), 0x22);
+    }
+
     #[test] fn machine_save_api_round_trips_battery_ram() {
         let mut bytes=rom(false);bytes[0x147]=0x03;bytes[0x149]=0x02;
         let mut gb=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
