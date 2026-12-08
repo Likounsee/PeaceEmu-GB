@@ -96,7 +96,7 @@ The repository does not redistribute third-party test ROMs. Clone/build the Moon
 cargo run --release --manifest-path PeaceEmu-GB/gb/Cargo.toml --example mooneye_suite -- <rom-directory> [instruction-budget] [--model auto|dmg|cgb|cgb-compat|gba] [--boot-rom <path>]
 ```
 
-The runner searches subdirectories recursively without following directory symlinks, and uses the Mooneye success signature in CPU registers B/C/D/E/H/L (3/5/8/13/21/34). The default budget is 10 million instructions per ROM. Use `--model` to run a model-specific subset against a forced hardware profile; `--boot-rom` supplies a legally obtained 256-byte DMG or 2304-byte CGB boot ROM for tests that exercise the real startup path. GBA legacy mode rejects this option because the GBA BIOS-to-SM83 handoff is not implemented. Timeouts report the final PC, CPU registers and captured serial diagnostics; a timeout is always a failure, never a pass.
+The runner searches subdirectories recursively without following directory symlinks, and uses the Mooneye success signature in CPU registers B/C/D/E/H/L (3/5/8/13/21/34). The default budget is 10 million instructions per ROM. Use `--model` to run a model-specific subset against a forced hardware profile; `--boot-rom` supplies a legally obtained 256-byte DMG or 2304-byte CGB boot ROM for tests that exercise the real startup path. GBA legacy mode rejects this option because it uses the GBA BIOS startup path instead. Timeouts report the final PC, CPU registers and captured serial diagnostics; a timeout is always a failure, never a pass.
 
 ## Blargg serial-output test runner
 
