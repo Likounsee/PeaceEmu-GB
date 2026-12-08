@@ -557,12 +557,18 @@ mod tests {
         let mut bus = MemoryBus::new(HardwareMode::CgbCompatibility, test_cart());
         assert_eq!(bus.read(0xFF68), 0xFF);
         bus.set_boot_rom(vec![0; 0x900]).unwrap();
+        assert!(bus.ppu_color_features_enabled());
+        assert_eq!(bus.read(0xFF4F), 0xFE);
+        bus.write(0xFF4F, 1);
+        assert_eq!(bus.read(0xFF4F), 0xFF);
         bus.write(0xFF68, 0x80);
         bus.write(0xFF69, 0x1F);
         bus.write(0xFF69, 0x00);
         assert_eq!(bus.ppu_palette_color(false, 0, 0), 0xFFFF0000);
         bus.write(0xFF50, 1);
+        assert!(!bus.ppu_color_features_enabled());
         assert_eq!(bus.read(0xFF68), 0xFF);
+        assert_eq!(bus.read(0xFF4F), 0xFF);
         bus.write(0xFF68, 0x80);
         bus.write(0xFF69, 0x00);
         assert_eq!(bus.ppu_palette_color(false, 0, 0), 0xFFFF0000);
