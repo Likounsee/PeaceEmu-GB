@@ -180,14 +180,14 @@ fn build_gba_bootstrap_cartridge() -> Result<rustboyadvance_core::prelude::Cartr
 /// Execute the real user-supplied AGB BIOS until it requests the CGB-mode
 /// handoff. The CGB system-ROM phase and physical bus switch are skipped;
 /// the GB core is initialized at its model-specific post-BIOS state.
-fn boot_gb_cartridge_through_gba_bios(cartridge: GbCartridge, bios: &[u8]) -> Result<GameBoy, String> {
+fn boot_gb_cartridge_through_gba_bios(gb_cartridge: GbCartridge, bios: &[u8]) -> Result<GameBoy, String> {
     if bios.len() != GBA_BIOS_SIZE {
         return Err(format!("Invalid GBA BIOS: expected {GBA_BIOS_SIZE} bytes, got {}", bios.len()));
     }
-    let cartridge = build_gba_bootstrap_cartridge()?;
+    let gba_gamepak = build_gba_bootstrap_cartridge()?;
     let mut gba = GameBoyAdvance::try_new(
         bios.to_vec().into_boxed_slice(),
-        cartridge,
+        gba_gamepak,
         NullAudio::new(),
     ).map_err(|error| format!("Could not initialize GBA BIOS: {error}"))?;
     gba.set_game_boy_cartridge_detected(true);
@@ -200,7 +200,7 @@ fn boot_gb_cartridge_through_gba_bios(cartridge: GbCartridge, bios: &[u8]) -> Re
             // Transfer the already-parsed physical GB cartridge, including its
             // mapper/RAM state, to the SM83-owned bus only after the AGB BIOS
             // has relinquished the ARM7TDMI.
-            return GameBoy::from_cartridge(cartridge, ModelSelection::GbaCompatibility)
+            return GameBoy::from_cartridge(gb_cartridge, ModelSelection::GbaCompatibility)
                 .map_err(|error| format!("Could not attach GB cartridge after GBA handoff: {error}"));
         }
     }
