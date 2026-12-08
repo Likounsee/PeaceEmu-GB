@@ -355,12 +355,33 @@ mod tests {
         let mut bytes=rom(true);bytes[0x143]=0xC0;
         assert!(matches!(GameBoy::from_rom(bytes,ModelSelection::Dmg),Err(CartridgeError::CgbHardwareRequired)));
     }
+    #[test]
+    fn machine_post_boot_state_matches_each_hardware_profile() {
+        let cases = [
+            (ModelSelection::Auto, false, HardwareMode::Dmg, 0xAB, 0xCF, 0xFF, 0x00),
+            (ModelSelection::Cgb, false, HardwareMode::CgbCompatibility, 0x26, 0xFF, 0x00, 0x00),
+            (ModelSelection::Auto, true, HardwareMode::Cgb, 0x1E, 0xFF, 0x00, 0x00),
+            (ModelSelection::GbaCompatibility, false, HardwareMode::GbaCompatibilityDmg, 0x26, 0xFF, 0x00, 0x00),
+            (ModelSelection::GbaCompatibility, true, HardwareMode::GbaCompatibilityCgb, 0x1E, 0xFF, 0x00, 0x00),
+        ];
+        for (selection, cgb_cart, expected_mode, div, p1, obp0, obp1) in cases {
+            let game = GameBoy::from_rom(rom(cgb_cart), selection).unwrap();
+            assert_eq!(game.mode(), expected_mode);
+            assert_eq!(game.bus().read(0xFF04), div, "{expected_mode:?}");
+            assert_eq!(game.bus().read(0xFF00), p1, "{expected_mode:?}");
+            assert_eq!(game.bus().read(0xFF48), obp0, "{expected_mode:?}");
+            assert_eq!(game.bus().read(0xFF49), obp1, "{expected_mode:?}");
+            assert_eq!(game.bus().read(0xFF41) & 0x83, 0x81, "{expected_mode:?}");
+            assert_eq!(game.ppu().mode(), PpuMode::VBlank, "{expected_mode:?}");
+        }
+    }
+
     #[test] fn one_machine_steps_cpu_timer_and_ppu_together() {
         let mut gb=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
         let first=gb.step().unwrap();
         assert_eq!(first.machine_cycles,1);
         assert_eq!(gb.cpu().pc,0x101);
-        assert_eq!(gb.ppu().dot(),4);
+        assert_eq!(gb.ppu().dot(),409);
         assert_eq!(gb.bus().read(0xFF04),0xAB);
     }
     #[test] fn unrelated_interrupt_does_not_wake_cpu_from_stop() {
@@ -386,20 +407,25 @@ mod tests {
     #[test] fn joypad_press_wakes_the_cpu_from_stop() {
         let mut bytes=rom(false);bytes[0x100..0x104].copy_from_slice(&[0x10,0x00,0x00,0x00]);
         let mut gb=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
-        gb.step().unwrap();assert!(gb.cpu().is_stopped());assert_eq!(gb.ppu().dot(),0);
-        assert_eq!(gb.step().unwrap().machine_cycles,0);assert_eq!(gb.ppu().dot(),0);
+        gb.step().unwrap();assert!(gb.cpu().is_stopped());assert_eq!(gb.ppu().dot(),405);
+        assert_eq!(gb.step().unwrap().machine_cycles,0);assert_eq!(gb.ppu().dot(),405);
         gb.set_button(JoypadButton::A,true);
         assert!(!gb.cpu().is_stopped());
-        gb.step().unwrap();assert_eq!(gb.cpu().pc,0x103);assert_eq!(gb.ppu().dot(),4);
+        gb.step().unwrap();assert_eq!(gb.cpu().pc,0x103);assert_eq!(gb.ppu().dot(),409);
     }
     #[test] fn master_dot_runner_keeps_the_same_lcd_time_in_cgb_double_speed() {
         let mut normal=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
         let mut cgb=GameBoy::from_rom(rom(true),ModelSelection::Auto).unwrap();
         cgb.bus_mut().write(0xFF4D,1);assert!(cgb.bus_mut().handle_stop());
+        let normal_start=u32::from(normal.ppu().line())*456+u32::from(normal.ppu().dot());
+        let cgb_start=u32::from(cgb.ppu().line())*456+u32::from(cgb.ppu().dot());
         assert!(!normal.run_for_master_dots(440).unwrap());
         assert!(!cgb.run_for_master_dots(440).unwrap());
-        assert_eq!((normal.ppu().line(),normal.ppu().dot()),(0,440));
-        assert_eq!((cgb.ppu().line(),cgb.ppu().dot()),(0,440));
+        let frame_dots=154*456;
+        let normal_end=u32::from(normal.ppu().line())*456+u32::from(normal.ppu().dot());
+        let cgb_end=u32::from(cgb.ppu().line())*456+u32::from(cgb.ppu().dot());
+        assert_eq!((normal_end+frame_dots-normal_start)%frame_dots,440);
+        assert_eq!((cgb_end+frame_dots-cgb_start)%frame_dots,440);
     }
     #[test] fn bounded_cycle_runner_advances_lcd_off_games_without_spinning() {
         let mut gb=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
