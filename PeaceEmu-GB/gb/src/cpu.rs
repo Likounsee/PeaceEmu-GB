@@ -352,6 +352,22 @@ impl Sm83 {
                     bus.tick(4);
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
                 }
+                0xC2 | 0xCA | 0xD2 | 0xDA => {
+                    state.phase = CpuMicroPhase::ConditionalJumpLow { condition: (opcode >> 3) & 3 };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                0xE9 => {
+                    self.pc = self.hl();
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                0xC7 | 0xCF | 0xD7 | 0xDF | 0xE7 | 0xEF | 0xF7 | 0xFF => {
+                    state.phase = CpuMicroPhase::RstInternal { target: u16::from(opcode & 0x38) };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
                 0xC3 => {
                     state.phase = CpuMicroPhase::Immediate16Low;
                     bus.tick(4);
@@ -1202,7 +1218,12 @@ mod tests {
                 CpuMicroStepKind::MicroOperation
             });
             assert_eq!(outcome.machine_cycles, 1);
-            if cycle < 5 { assert_eq!(cpu.pc, 0x0103); }
+            let expected_pc = match cycle {
+                0 => 0x0101,
+                1 => 0x0102,
+                _ => 0x0103,
+            };
+            assert_eq!(cpu.pc, expected_pc);
         }
         assert_eq!(cpu.pc, 0x0108);
         assert_eq!(cpu.sp, 0xFFFC);
