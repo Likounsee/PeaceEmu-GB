@@ -5,13 +5,68 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemoryRegion { CartridgeRom, VideoRam, CartridgeRam, WorkRam, EchoRam, Oam, Unusable, Io, HighRam, InterruptEnable }
 
+/// Physical GBA RAM allocations as viewed by the CGB compatibility subsystem.
+/// The boxes are moved from the stopped GBA bus; they are not copied.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GbaLegacyRam {
+    ewram: Box<[u8]>,
+    iwram: Box<[u8]>,
+}
+
+impl GbaLegacyRam {
+    fn new(ewram: Box<[u8]>, iwram: Box<[u8]>) -> Result<Self, crate::CartridgeError> {
+        if ewram.len() != 0x40000 || iwram.len() != 0x8000 {
+            return Err(crate::CartridgeError::InvalidGbaLegacyRamSize {
+                ewram_actual: ewram.len(),
+                iwram_actual: iwram.len(),
+            });
+        }
+        Ok(Self { ewram, iwram })
+    }
+
+    /// CGB WRAM bytes occupy the low byte of each EWRAM halfword, starting at
+    /// GBA address 0x02010000. The upper halfword byte is electrically unused.
+    #[inline]
+    fn read_wram(&self, index: usize) -> u8 {
+        self.ewram[0x10000 + index * 2]
+    }
+
+    #[inline]
+    fn write_wram(&mut self, index: usize, value: u8) {
+        self.ewram[0x10000 + index * 2] = value;
+    }
+
+    /// CGB VRAM byte lanes are interleaved in each 32-bit IWRAM word:
+    /// A=bank0:$8000, B=bank0:$9000, C=bank1:$8000, D=bank1:$9000.
+    #[inline]
+    fn read_vram(&self, index: usize) -> u8 {
+        let bank = index / 0x2000;
+        let in_bank = index % 0x2000;
+        let page = in_bank / 0x1000;
+        let offset = in_bank % 0x1000;
+        self.iwram[offset * 4 + bank * 2 + page]
+    }
+
+    #[inline]
+    fn write_vram(&mut self, index: usize, value: u8) {
+        let bank = index / 0x2000;
+        let in_bank = index % 0x2000;
+        let page = in_bank / 0x1000;
+        let offset = in_bank % 0x1000;
+        self.iwram[offset * 4 + bank * 2 + page] = value;
+    }
+}
+
 /// Central CPU-visible DMG/CGB memory decoder.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryBus {
     mode: HardwareMode,
     cartridge: Cartridge,
+    // Empty in GBA compatibility mode: the physical GBA RAM allocations below
+    // are the backing stores for CGB WRAM and VRAM.
     vram: Box<[u8]>,
     wram: Box<[u8]>,
+    gba_legacy_ram: Option<GbaLegacyRam>,
     oam: Box<[u8]>,
     hram: Box<[u8]>,
     io: Box<[u8]>,
@@ -88,6 +143,7 @@ impl MemoryBus {
             cartridge,
             vram: Box::new([0; 0x4000]),
             wram: Box::new([0; 0x8000]),
+            gba_legacy_ram: None,
             oam: Box::new([0; 0xA0]),
             hram: Box::new([0; 0x7F]),
             io,
@@ -116,6 +172,60 @@ impl MemoryBus {
             hdma_cycles_remaining: 0,
         }
     }
+
+    /// Build a CGB compatibility bus over the exact RAM allocations used by the
+    /// preceding GBA BIOS. This moves the buffers and never snapshots/copies them.
+    pub(crate) fn new_with_gba_legacy_ram(
+        mode: HardwareMode,
+        cartridge: Cartridge,
+        ewram: Box<[u8]>,
+        iwram: Box<[u8]>,
+    ) -> Result<Self, crate::CartridgeError> {
+        if !mode.is_gba_compatibility() {
+            return Err(crate::CartridgeError::GbaLegacyRamRequiresCompatibilityMode);
+        }
+        let legacy_ram = GbaLegacyRam::new(ewram, iwram)?;
+        let mut bus = Self::new(mode, cartridge);
+        bus.vram = Vec::new().into_boxed_slice();
+        bus.wram = Vec::new().into_boxed_slice();
+        bus.gba_legacy_ram = Some(legacy_ram);
+        Ok(bus)
+    }
+
+    #[inline]
+    fn read_wram_index(&self, index: usize) -> u8 {
+        self.gba_legacy_ram.as_ref().map_or_else(
+            || self.wram[index],
+            |ram| ram.read_wram(index),
+        )
+    }
+
+    #[inline]
+    fn write_wram_index(&mut self, index: usize, value: u8) {
+        if let Some(ram) = self.gba_legacy_ram.as_mut() {
+            ram.write_wram(index, value);
+        } else {
+            self.wram[index] = value;
+        }
+    }
+
+    #[inline]
+    fn read_vram_index(&self, index: usize) -> u8 {
+        self.gba_legacy_ram.as_ref().map_or_else(
+            || self.vram[index],
+            |ram| ram.read_vram(index),
+        )
+    }
+
+    #[inline]
+    fn write_vram_index(&mut self, index: usize, value: u8) {
+        if let Some(ram) = self.gba_legacy_ram.as_mut() {
+            ram.write_vram(index, value);
+        } else {
+            self.vram[index] = value;
+        }
+    }
+
     #[inline]
     fn cgb_registers_accessible(&self) -> bool {
         self.mode.color_features_enabled()
@@ -168,7 +278,11 @@ impl MemoryBus {
     /// The CPU must keep executing HRAM-resident code while OAM DMA owns the bus.
     #[inline] pub(crate) fn cpu_stalled(&self)->bool {self.hdma_cycles_remaining!=0}
     pub(crate) fn is_valid(&self)->bool {
-        self.vram.len()==0x4000&&self.wram.len()==0x8000&&self.oam.len()==0xA0&&self.hram.len()==0x7F&&self.io.len()==0x80
+        (match &self.gba_legacy_ram {
+            Some(ram) => self.vram.is_empty() && self.wram.is_empty()
+                && ram.ewram.len() == 0x40000 && ram.iwram.len() == 0x8000,
+            None => self.vram.len() == 0x4000 && self.wram.len() == 0x8000,
+        }) && self.oam.len()==0xA0&&self.hram.len()==0x7F&&self.io.len()==0x80
         &&self.bg_palette_ram.len()==64&&self.obj_palette_ram.len()==64&&self.vram_bank<=1&&(1..=7).contains(&self.wram_bank)
         &&self.ppu_mode<=3&&self.ppu_mode==(self.io[0x41]&3)&&self.dma_cycles_remaining<=1280&&self.hdma_remaining_blocks<=128&&self.hdma_cycles_remaining<=8192
         &&self.hdma_source&0x0F==0&&(0x8000..=0x9FFF).contains(&self.hdma_destination)&&self.hdma_destination&0x0F==0
@@ -197,12 +311,12 @@ impl MemoryBus {
             0xA000..=0xBFFF => self.cartridge.read(address),
             0x8000..=0x9FFF => {
                 let bank = if self.cgb_registers_accessible() { self.vram_bank & 1 } else { 0 };
-                self.vram[usize::from(bank) * 0x2000 + usize::from(address - 0x8000)]
+                self.read_vram_index(usize::from(bank) * 0x2000 + usize::from(address - 0x8000))
             }
-            0xC000..=0xCFFF => self.wram[usize::from(address - 0xC000)],
+            0xC000..=0xCFFF => self.read_wram_index(usize::from(address - 0xC000)),
             0xD000..=0xDFFF => {
                 let bank = if self.cgb_registers_accessible() { self.wram_bank.max(1) & 7 } else { 1 };
-                self.wram[usize::from(bank) * 0x1000 + usize::from(address - 0xD000)]
+                self.read_wram_index(usize::from(bank) * 0x1000 + usize::from(address - 0xD000))
             }
             0xE000..=0xEFFF => self.read(address - 0x2000),
             0xF000..=0xFDFF => self.read(address - 0x2000),
@@ -234,12 +348,12 @@ impl MemoryBus {
             0x0000..=0x7FFF | 0xA000..=0xBFFF => self.cartridge.write(address, value),
             0x8000..=0x9FFF => {
                 let bank = if self.cgb_registers_accessible() { self.vram_bank & 1 } else { 0 };
-                self.vram[usize::from(bank) * 0x2000 + usize::from(address - 0x8000)] = value;
+                self.write_vram_index(usize::from(bank) * 0x2000 + usize::from(address - 0x8000), value);
             }
-            0xC000..=0xCFFF => self.wram[usize::from(address - 0xC000)] = value,
+            0xC000..=0xCFFF => self.write_wram_index(usize::from(address - 0xC000), value),
             0xD000..=0xDFFF => {
                 let bank = if self.cgb_registers_accessible() { self.wram_bank.max(1) & 7 } else { 1 };
-                self.wram[usize::from(bank) * 0x1000 + usize::from(address - 0xD000)] = value;
+                self.write_wram_index(usize::from(bank) * 0x1000 + usize::from(address - 0xD000), value);
             }
             0xE000..=0xEFFF => self.write(address - 0x2000, value),
             0xF000..=0xFDFF => self.write(address - 0x2000, value),
@@ -296,7 +410,7 @@ impl MemoryBus {
     #[inline] pub(crate) fn ppu_set_stat(&mut self, value: u8) { self.io[0x41] = value; self.ppu_mode = value & 3; }
     #[inline] pub(crate) fn ppu_read_vram(&self, bank: u8, address: u16) -> u8 {
         let bank = if self.cgb_registers_accessible() { bank & 1 } else { 0 };
-        self.vram[usize::from(bank) * 0x2000 + usize::from(address.wrapping_sub(0x8000) & 0x1FFF)]
+        self.read_vram_index(usize::from(bank) * 0x2000 + usize::from(address.wrapping_sub(0x8000) & 0x1FFF))
     }
     #[inline] pub(crate) fn ppu_read_oam(&self, index: usize) -> u8 { self.oam.get(index).copied().unwrap_or(0xFF) }
     #[inline] fn hdma_status(&self)->u8 {
@@ -325,7 +439,7 @@ impl MemoryBus {
         for offset in 0..16u16 {
             let value=self.read(self.hdma_source.wrapping_add(offset));
             let index=usize::from(bank)*0x2000+usize::from(self.hdma_destination.wrapping_add(offset).wrapping_sub(0x8000)&0x1FFF);
-            self.vram[index]=value;
+            self.write_vram_index(index, value);
         }
         self.hdma_source=self.hdma_source.wrapping_add(16);
         self.hdma_destination=0x8000|((self.hdma_destination.wrapping_add(16).wrapping_sub(0x8000))&0x1FFF);
