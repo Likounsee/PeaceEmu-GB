@@ -523,6 +523,27 @@ mod tests {
     }
 
     #[test]
+    fn gba_bios_handoff_waits_for_cartridge_detect_to_become_present() {
+        let bios = synthetic_bios_that_checks_gb_cartridge_detect();
+        let gba_gamepak = build_gba_bootstrap_cartridge().unwrap();
+        let mut gba = GameBoyAdvance::try_new(
+            bios.into_boxed_slice(),
+            gba_gamepak,
+            NullAudio::new(),
+        )
+        .expect("synthetic BIOS should initialize");
+
+        // The BIOS loops while WAITCNT bit 15 is low.
+        gba.frame();
+        assert!(!gba.is_legacy_mode_switch_pending());
+
+        // Raising the physical detect input must let the running BIOS proceed.
+        gba.set_game_boy_cartridge_detected(true);
+        gba.frame();
+        assert!(gba.is_legacy_mode_switch_pending());
+    }
+
+    #[test]
     fn gba_bios_handoff_selects_the_cgb_legacy_register_profile() {
         let mut rom = test_rom();
         rom[0x143] = 0xC0; // CGB-only cartridge.
