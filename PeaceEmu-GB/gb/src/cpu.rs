@@ -59,6 +59,7 @@ enum CpuMicroPhase {
     #[default]
     Fetch,
     Immediate8 { opcode: u8 },
+    Immediate8ToHl,
     ReadHlToRegister { register: u8 },
     ReadHlForAlu { operation: u8 },
     WriteHl { value: u8 },
@@ -242,6 +243,12 @@ impl Sm83 {
                 return Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 });
             }
 
+            if opcode == 0x36 {
+                state.phase = CpuMicroPhase::Immediate8ToHl;
+                bus.tick(4);
+                return Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 });
+            }
+
             // Register/memory transfer and ALU forms that access (HL).
             if (0x40..=0x7F).contains(&opcode) && opcode != 0x76 {
                 let destination = (opcode >> 3) & 7;
@@ -298,6 +305,12 @@ impl Sm83 {
                     self.retire_micro_instruction();
                     bus.tick(4);
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::Immediate8ToHl => {
+                    let value = self.fetch8(bus);
+                    state.phase = CpuMicroPhase::WriteHl { value };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
                 }
                 CpuMicroPhase::ReadHlToRegister { register } => {
                     let value = bus.read8(self.hl());
@@ -540,6 +553,22 @@ mod tests {
         assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::InstructionRetired);
         assert_eq!(cpu.a, 0x5A);
         assert_eq!(bus.ticks, 8);
+    }
+
+    #[test]
+    fn micro_step_splits_immediate_store_to_hl_into_three_cycles() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0102].copy_from_slice(&[0x36, 0x9C]); // LD (HL),$9C
+        let mut cpu = Sm83::new();
+        cpu.set_hl(0xC000);
+        let mut state = CpuMicroState::default();
+
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(bus.mem[0xC000], 0, "the memory write is a distinct third cycle");
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(bus.mem[0xC000], 0x9C);
+        assert_eq!(bus.ticks, 12);
     }
 
     #[test]
