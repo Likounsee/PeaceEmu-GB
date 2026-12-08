@@ -9,8 +9,12 @@ pub struct Joypad { select:u8, pressed:u8 }
 impl Default for Joypad {fn default()->Self{Self{select:0x30,pressed:0}}}
 impl Joypad {
     pub fn new()->Self{Self::default()}
-    /// P1 row selection after the boot ROM has completed (both rows selected).
+    /// DMG post-boot P1 state (both button groups selected).
     pub fn post_boot()->Self{Self{select:0x00,pressed:0}}
+    /// CGB/AGB boot ROMs leave both button groups unselected (P1 reads $FF).
+    pub(crate) fn post_boot_for_mode(mode:crate::HardwareMode)->Self {
+        Self{select:if mode.has_cgb_hardware(){0x30}else{0x00},pressed:0}
+    }
     #[inline] pub fn read(&self)->u8 {
         let mut low=0x0F;
         if self.select&0x10==0 {low&=!(self.pressed as u8)&0x0F;}
