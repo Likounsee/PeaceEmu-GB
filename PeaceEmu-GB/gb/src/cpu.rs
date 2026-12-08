@@ -235,11 +235,9 @@ impl Sm83 {
         self.instructions=self.instructions.wrapping_add(1);
         let cycles=if opcode==0xCB { let cb_opcode=self.fetch8(bus); self.exec_cb(bus,cb_opcode) } else { self.exec(bus,opcode,pc)? };
         if self.ime_delay>0 { self.ime_delay-=1; if self.ime_delay==0 { self.ime=true; } }
-        // STOP has already reset DIV through the bus and halts the CPU oscillator.
-        // Do not advance timer/serial/DMA clocks for the STOP instruction's idle period.
-        if !self.stopped {
-            bus.tick(u32::from(cycles)*4);
-        }
+        // The STOP fetch machine cycle completes before the oscillator halts.
+        // Subsequent calls while stopped consume no clock.
+        bus.tick(u32::from(cycles)*4);
         Ok(cycles)
     }
 
@@ -506,7 +504,10 @@ impl Sm83 {
                     let _padding = self.fetch8(bus);
                     if !bus.stop() { self.stopped = true; }
                     self.retire_micro_instruction();
-                    if !self.stopped { bus.tick(4); }
+                    // Complete the current fetch cycle before STOP freezes
+                    // the oscillator. A speed switch uses the pre-switch
+                    // clock domain for this final part of the cycle.
+                    bus.tick(4);
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
                 }
                 _ => {
@@ -1738,18 +1739,18 @@ mod tests {
     }
 
     #[test]
-    fn stop_freezes_the_cpu_clock_without_advancing_the_bus() {
+    fn stop_completes_its_fetch_cycle_then_freezes_the_bus() {
         let mut bus=TestBus::default();
         bus.mem[0x0100..0x0102].copy_from_slice(&[0x10,0x00]);
         let mut cpu=Sm83::new();
 
         assert_eq!(cpu.step(&mut bus).unwrap(),1);
         assert!(cpu.is_stopped());
-        assert_eq!(bus.ticks,0,"STOP must not clock timer, serial or DMA after halting");
+        assert_eq!(bus.ticks,4,"STOP's fetch cycle completes before the oscillator halts");
 
         bus.stalled=true;
         assert_eq!(cpu.step(&mut bus).unwrap(),0);
-        assert_eq!(bus.ticks,0,"a stopped CPU must remain frozen even if DMA was pending");
+        assert_eq!(bus.ticks,4,"a stopped CPU remains frozen even if DMA was pending");
     }
 
     #[test]
@@ -1856,7 +1857,7 @@ mod tests {
         assert_eq!(stop.machine_cycles, 1);
         assert_eq!(cpu.pc, 0x0102, "STOP consumes its padding byte");
         assert!(cpu.is_stopped());
-        assert_eq!(bus.ticks, 0, "STOP freezes the oscillator at the instruction boundary");
+        assert_eq!(bus.ticks, 4, "STOP completes its one machine cycle before freezing");
         assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::Stopped);
         assert_eq!(bus.ticks, 0);
         assert!(state.is_instruction_boundary());
