@@ -184,26 +184,27 @@ This audit is a source-level architecture review. It does not claim cycle-accura
 - This is a persistent monotonic timeline and an accounting boundary, not yet a shared priority event queue. Timer/serial/DMA still advance through their existing bus/CPU paths; sub-instruction event ordering remains future work.
 
 
-## Instruction-boundary device scheduler
+## Instruction-boundary and machine-cycle device scheduling
 
-- The SM83 now runs against a DeferredClockBus: memory reads/writes, interrupt sampling, STOP and DMA stall checks remain connected to the same MemoryBus, while CPU T-cycle requests are accumulated rather than advancing peripherals from inside the CPU call.
-- MachineScheduler::advance_devices is the single dispatch boundary after each CPU step. It advances CPU-clocked timer/serial/DMA first, then PPU (including HBlank DMA triggers), APU, and cartridge/RTC using the same clock deltas.
-- StepOutcome.scheduler exposes a fixed-size, allocation-free phase trace (CpuExecution, CpuClockDevices, Video, Audio, Cartridge). A regression test locks down the order.
-- This is a real centralization of the existing instruction-boundary scheduling contract. It does not make memory accesses cycle-timed: the CPU still performs an instruction atomically, and device events within an instruction are not interleaved at individual T-cycles. A future micro-operation CPU interface is still required for sub-instruction bus timing and a priority event queue.
+- The SM83 runs against a `DeferredClockBus`: memory reads/writes, interrupt sampling, STOP and DMA stall checks remain connected to the same `MemoryBus`, while CPU T-cycle requests are accumulated instead of advancing peripherals from inside the CPU call.
+- `MachineScheduler::advance_devices` is the centralized dispatch boundary after each CPU execution slice. It advances CPU-clocked timer/serial/DMA first, then PPU (including HBlank DMA triggers), APU, and cartridge/RTC using the same clock deltas.
+- `StepOutcome.scheduler` exposes a fixed-size, allocation-free phase trace (`CpuExecution`, `CpuClockDevices`, `Video`, `Audio`, `Cartridge`). A regression test locks down the order.
+- `GameBoy::step` remains the compatibility instruction-at-a-time API. The new `GameBoy::step_micro_op` routes one resumable SM83 machine-cycle slice through the same scheduler, so devices advance between micro-operations rather than only after an entire instruction.
+- This is still not a sub-T-cycle event queue: bus accesses occur within their machine-cycle call, with no individual T-cycle offsets or electrical-edge arbitration. A priority event queue and T-cycle bus phases remain future work.
 
 
 ## Ordered CPU bus-operation trace
 
-- DeferredClockBus now captures each CPU-issued memory read/write, interrupt acknowledgement and STOP signal in a fixed-capacity 16-entry trace. The trace is allocation-free in the emulation hot path and reports overflow explicitly.
-- StepOutcome exposes this ordered logical bus trace, allowing tests and future CPU micro-operation work to inspect the exact order of externally visible operations.
-- The trace intentionally has no cycle offsets: the current CPU still executes an entire instruction atomically and reports aggregate elapsed T-cycles. Do not interpret operation order as cycle-accurate bus timing. The next CPU refactor must move fetch/read/write/idle boundaries into resumable machine-cycle micro-operations before attaching timestamps.
+- `DeferredClockBus` captures CPU-issued memory reads/writes, interrupt acknowledgement and STOP signals in a fixed-capacity 16-entry trace. The trace is allocation-free in the emulation hot path and reports overflow explicitly.
+- `StepOutcome` exposes the ordered logical bus trace. The trace has no T-cycle offsets; it records operation order, not electrical timing. The micro-operation API now provides the machine-cycle boundaries around these logical operations, but does not timestamp individual bus phases.
 - Regression tests cover opcode fetch followed by an indirect memory read and opcode fetch followed by a memory write.
 
 
 ## Resumable SM83 micro-operation execution
 
-- Added a serializable `CpuMicroState` cursor and `Sm83::step_micro_op`, with explicit outcomes for a single micro-operation, instruction retirement, a stalled CPU, STOP, and atomic fallback.
-- The first migrated instruction slice executes register-only one-cycle instructions, `LD r,d8`, `LD rr,d16`, the `LD r,(HL)` / `LD (HL),r` families, `LD (HL),d8`, BC/DE indirect accumulator loads/stores, HL post-increment/decrement loads/stores, `ALU A,(HL)`, `INC/DEC (HL)`, and `JP a16` over separate machine-cycle calls. The absolute jump retains its fourth internal machine cycle before committing the new PC. Each migrated call reports one machine cycle; tests assert register/memory effects occur only on the correct later cycle.
-- Added `GameBoy::step_micro_op`, which routes each migrated micro-operation through the same central timer/DMA, PPU, APU, cartridge, interrupt and timeline scheduler. Legacy fallback instructions remain explicitly atomic and are advanced as a batch.
-- The micro-operation cursor is serializable separately from the machine save state. A regression test saves both while `LD B,d8` is between opcode fetch and operand read, restores them independently, and completes the instruction with continuous clocks.
-- Scope limitation: this is a vertical slice, not full SM83 microcode. CALL/RET, interrupt entry, CB-prefixed instructions, STOP and most remaining opcodes still use the atomic fallback. The scheduler does not yet model sub-T-cycle bus phases or arbitration at individual electrical edges.
+- Added a serializable `CpuMicroState` cursor and `Sm83::step_micro_op`, with explicit outcomes for a micro-operation, instruction retirement, a stalled CPU, STOP, and atomic fallback.
+- The resumable decoder now covers all 245 legal base opcodes and all 256 CB-prefixed opcodes. An exhaustive base-opcode test rejects any legal opcode that falls through to `AtomicFallback`; a second exhaustive test verifies the CB instruction 2/3/4 machine-cycle schedules.
+- Multi-cycle families expose their actual machine-cycle boundaries: immediate and 16-bit loads, register/memory transfers, ALU operations on `(HL)`, read-modify-write, indirect accumulator transfers, relative/absolute/conditional branches, CALL/RET/RETI, PUSH/POP/RST, interrupt entry, CB operations, STOP/HALT, 16-bit arithmetic, immediate ALU, high-page I/O, signed SP arithmetic and absolute `LD (a16),SP`.
+- CB `BIT (HL)` performs a read without a write; other CB read-modify-write forms separate the read and write cycles. Interrupt entry is split into acknowledge/internal/stack/vector phases. HALT idle is resumable and wakes on pending interrupt; the HALT bug suppresses only the next opcode-fetch increment.
+- `GameBoy::step_micro_op` sends each micro-operation through the central timer/DMA, PPU, APU, cartridge, interrupt and timeline scheduler. The serializable CPU cursor must be saved alongside the machine state when using this API.
+- This remains machine-cycle accuracy, not T-cycle bus accuracy. The legacy `GameBoy::step` API is retained for instruction-at-a-time execution; the AGB-to-SM83 physical bus/CPU/PPU ownership transition and internal CGB system-ROM phase are still separate unfinished work.
