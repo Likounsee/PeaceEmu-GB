@@ -1,6 +1,6 @@
 //! Coordinated GB/CGB machine: SM83, memory bus, timer, cartridge RTC and PPU.
 use serde::{Deserialize, Serialize};
-use crate::{Cartridge, CartridgeError, CpuBus, CpuFault, HardwareMode, JoypadButton, MemoryBus, ModelSelection, Ppu, Sm83};
+use crate::{Cartridge, CartridgeError, CpuBus, CpuFault, CpuMicroState, CpuMicroStepOutcome, HardwareMode, JoypadButton, MemoryBus, ModelSelection, Ppu, Sm83};
 
 /// Clock-domain work performed by one atomic SM83 instruction step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,6 +196,13 @@ pub struct StepOutcome {
     pub scheduler: SchedulerTrace,
     /// Ordered logical CPU bus operations; no cycle offsets are implied.
     pub bus: CpuBusTrace,
+}
+
+/// One CPU micro-operation plus the corresponding machine-wide clock dispatch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MachineMicroStepOutcome {
+    pub cpu: CpuMicroStepOutcome,
+    pub machine: StepOutcome,
 }
 
 /// Monotonic emulated-time counters owned by the machine scheduler.
@@ -481,6 +488,61 @@ impl GameBoy {
             oscillator_stopped,
         };
         Ok(StepOutcome {machine_cycles,frame_ready,clock,interrupts,timeline:self.timeline,scheduler,bus:bus_trace})
+    }
+
+    /// Execute one resumable CPU micro-operation and advance the machine scheduler.
+    ///
+    /// The caller owns and must serialize CpuMicroState alongside save states.
+    /// Migrated instructions advance one machine cycle per call. AtomicFallback
+    /// reports legacy instructions that still execute and clock as a whole.
+    pub fn step_micro_op(
+        &mut self,
+        state: &mut CpuMicroState,
+    ) -> Result<MachineMicroStepOutcome, CpuFault> {
+        let double_speed_during_step = self.bus.double_speed();
+        let requested_before = self.bus.interrupt_flags() & 0x1F;
+        let (cpu, elapsed_t_cycles, bus_trace) = {
+            let mut cpu_bus = DeferredClockBus::new(&mut self.bus);
+            let outcome = self.cpu.step_micro_op(&mut cpu_bus, state)?;
+            let (elapsed, trace) = cpu_bus.into_parts();
+            (outcome, elapsed, trace)
+        };
+        let oscillator_stopped = self.cpu.is_stopped();
+        let cpu_t_cycles = if oscillator_stopped { 0 } else {
+            elapsed_t_cycles.min(u32::from(u16::MAX)) as u16
+        };
+        let dots = if oscillator_stopped { 0 } else if double_speed_during_step {
+            u32::from(cpu_t_cycles) / 2
+        } else { u32::from(cpu_t_cycles) };
+        let (frame_ready, scheduler) = MachineScheduler::advance_devices(
+            &mut self.bus, &mut self.ppu, u32::from(cpu_t_cycles), dots,
+        );
+        if self.gba_legacy_handoff.is_some() {
+            self.gba_legacy_elapsed_dots =
+                self.gba_legacy_elapsed_dots.saturating_add(u64::from(dots));
+        }
+        self.timeline.cpu_t_cycles = self.timeline.cpu_t_cycles.saturating_add(u64::from(cpu_t_cycles));
+        self.timeline.cgb_dots = self.timeline.cgb_dots.saturating_add(u64::from(dots));
+        self.timeline.steps = self.timeline.steps.saturating_add(1);
+        if frame_ready { self.timeline.frames_completed = self.timeline.frames_completed.saturating_add(1); }
+
+        let requested = self.bus.interrupt_flags() & 0x1F;
+        let enabled = self.bus.interrupt_enable() & 0x1F;
+        let interrupts = InterruptSnapshot {
+            requested, enabled, pending: self.bus.cpu_pending_interrupts() & 0x1F,
+            raised: requested & !requested_before, cleared: requested_before & !requested,
+        };
+        let clock = ClockAdvance {
+            cpu_t_cycles, cgb_dots: dots,
+            agb_master_cycles_elapsed: self.gba_legacy_handoff.map(|_| dots.saturating_mul(4)),
+            agb_master_cycles: self.gba_master_cycles(),
+            double_speed_during_step, oscillator_stopped,
+        };
+        let machine = StepOutcome {
+            machine_cycles: cpu.machine_cycles, frame_ready, clock, interrupts,
+            timeline: self.timeline, scheduler, bus: bus_trace,
+        };
+        Ok(MachineMicroStepOutcome { cpu, machine })
     }
 
     /// Advance a bounded number of LCD master-clock dots, preserving frame pacing
@@ -1291,6 +1353,37 @@ mod tests {
             CpuBusOperation::Write {address:0xC001,value:0xA5},
         ]);
         assert_eq!(game.bus().read(0xC001),0xA5);
+    }
+
+    #[test]
+    fn machine_micro_steps_advance_devices_and_resume_after_save_state() {
+        let mut bytes = rom(false);
+        bytes[0x0100..0x0103].copy_from_slice(&[0x06, 0x42, 0x00]); // LD B,$42; NOP
+        let mut game = GameBoy::from_rom(bytes.clone(), ModelSelection::Auto).unwrap();
+        let mut cursor = CpuMicroState::default();
+
+        let first = game.step_micro_op(&mut cursor).unwrap();
+        assert_eq!(first.cpu.kind, crate::CpuMicroStepKind::MicroOperation);
+        assert_eq!(first.machine.clock.cpu_t_cycles, 4);
+        assert_eq!(first.machine.clock.cgb_dots, 4);
+        assert_eq!(first.machine.timeline.steps, 1);
+        assert_eq!(game.cpu().b, 0);
+
+        let machine_state = game.save_state().unwrap();
+        let cursor_bytes = bincode::serde::encode_to_vec(&cursor, bincode::config::standard()).unwrap();
+        let (mut restored_cursor, consumed): (CpuMicroState, usize) =
+            bincode::serde::decode_from_slice(&cursor_bytes, bincode::config::standard()).unwrap();
+        assert_eq!(consumed, cursor_bytes.len());
+        assert!(!restored_cursor.is_instruction_boundary());
+
+        let mut restored = GameBoy::from_rom(bytes, ModelSelection::Auto).unwrap();
+        restored.load_state(&machine_state).unwrap();
+        let second = restored.step_micro_op(&mut restored_cursor).unwrap();
+        assert_eq!(second.cpu.kind, crate::CpuMicroStepKind::InstructionRetired);
+        assert_eq!(second.machine.clock.cpu_t_cycles, 4);
+        assert_eq!(second.machine.timeline.cpu_t_cycles, 8);
+        assert_eq!(restored.cpu().b, 0x42);
+        assert!(restored_cursor.is_instruction_boundary());
     }
 
     #[test]
