@@ -1538,6 +1538,16 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn dispcnt_legacy_switch_bit_is_ignored_outside_the_bios() {
+        let mut gba = test_gba();
+        gba.cpu.pc = 0x0800_0000;
+        gba.sysbus.store_16(0x0400_0000, 1 << 3, MemoryAccess::NonSeq);
+        gba.sysbus.store_8(0x0400_0301, 0x80, MemoryAccess::NonSeq);
+        assert!(!gba.is_legacy_mode_switch_pending());
+        assert!(!gba.io_devs.gpu.dispcnt.cgb_mode);
+    }
+
+    #[test]
     fn game_boy_cartridge_detect_is_read_only_waitcnt_bit_15() {
         let mut gba = test_gba();
         let waitcnt = 0x0400_0204;
