@@ -669,7 +669,7 @@ mod tests {
         bus.tick(1);
         assert_eq!(bus.read(0xFE9F),0x9F^0x5A);
         assert_eq!(bus.dma_cycles_remaining(),0);
-        assert_eq!(bus.cpu_read(0xC000),0);
+        assert_eq!(bus.cpu_read(0xC000),0x5A);
     }
     #[test] fn oam_dma_defers_interrupt_service_until_external_bus_is_released() {
         use crate::Sm83;
