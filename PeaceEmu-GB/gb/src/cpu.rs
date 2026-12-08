@@ -1209,6 +1209,50 @@ mod tests {
     }
 
     #[test]
+    fn micro_step_services_interrupt_in_five_resumable_machine_cycles() {
+        let mut bus = TestBus::default();
+        bus.mem[0xFFFF] = 0x05; // VBlank and Timer enabled
+        bus.mem[0xFF0F] = 0x05; // Both pending; VBlank has priority.
+        let mut cpu = Sm83::new();
+        cpu.pc = 0x3456;
+        cpu.sp = 0xD000;
+        cpu.ime = true;
+        let mut state = CpuMicroState::default();
+
+        let first = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+        assert_eq!(first.kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(first.machine_cycles, 1);
+        assert_eq!(bus.mem[0xFF0F] & 0x01, 0, "selected IF bit is acknowledged on entry");
+        assert_ne!(bus.mem[0xFF0F] & 0x04, 0, "unselected pending interrupt remains set");
+        assert!(!cpu.ime);
+        assert_eq!(cpu.pc, 0x3456);
+        assert_eq!(cpu.sp, 0xD000);
+
+        // A DMA stall between interrupt phases must not consume the cursor.
+        let saved = state;
+        bus.stalled = true;
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::Stalled);
+        assert_eq!(state, saved);
+        bus.stalled = false;
+
+        for cycle in 1..5 {
+            let outcome = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+            assert_eq!(outcome.kind, if cycle == 4 {
+                CpuMicroStepKind::InstructionRetired
+            } else {
+                CpuMicroStepKind::MicroOperation
+            });
+            assert_eq!(outcome.machine_cycles, 1);
+        }
+        assert_eq!(cpu.pc, 0x0040);
+        assert_eq!(cpu.sp, 0xCFFE);
+        assert_eq!(bus.mem[0xCFFF], 0x34);
+        assert_eq!(bus.mem[0xCFFE], 0x56);
+        assert_eq!(bus.ticks, 24, "five interrupt cycles plus one DMA-stalled cycle");
+        assert!(state.is_instruction_boundary());
+    }
+
+    #[test]
     fn micro_step_splits_rst_vector_and_stack_writes() {
         let mut bus = TestBus::default();
         bus.mem[0x0100] = 0xEF; // RST $28
