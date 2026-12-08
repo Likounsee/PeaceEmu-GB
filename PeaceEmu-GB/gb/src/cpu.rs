@@ -38,6 +38,46 @@ pub enum CpuFault { IllegalOpcode { pc: u16, opcode: u8 } }
 impl core::fmt::Display for CpuFault { fn fmt(&self,f:&mut core::fmt::Formatter<'_>)->core::fmt::Result { match self { Self::IllegalOpcode{pc,opcode}=>write!(f,"illegal SM83 opcode 0x{opcode:02X} at 0x{pc:04X}") } } }
 impl std::error::Error for CpuFault {}
 
+/// Resumable execution cursor for the cycle-stepped CPU API.
+///
+/// Keep this alongside a machine save state when using step_micro_op; the
+/// regular instruction-at-a-time API does not use or mutate this cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct CpuMicroState {
+    phase: CpuMicroPhase,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+enum CpuMicroPhase {
+    #[default]
+    Fetch,
+    Immediate8 { opcode: u8 },
+    ReadHl { opcode: u8 },
+    WriteHl { opcode: u8, value: u8 },
+    Immediate16Low { opcode: u8 },
+    Immediate16High { opcode: u8, low: u8 },
+}
+
+/// Result of advancing the CPU by one micro-operation.
+///
+/// AtomicFallback explicitly identifies instructions that still use the
+/// legacy whole-instruction executor; callers must not treat those as one cycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CpuMicroStepKind {
+    MicroOperation,
+    InstructionRetired,
+    AtomicFallback,
+    Stalled,
+    Stopped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CpuMicroStepOutcome {
+    pub kind: CpuMicroStepKind,
+    /// Machine cycles consumed by this call. Atomic fallbacks may consume > 1.
+    pub machine_cycles: u8,
+}
+
 /// Sharp LR35902/SM83 register and execution state.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Sm83 {
@@ -138,6 +178,137 @@ impl Sm83 {
             bus.tick(u32::from(cycles)*4);
         }
         Ok(cycles)
+    }
+
+    /// Advance one resumable SM83 micro-operation.
+    ///
+    /// The initial vertical slice handles register-only one-cycle operations,
+    /// LD r,d8, LD A,(HL), LD (HL),A, and JP a16 as separate machine cycles.
+    /// Other instructions are explicitly reported as atomic fallbacks until
+    /// their bus sequencing has been migrated.
+    pub fn step_micro_op<B: CpuBus>(
+        &mut self,
+        bus: &mut B,
+        state: &mut CpuMicroState,
+    ) -> Result<CpuMicroStepOutcome, CpuFault> {
+        if self.stopped {
+            return Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::Stopped, machine_cycles: 0 });
+        }
+
+        if matches!(state.phase, CpuMicroPhase::Fetch) {
+            if bus.stalled() {
+                bus.tick(4);
+                return Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::Stalled, machine_cycles: 1 });
+            }
+            let pending = bus.pending_interrupts();
+            if (self.ime && pending != 0) || self.halted {
+                let cycles = self.step(bus)?;
+                return Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::AtomicFallback, machine_cycles: cycles });
+            }
+
+            let instruction_pc = self.pc;
+            let opcode = self.fetch8(bus);
+            self.instructions = self.instructions.wrapping_add(1);
+
+            // Instructions completed entirely by their opcode-fetch cycle.
+            if opcode == 0x00
+                || (opcode >= 0x40 && opcode <= 0x7F && opcode != 0x76 && ((opcode >> 3) & 7) != 6 && (opcode & 7) != 6)
+                || ((0x80..=0xBF).contains(&opcode) && opcode & 7 != 6)
+                || (opcode & 0xC7 == 0x04 && opcode & 7 != 6)
+                || (opcode & 0xC7 == 0x05 && opcode & 7 != 6)
+                || matches!(opcode, 0x07 | 0x0F | 0x17 | 0x1F | 0x27 | 0x2F | 0x37 | 0x3F)
+            {
+                let cycles = self.exec(bus, opcode, instruction_pc)?;
+                debug_assert_eq!(cycles, 1, "single-cycle micro-op classification drifted");
+                self.retire_micro_instruction();
+                bus.tick(4);
+                return Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 });
+            }
+
+            // LD r,d8 (excluding (HL), which requires a separate memory write).
+            if opcode & 0xC7 == 0x06 && (opcode >> 3) & 7 != 6 {
+                state.phase = CpuMicroPhase::Immediate8 { opcode };
+                bus.tick(4);
+                return Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 });
+            }
+
+            match opcode {
+                0x7E => {
+                    state.phase = CpuMicroPhase::ReadHl { opcode };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                0x77 => {
+                    state.phase = CpuMicroPhase::WriteHl { opcode, value: self.a };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                0xC3 => {
+                    state.phase = CpuMicroPhase::Immediate16Low { opcode };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                0xCB => {
+                    let cb_opcode = self.fetch8(bus);
+                    let cycles = self.exec_cb(bus, cb_opcode);
+                    self.retire_micro_instruction();
+                    if !self.stopped { bus.tick(u32::from(cycles) * 4); }
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::AtomicFallback, machine_cycles: cycles })
+                }
+                _ => {
+                    let cycles = self.exec(bus, opcode, instruction_pc)?;
+                    self.retire_micro_instruction();
+                    if !self.stopped { bus.tick(u32::from(cycles) * 4); }
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::AtomicFallback, machine_cycles: cycles })
+                }
+            }
+        } else {
+            let phase = state.phase;
+            state.phase = CpuMicroPhase::Fetch;
+            match phase {
+                CpuMicroPhase::Immediate8 { opcode } => {
+                    let value = self.fetch8(bus);
+                    self.write_r(bus, (opcode >> 3) & 7, value);
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::ReadHl { opcode: _ } => {
+                    self.a = bus.read8(self.hl());
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::WriteHl { opcode: _, value } => {
+                    bus.write8(self.hl(), value);
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::Immediate16Low { opcode } => {
+                    let low = self.fetch8(bus);
+                    state.phase = CpuMicroPhase::Immediate16High { opcode, low };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::Immediate16High { opcode: _, low } => {
+                    let high = self.fetch8(bus);
+                    self.pc = u16::from_le_bytes([low, high]);
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::Fetch => unreachable!("fetch phase handled above"),
+            }
+        }
+    }
+
+    #[inline]
+    fn retire_micro_instruction(&mut self) {
+        if self.ime_delay > 0 {
+            self.ime_delay -= 1;
+            if self.ime_delay == 0 { self.ime = true; }
+        }
     }
 
     #[inline] fn fetch8<B:CpuBus>(&mut self,b:&mut B)->u8 {
@@ -275,6 +446,78 @@ mod tests {
         fn tick(&mut self,t_cycles:u32){self.ticks=self.ticks.saturating_add(t_cycles);}
         fn stalled(&self)->bool{self.stalled}
     }
+    #[test]
+    fn micro_step_splits_register_immediate_load_into_two_machine_cycles() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0102].copy_from_slice(&[0x06, 0xA7]); // LD B,$A7
+        let mut cpu = Sm83::new();
+        let mut state = CpuMicroState::default();
+
+        let fetch = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+        assert_eq!(fetch.kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(fetch.machine_cycles, 1);
+        assert_eq!(cpu.pc, 0x0101);
+        assert_eq!(cpu.b, 0);
+        assert_eq!(bus.ticks, 4);
+
+        let operand = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+        assert_eq!(operand.kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(operand.machine_cycles, 1);
+        assert_eq!(cpu.pc, 0x0102);
+        assert_eq!(cpu.b, 0xA7);
+        assert_eq!(bus.ticks, 8);
+        assert_eq!(cpu.instructions, 1);
+    }
+
+    #[test]
+    fn micro_step_splits_indirect_load_into_opcode_and_memory_cycles() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100] = 0x7E; // LD A,(HL)
+        bus.mem[0xC000] = 0x5A;
+        let mut cpu = Sm83::new();
+        cpu.set_hl(0xC000);
+        let mut state = CpuMicroState::default();
+
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(cpu.a, 0x01, "A must not change during opcode fetch");
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(cpu.a, 0x5A);
+        assert_eq!(bus.ticks, 8);
+    }
+
+    #[test]
+    fn micro_step_splits_absolute_jump_into_three_machine_cycles() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0103].copy_from_slice(&[0xC3, 0x34, 0x12]);
+        let mut cpu = Sm83::new();
+        let mut state = CpuMicroState::default();
+
+        let first = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+        assert_eq!(first.kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(cpu.pc, 0x0101);
+        let second = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+        assert_eq!(second.kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(cpu.pc, 0x0102);
+        let third = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+        assert_eq!(third.kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(cpu.pc, 0x1234);
+        assert_eq!(bus.ticks, 12);
+    }
+
+    #[test]
+    fn micro_step_marks_unmigrated_call_as_atomic_fallback() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0103].copy_from_slice(&[0xCD, 0x08, 0x01]); // CALL $0108
+        let mut cpu = Sm83::new();
+        let mut state = CpuMicroState::default();
+
+        let outcome = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+        assert_eq!(outcome.kind, CpuMicroStepKind::AtomicFallback);
+        assert_eq!(outcome.machine_cycles, 6);
+        assert_eq!(cpu.pc, 0x0108);
+        assert_eq!(bus.ticks, 24);
+    }
+
     #[test]
     fn stop_freezes_the_cpu_clock_without_advancing_the_bus() {
         let mut bus=TestBus::default();
