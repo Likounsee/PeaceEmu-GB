@@ -289,6 +289,11 @@ impl MemoryBus {
     pub(crate) fn hdma_cycles_remaining(&self) -> u16 {
         self.hdma_cycles_remaining
     }
+
+    #[cfg(test)]
+    pub(crate) fn dma_cycles_remaining(&self) -> u16 {
+        self.dma_cycles_remaining
+    }
     pub(crate) fn is_valid(&self)->bool {
         (match &self.gba_legacy_ram {
             Some(ram) => self.mode.is_gba_compatibility()
