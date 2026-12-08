@@ -177,27 +177,27 @@ This audit is a source-level architecture review. It does not claim cycle-accura
 
 - `MachineTimeline` now owns monotonic machine-wide counters for CPU T-cycles, CGB master dots, completed CPU/device steps and VBlank boundaries.
 - `StepOutcome` includes the post-step cumulative snapshot as well as the per-step `ClockAdvance`.
-- CPU T-cycles and CGB dots remain separate domains; CGB double-speed conversion is accounted from the speed active during the instruction, while STOP-entry/STOP polling steps add zero oscillator time.
-- Both bounded runners now consume the actual clock deltas emitted by `GameBoy::step`, instead of estimating elapsed dots from machine-cycle counts. This prevents a STOP instruction that retires while halting the oscillator from incorrectly consuming the requested time budget.
+- CPU T-cycles and CGB dots remain separate domains; CGB double-speed conversion is accounted from the speed active during the instruction, while the STOP fetch cycle is clocked at the old speed before oscillator halt; later STOP polls add zero time.
+- Both bounded runners now consume the actual clock deltas emitted by `GameBoy::step`, instead of estimating elapsed dots from machine-cycle counts. This counts the STOP fetch cycle correctly while preventing later stopped polls from consuming the requested time budget.
 - Timeline counters are serialized in save-state format v4. Explicit v1/v2/v3 payload decoders migrate older states with zero cumulative timeline history rather than inventing elapsed time. Existing GBA handoff elapsed-dot provenance remains preserved when migrating v3.
 - Save-state validation checks the scheduler frame count against the PPU frame counter and, for GBA handoff machines, checks that cumulative CGB dots agree with the post-handoff elapsed-dot counter.
-- This is a persistent monotonic timeline and an accounting boundary, not yet a shared priority event queue. Timer/serial/DMA still advance through their existing bus/CPU paths; sub-instruction event ordering remains future work.
+- This is a persistent monotonic timeline and an accounting boundary, not yet a shared priority event queue. Device clocks now advance per T-cycle, while electrical event priority at a shared edge remains simplified.
 
 
 ## Instruction-boundary and machine-cycle device scheduling
 
-- The SM83 runs against a `DeferredClockBus`: memory reads/writes, interrupt sampling, STOP and DMA stall checks remain connected to the same `MemoryBus`, while CPU T-cycle requests are accumulated instead of advancing peripherals from inside the CPU call.
-- `MachineScheduler::advance_devices` is the centralized dispatch boundary after each CPU execution slice. It advances CPU-clocked timer/serial/DMA first, then PPU (including HBlank DMA triggers), APU, and cartridge/RTC using the same clock deltas.
+- The SM83 runs against a `LiveClockBus` connected to the same `MemoryBus` and PPU. Every requested CPU T-cycle advances timer/serial/DMA immediately; each corresponding LCD dot advances PPU (including HBlank DMA), APU and cartridge/RTC.
+- Production execution no longer defers device clocks until the CPU micro-operation returns. `MachineScheduler::advance_t_cycle` is called while the CPU cycle is in progress; the bulk `advance_devices` helper remains for focused scheduler tests.
 - `StepOutcome.scheduler` exposes a fixed-size, allocation-free phase trace (`CpuExecution`, `CpuClockDevices`, `Video`, `Audio`, `Cartridge`). A regression test locks down the order.
-- The public `GameBoy::step` API still returns one completed instruction, but now internally drains its resumable CPU micro-operations and dispatches devices after every machine cycle. This makes the micro-operation path active in the normal desktop execution loop without changing the caller-facing instruction API. DMA stalls inside an instruction retain the local cursor until the instruction retires; HALT idle and STOP polling still return as standalone scheduler slices.
-- This is still not a sub-T-cycle event queue: bus accesses occur within their machine-cycle call, with no individual T-cycle offsets or electrical-edge arbitration. A priority event queue and T-cycle bus phases remain future work.
+- The public `GameBoy::step` API still returns one completed instruction, but internally drains resumable CPU micro-operations. Each memory access advances to the T3 bus sample, executes against the live bus state, then completes the remaining T-cycles; DMA stalls retain the in-flight cursor.
+- This is not yet a fully electrical bus model. T1/T2/T3/T4 are represented at machine-cycle granularity, bus accesses are sampled in T3, and same-T-cycle event priority plus sub-T-cycle address/data transitions remain simplified.
 
 
 ## Ordered CPU bus-operation trace
 
-- `DeferredClockBus` captures CPU-issued memory reads/writes, interrupt acknowledgement and STOP signals in a fixed-capacity 16-entry trace. The trace is allocation-free in the emulation hot path and reports overflow explicitly.
-- `StepOutcome` exposes the ordered logical bus trace. The trace has no T-cycle offsets; it records operation order, not electrical timing. The micro-operation API now provides the machine-cycle boundaries around these logical operations, but does not timestamp individual bus phases.
-- Regression tests cover opcode fetch followed by an indirect memory read and opcode fetch followed by a memory write.
+- `LiveClockBus` captures CPU-issued memory reads/writes, interrupt acknowledgement and STOP signals in a fixed-capacity 16-entry trace. The trace is allocation-free in the emulation hot path and reports overflow explicitly.
+- `CpuBusTrace::timed_iter` exposes each operation with a 1-based T-cycle offset. The public instruction API merges per-micro-operation offsets into one instruction-relative trace.
+- Regression tests verify opcode/immediate/data samples at T3, VRAM access immediately before the PPU enters mode 3, and OAM DMA countdown after an FF46 write sampled at T3.
 
 
 ## Resumable SM83 micro-operation execution
@@ -207,7 +207,7 @@ This audit is a source-level architecture review. It does not claim cycle-accura
 - Multi-cycle families expose their actual machine-cycle boundaries: immediate and 16-bit loads, register/memory transfers, ALU operations on `(HL)`, read-modify-write, indirect accumulator transfers, relative/absolute/conditional branches, CALL/RET/RETI, PUSH/POP/RST, interrupt entry, CB operations, STOP/HALT, 16-bit arithmetic, immediate ALU, high-page I/O, signed SP arithmetic and absolute `LD (a16),SP`.
 - CB `BIT (HL)` performs a read without a write; other CB read-modify-write forms separate the read and write cycles. Interrupt entry is split into acknowledge/internal/stack/vector phases. HALT idle is resumable and wakes on pending interrupt; the HALT bug suppresses only the next opcode-fetch increment.
 - `GameBoy::step_micro_op` sends each micro-operation through the central timer/DMA, PPU, APU, cartridge, interrupt and timeline scheduler. The serializable CPU cursor must be saved alongside the machine state when using this API.
-- This remains machine-cycle accuracy, not T-cycle bus accuracy. Bus accesses are ordered within a machine-cycle slice, but their exact T-cycle placement and priority-event arbitration are not modeled. The AGB-to-SM83 physical bus/CPU/PPU ownership transition and internal CGB system-ROM phase are still separate unfinished work.
+- The CPU decoder still retires resumable work at machine-cycle boundaries, but the production adapter now samples memory in T3 and advances devices on every T-cycle. The exact electrical bus waveform, sub-T-cycle address/data timing and same-edge event priority are not modeled. The AGB-to-SM83 physical bus/CPU/PPU ownership transition and internal CGB system-ROM phase remain separate unfinished work.
 
 
 ## T-cycle device-clock dispatch (incremental)
@@ -218,7 +218,18 @@ The machine scheduler now advances CPU-clocked peripherals one T-cycle at a time
 - The scheduler interleaves each CGB LCD dot at its corresponding point in that T-cycle sequence: one dot per T-cycle at normal speed and one dot per two T-cycles at CGB double speed.
 - PPU mode transitions and HBlank DMA are therefore processed during the machine-cycle dispatch, before the next CPU micro-operation can access the bus.
 - APU and cartridge/RTC clocks advance alongside each LCD dot, preserving their CGB master-dot clock domain.
-- STOP slices with a halted oscillator advance neither T-cycles nor LCD dots. A CGB speed-switch STOP retains the speed domain active before the switch for its own clock conversion.
+- The STOP fetch machine cycle completes at the speed active before STOP; the oscillator then halts, so later STOP polls advance neither CPU T-cycles nor LCD dots. A CGB speed-switch STOP completes its final T-cycles in the pre-switch domain before toggling speed.
 - Regression tests cover the TIMA falling edge at T-cycle 16, the 2:1 CPU-T-cycle/LCD-dot relationship in double speed, and HBlank DMA beginning on a PPU transition then consuming the remaining T-cycles of that same scheduler slice.
 
-This improves peripheral clock interleaving, but it does **not** make CPU bus accesses T-cycle accurate: reads and writes are still issued at the beginning of their machine-cycle micro-operation, without individual T-cycle offsets. DMA arbitration still takes effect at the next CPU micro-operation boundary. A timestamped bus-phase model and same-T-cycle event priority remain required for electrical/bus accuracy.
+## T3 CPU bus sampling (incremental implementation)
+
+The production SM83 path now uses `LiveClockBus` rather than a deferred bus adapter.
+
+- Every memory read/write first advances T1 and T2, samples the CPU-visible bus in T3, then advances the remaining T3/T4 clock edges when the microcode completes its four-T-cycle request.
+- Timer, serial and DMA advance during those individual T-cycle edges. PPU, APU and cartridge/RTC advance on each associated LCD dot (one dot per T-cycle normally, one dot per two T-cycles in CGB double speed).
+- A PPU mode transition is visible to the next bus sample; a VRAM access sampled immediately before the mode-3 edge remains valid, while accesses sampled after that edge are blocked.
+- Writes that start OAM DMA are applied at their T3 sample. The two remaining T-cycles in that machine cycle already count toward DMA duration.
+- `CpuBusTrace::timed_iter` reports instruction-relative T-cycle sample offsets. Tests assert T3 offsets for opcode/immediate/data reads and writes.
+- STOP's opcode and padding are fetched in the same machine cycle. The cycle finishes at the old speed before DIV reset/speed-switch handling; ordinary STOP then freezes subsequent device clocks.
+
+The model is now T-cycle aware for device progression and T3 bus sampling, but it is not a full transistor/electrical bus model: address setup, data hold, exact edge priority for simultaneous PPU/DMA/timer events, and sub-T-cycle arbitration remain simplified. The actual AGB-to-SM83 CPU/bus/PPU ownership transfer and internal CGB system-ROM phase remain unfinished.
