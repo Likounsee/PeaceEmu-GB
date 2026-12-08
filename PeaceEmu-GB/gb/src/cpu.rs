@@ -91,6 +91,10 @@ enum CpuMicroPhase {
     RstInternal { target: u16 },
     RstPushHigh { target: u16, return_address: u16 },
     RstPushLow { target: u16, return_address: u16 },
+    AbsoluteAddressLow { is_read: bool },
+    AbsoluteAddressHigh { low: u8, is_read: bool },
+    AbsoluteReadA { address: u16 },
+    AbsoluteWriteA { address: u16, value: u8 },
 }
 
 /// Result of advancing the CPU by one micro-operation.
@@ -331,6 +335,11 @@ impl Sm83 {
             }
 
             match opcode {
+                0xEA | 0xFA => {
+                    state.phase = CpuMicroPhase::AbsoluteAddressLow { is_read: opcode == 0xFA };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
                 0xC3 => {
                     state.phase = CpuMicroPhase::Immediate16Low;
                     bus.tick(4);
