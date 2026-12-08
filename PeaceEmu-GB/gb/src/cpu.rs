@@ -205,12 +205,14 @@ impl Sm83 {
         if self.stopped {
             return Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::Stopped, machine_cycles: 0 });
         }
+        // DMA may begin between two micro-operations of one instruction. Keep
+        // the cursor untouched and clock the machine while the CPU is stalled.
+        if bus.stalled() {
+            bus.tick(4);
+            return Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::Stalled, machine_cycles: 1 });
+        }
 
         if matches!(state.phase, CpuMicroPhase::Fetch) {
-            if bus.stalled() {
-                bus.tick(4);
-                return Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::Stalled, machine_cycles: 1 });
-            }
             let pending = bus.pending_interrupts();
             if (self.ime && pending != 0) || self.halted {
                 let cycles = self.step(bus)?;
@@ -537,6 +539,28 @@ mod tests {
         assert_eq!(cpu.b, 0xA7);
         assert_eq!(bus.ticks, 8);
         assert_eq!(cpu.instructions, 1);
+    }
+
+    #[test]
+    fn micro_step_preserves_an_inflight_instruction_during_dma_stall() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0102].copy_from_slice(&[0x06, 0xA7]);
+        let mut cpu = Sm83::new();
+        let mut state = CpuMicroState::default();
+
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::MicroOperation);
+        bus.stalled = true;
+        let stalled = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+        assert_eq!(stalled.kind, CpuMicroStepKind::Stalled);
+        assert_eq!(cpu.pc, 0x0101);
+        assert_eq!(cpu.b, 0);
+        assert!(!state.is_instruction_boundary());
+        assert_eq!(bus.ticks, 8);
+
+        bus.stalled = false;
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(cpu.b, 0xA7);
+        assert_eq!(bus.ticks, 12);
     }
 
     #[test]
