@@ -3,6 +3,9 @@ use peaceemu_gb_core::{
     GameBoy, JoypadButton, ModelSelection, DOTS_PER_FRAME, GBA_SCREEN_WIDTH,
     GBA_SCREEN_HEIGHT, GBA_LEGACY_VIEWPORT_X, GBA_LEGACY_VIEWPORT_Y,
 };
+use rustboyadvance_core::prelude::{
+    GameBoyAdvance, GamepakBuilder, NullAudio, GBA_BIOS_SIZE,
+};
 use sdl2::audio::{AudioQueue, AudioSpecDesired};
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
@@ -158,6 +161,50 @@ fn build_machine(rom:&[u8],boot:Option<&[u8]>,model:ModelSelection)->Result<Game
     Ok(game)
 }
 
+fn build_gba_bootstrap_cartridge() -> Result<rustboyadvance_core::prelude::Cartridge, String> {
+    // The GB cartridge is exposed to the SM83 only after the GBA BIOS requests
+    // compatibility mode. Until that point the ARM7TDMI BIOS needs a valid,
+    // inert Game Pak object to construct the AGB machine.
+    let mut rom = vec![0; 0x200];
+    rom[0xa0..0xac].copy_from_slice(b"PEACEEMU GB ");
+    rom[0xac..0xb0].copy_from_slice(b"PEGB");
+    rom[0xb0..0xb2].copy_from_slice(b"01");
+    rom[0xb2] = 0x96;
+    GamepakBuilder::new()
+        .buffer(&rom)
+        .without_backup_to_file()
+        .build()
+        .map_err(|error| format!("Could not create inert GBA bootstrap cartridge: {error}"))
+}
+
+/// Execute the real user-supplied AGB BIOS until it requests the CGB-mode
+/// handoff. The CGB system-ROM phase and physical bus switch are still
+/// represented by the GB core's post-BIOS state at this stage.
+fn boot_gb_cartridge_through_gba_bios(rom: &[u8], bios: &[u8]) -> Result<GameBoy, String> {
+    if bios.len() != GBA_BIOS_SIZE {
+        return Err(format!("Invalid GBA BIOS: expected {GBA_BIOS_SIZE} bytes, got {}", bios.len()));
+    }
+    let cartridge = build_gba_bootstrap_cartridge()?;
+    let mut gba = GameBoyAdvance::try_new(
+        bios.to_vec().into_boxed_slice(),
+        cartridge,
+        NullAudio::new(),
+    ).map_err(|error| format!("Could not initialize GBA BIOS: {error}"))?;
+    gba.set_game_boy_cartridge_detected(true);
+
+    const MAX_BOOT_FRAMES: usize = 120;
+    for frame in 0..MAX_BOOT_FRAMES {
+        gba.frame();
+        if gba.is_legacy_mode_switch_pending() {
+            eprintln!("GBA BIOS requested legacy mode after {} frame(s)", frame + 1);
+            return build_machine(rom, None, ModelSelection::GbaCompatibility);
+        }
+    }
+    Err(format!(
+        "GBA BIOS did not request GB/CGB compatibility mode within {MAX_BOOT_FRAMES} frames"
+    ))
+}
+
 fn parse_model_selection(value:Option<&str>,default_model:ModelSelection)->Result<ModelSelection,String>{
     match value {
         None=>Ok(default_model),
@@ -172,7 +219,7 @@ fn parse_model_selection(value:Option<&str>,default_model:ModelSelection)->Resul
 
 fn run(default_model:ModelSelection)->Result<(),String>{
     let mut args=std::env::args().skip(1);
-    let first=args.next().ok_or("Usage: peaceemu-gb-desktop <game.gb|game.gbc> [--model auto|dmg|cgb|cgb-compat|gba] [--boot-rom <path>] [--keys <8 or 10 virtual-key-codes>]")?;
+    let first=args.next().ok_or("Usage: peaceemu-gb-desktop <game.gb|game.gbc> [--model auto|dmg|cgb|cgb-compat|gba] [--boot-rom <path>] [--bios <gba-bios.bin>] [--keys <8 or 10 virtual-key-codes>]")?;
     if first=="--help"||first=="-h"{
         println!("PeaceEmu GB/GBC {}\n\nUsage: peaceemu-gb-desktop <game.gb|game.gbc> [OPTIONS]\n\nOptions:\n  --model auto|dmg|cgb|cgb-compat|gba\n  --boot-rom <path>\n  --keys <8 or 10 virtual-key-codes>\n  -h, --help\n  -V, --version",env!("CARGO_PKG_VERSION"));
         return Ok(());
@@ -186,18 +233,36 @@ fn run(default_model:ModelSelection)->Result<(),String>{
     let model_value=rest.iter().position(|v|v=="--model").and_then(|i|rest.get(i+1)).map(String::as_str);
     let model=parse_model_selection(model_value,default_model)?;
     if model==ModelSelection::GbaCompatibility && rest.iter().any(|v|v=="--boot-rom") {
-        return Err("--boot-rom accepts only a 256-byte DMG or 2304-byte CGB boot ROM; GBA BIOS execution is not part of this legacy-mode host yet".into());
+        return Err("--boot-rom is not supported in GBA legacy mode; the GBA's internal CGB system-ROM phase is not yet modeled".into());
     }
     let boot=if let Some(i)=rest.iter().position(|v|v=="--boot-rom"){
         let path=rest.get(i+1).ok_or("--boot-rom requires a path")?;
         Some(std::fs::read(path).map_err(|error|format!("Could not read boot ROM: {error}"))?)
+    }else{None};
+    let bios=if let Some(i)=rest.iter().position(|v|v=="--bios"){
+        if model!=ModelSelection::GbaCompatibility {
+            return Err("--bios is only valid with --model gba".into());
+        }
+        let path=rest.get(i+1).ok_or("--bios requires a path")?;
+        let metadata=std::fs::metadata(path).map_err(|error|format!("Could not inspect GBA BIOS: {error}"))?;
+        if !metadata.is_file() || metadata.len()!=GBA_BIOS_SIZE as u64 {
+            return Err(format!("Invalid GBA BIOS: expected a regular {GBA_BIOS_SIZE}-byte file"));
+        }
+        let bytes=std::fs::read(path).map_err(|error|format!("Could not read GBA BIOS: {error}"))?;
+        if bytes.len()!=GBA_BIOS_SIZE {
+            return Err(format!("Invalid GBA BIOS: expected {GBA_BIOS_SIZE} bytes, got {}",bytes.len()));
+        }
+        Some(bytes)
     }else{None};
     let key_codes=if let Some(i)=rest.iter().position(|v|v=="--keys"){
         parse_keys(rest.get(i+1).ok_or("--keys requires eight or ten comma-separated virtual-key codes")?)
             .ok_or("--keys requires eight or ten comma-separated integer codes")?
     }else{DEFAULT_KEYS};
     let mut mapped_keys=key_codes.map(key_from_vk);
-    let mut game=build_machine(&rom,boot.as_deref(),model)?;
+    let mut game=match bios.as_deref(){
+        Some(bytes)=>boot_gb_cartridge_through_gba_bios(&rom,bytes)?,
+        None=>build_machine(&rom,boot.as_deref(),model)?,
+    };
     let battery_path=data_path(&rom_path,"sav",game.rom_fingerprint())?;
     if game.has_battery()&&battery_path.is_file(){
         let saved=std::fs::read(&battery_path).map_err(|error|format!("Could not read battery save: {error}"))?;
