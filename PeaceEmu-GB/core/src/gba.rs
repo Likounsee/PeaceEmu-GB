@@ -48,6 +48,30 @@ pub struct LegacyModeSwitchRequest {
     pub stop_keyinput: u16,
 }
 
+/// Ownership token for the physical RAM after a validated AGB BIOS request.
+///
+/// The request snapshot remains attached to the allocations until the receiving
+/// machine explicitly consumes this object. This is transition provenance, not
+/// proof that every physical AGB/CGB bus and display switch has been emulated.
+#[derive(Debug)]
+pub struct LegacyModeSwitchHandoff {
+    request: LegacyModeSwitchRequest,
+    ewram: Box<[u8]>,
+    iwram: Box<[u8]>,
+}
+
+impl LegacyModeSwitchHandoff {
+    #[inline]
+    pub fn request(&self) -> LegacyModeSwitchRequest {
+        self.request
+    }
+
+    /// Consume the handoff token at the GB/CGB boundary.
+    pub fn into_parts(self) -> (LegacyModeSwitchRequest, Box<[u8]>, Box<[u8]>) {
+        (self.request, self.ewram, self.iwram)
+    }
+}
+
 pub struct GameBoyAdvance {
     pub cpu: Box<Arm7tdmiCore<SysBus>>,
     pub(crate) sysbus: Shared<SysBus>,
@@ -1126,7 +1150,7 @@ impl GameBoyAdvance {
     pub fn into_legacy_ram(
         self,
         request: LegacyModeSwitchRequest,
-    ) -> Result<(Box<[u8]>, Box<[u8]>), Self> {
+    ) -> Result<LegacyModeSwitchHandoff, Self> {
         // The request is a capability tied to the exact stopped machine state.
         // Reject stale snapshots if any hardware prerequisite changed after polling.
         if self.legacy_mode_switch_request() != Some(request) {
@@ -1135,7 +1159,7 @@ impl GameBoyAdvance {
         let mut machine = self;
         let ewram = machine.sysbus.take_ewram();
         let iwram = machine.sysbus.take_iwram();
-        Ok((ewram, iwram))
+        Ok(LegacyModeSwitchHandoff { request, ewram, iwram })
     }
 
     pub fn get_game_title(&self) -> String {
