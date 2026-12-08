@@ -243,6 +243,40 @@ fn parse_model_selection(value:Option<&str>,default_model:ModelSelection)->Resul
     }
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+struct GbHostOptions<'a> {
+    model: Option<&'a str>,
+    boot_rom: Option<&'a str>,
+    gba_bios: Option<&'a str>,
+    keys: Option<&'a str>,
+}
+
+/// Parse every option exactly once. Rejecting unknown, duplicate, or incomplete
+/// flags avoids silently starting with the wrong hardware/firmware combination.
+fn parse_options(args: &[String]) -> Result<GbHostOptions<'_>, String> {
+    let mut options = GbHostOptions::default();
+    let mut index = 0;
+    while index < args.len() {
+        let flag = args[index].as_str();
+        let value = args.get(index + 1).ok_or_else(|| format!("{flag} requires a value"))?;
+        if value.starts_with("--") {
+            return Err(format!("{flag} requires a value"));
+        }
+        let slot = match flag {
+            "--model" => &mut options.model,
+            "--boot-rom" => &mut options.boot_rom,
+            "--bios" => &mut options.gba_bios,
+            "--keys" => &mut options.keys,
+            _ => return Err(format!("Unknown option '{flag}'")),
+        };
+        if slot.replace(value.as_str()).is_some() {
+            return Err(format!("Option '{flag}' may only be specified once"));
+        }
+        index += 2;
+    }
+    Ok(options)
+}
+
 fn run(default_model:ModelSelection)->Result<(),String>{
     let mut args=std::env::args().skip(1);
     let first=args.next().ok_or("Usage: peaceemu-gb-desktop <game.gb|game.gbc> [--model auto|dmg|cgb|cgb-compat|gba] [--boot-rom <path>] [--bios <gba-bios.bin>] [--keys <8 or 10 virtual-key-codes>]")?;
@@ -256,20 +290,18 @@ fn run(default_model:ModelSelection)->Result<(),String>{
     if !metadata.is_file()||metadata.len()>MAX_ROM_BYTES{return Err("ROM must be a regular file no larger than 16 MiB".into());}
     let rom=std::fs::read(&rom_path).map_err(|error|format!("Could not read ROM: {error}"))?;
     let rest=args.collect::<Vec<_>>();
-    let model_value=rest.iter().position(|v|v=="--model").and_then(|i|rest.get(i+1)).map(String::as_str);
-    let model=parse_model_selection(model_value,default_model)?;
-    if model==ModelSelection::GbaCompatibility && rest.iter().any(|v|v=="--boot-rom") {
+    let options=parse_options(&rest)?;
+    let model=parse_model_selection(options.model,default_model)?;
+    if model==ModelSelection::GbaCompatibility && options.boot_rom.is_some() {
         return Err("--boot-rom is not supported in GBA legacy mode; the GBA's internal CGB system-ROM phase is not yet modeled".into());
     }
-    let boot=if let Some(i)=rest.iter().position(|v|v=="--boot-rom"){
-        let path=rest.get(i+1).ok_or("--boot-rom requires a path")?;
-        Some(std::fs::read(path).map_err(|error|format!("Could not read boot ROM: {error}"))?)
-    }else{None};
-    let bios=if let Some(i)=rest.iter().position(|v|v=="--bios"){
+    let boot=options.boot_rom
+        .map(|path|std::fs::read(path).map_err(|error|format!("Could not read boot ROM: {error}")))
+        .transpose()?;
+    let bios=if let Some(path)=options.gba_bios{
         if model!=ModelSelection::GbaCompatibility {
             return Err("--bios is only valid with --model gba".into());
         }
-        let path=rest.get(i+1).ok_or("--bios requires a path")?;
         let metadata=std::fs::metadata(path).map_err(|error|format!("Could not inspect GBA BIOS: {error}"))?;
         if !metadata.is_file() || metadata.len()!=GBA_BIOS_SIZE as u64 {
             return Err(format!("Invalid GBA BIOS: expected a regular {GBA_BIOS_SIZE}-byte file"));
@@ -280,10 +312,11 @@ fn run(default_model:ModelSelection)->Result<(),String>{
         }
         Some(bytes)
     }else{None};
-    let key_codes=if let Some(i)=rest.iter().position(|v|v=="--keys"){
-        parse_keys(rest.get(i+1).ok_or("--keys requires eight or ten comma-separated virtual-key codes")?)
-            .ok_or("--keys requires eight or ten comma-separated integer codes")?
-    }else{DEFAULT_KEYS};
+    let key_codes=match options.keys{
+        Some(value)=>parse_keys(value)
+            .ok_or("--keys requires eight or ten comma-separated integer codes")?,
+        None=>DEFAULT_KEYS,
+    };
     let mut mapped_keys=key_codes.map(key_from_vk);
     let mut game=build_selected_machine(&rom,boot.as_deref(),model,bios.as_deref())?;
     let battery_path=data_path(&rom_path,"sav",game.rom_fingerprint())?;
@@ -508,6 +541,32 @@ mod tests {
         rom[0x100..0x104].copy_from_slice(&[0x00,0xC3,0x00,0x01]);
         rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
         rom
+    }
+
+    #[test]
+    fn gba_host_options_are_order_independent() {
+        let args = vec![
+            "--bios".into(), "gba.bin".into(),
+            "--keys".into(), "1,2,3,4,5,6,7,8".into(),
+            "--model".into(), "gba".into(),
+        ];
+        assert_eq!(
+            parse_options(&args).unwrap(),
+            GbHostOptions {
+                model: Some("gba"),
+                boot_rom: None,
+                gba_bios: Some("gba.bin"),
+                keys: Some("1,2,3,4,5,6,7,8"),
+            }
+        );
+    }
+
+    #[test]
+    fn gba_host_options_reject_unknown_duplicate_and_missing_values() {
+        assert!(parse_options(&vec!["--unknown".into(), "value".into()]).is_err());
+        assert!(parse_options(&vec!["--bios".into(), "a.bin".into(), "--bios".into(), "b.bin".into()]).is_err());
+        assert!(parse_options(&vec!["--bios".into()]).is_err());
+        assert!(parse_options(&vec!["--bios".into(), "--model".into()]).is_err());
     }
 
     #[test]
