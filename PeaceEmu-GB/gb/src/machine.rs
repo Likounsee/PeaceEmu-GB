@@ -291,6 +291,25 @@ mod tests {
     }
 
     #[test]
+    fn gba_legacy_startup_register_signatures_match_agb_post_boot_state() {
+        let dmg = GameBoy::from_rom(rom(false), ModelSelection::GbaCompatibility).unwrap();
+        assert_eq!(dmg.cpu().af(), 0x1100);
+        assert_eq!(dmg.cpu().bc(), 0x0100);
+        assert_eq!(dmg.cpu().de(), 0x0008);
+        assert_eq!(dmg.cpu().hl(), 0x007C);
+        assert_eq!(dmg.cpu().sp, 0xFFFE);
+        assert_eq!(dmg.cpu().pc, 0x0100);
+
+        let cgb = GameBoy::from_rom(rom(true), ModelSelection::GbaCompatibility).unwrap();
+        assert_eq!(cgb.cpu().af(), 0x1100);
+        assert_eq!(cgb.cpu().bc(), 0x0100);
+        assert_eq!(cgb.cpu().de(), 0xFF56);
+        assert_eq!(cgb.cpu().hl(), 0x000D);
+        assert_eq!(cgb.cpu().sp, 0xFFFE);
+        assert_eq!(cgb.cpu().pc, 0x0100);
+    }
+
+    #[test]
     fn gba_compatibility_mode_runs_dmg_and_cgb_carts_with_distinct_feature_sets() {
         let dmg = GameBoy::from_rom(rom(false), ModelSelection::GbaCompatibility).unwrap();
         assert_eq!(dmg.mode(), HardwareMode::GbaCompatibilityDmg);
