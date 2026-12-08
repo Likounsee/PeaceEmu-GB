@@ -28,7 +28,7 @@ impl core::fmt::Display for SaveStateError {
 impl std::error::Error for SaveStateError {}
 
 const SAVE_STATE_MAGIC:&[u8;8]=b"PGGBSTAT";
-const SAVE_STATE_VERSION:u16=2;
+const SAVE_STATE_VERSION:u16=3;
 const MAX_SAVE_STATE_BYTES:usize=64*1024*1024;
 /// Provenance captured by the AGB core when its BIOS requested CGB legacy mode.
 /// This records the validated request; it does not claim cycle-accurate bus switching.
@@ -52,6 +52,16 @@ struct GameBoySaveStateV1 {
     ppu: Ppu,
 }
 
+/// Version-two payload layout, before elapsed CGB dots were serialized.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GameBoySaveStateV2 {
+    mode: HardwareMode,
+    cpu: Sm83,
+    bus: MemoryBus,
+    ppu: Ppu,
+    gba_legacy_handoff: Option<GbaLegacyHandoffMetadata>,
+}
+
 
 /// One shared machine implementation for original DMG and CGB hardware.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,6 +72,10 @@ pub struct GameBoy {
     ppu:Ppu,
     #[serde(default)]
     gba_legacy_handoff: Option<GbaLegacyHandoffMetadata>,
+    /// CGB PPU dots elapsed since the AGB STOP boundary.
+    /// One CGB dot corresponds to four AGB master-clock cycles.
+    #[serde(default)]
+    gba_legacy_elapsed_dots: u64,
 }
 impl GameBoy {
     pub fn from_rom(rom:Vec<u8>,selection:ModelSelection)->Result<Self,CartridgeError> {
@@ -172,12 +186,20 @@ impl GameBoy {
             None=>MemoryBus::new(mode,cartridge),
         };
         let ppu=Ppu::post_boot(mode,&mut bus);
-        Ok(Self { mode,cpu:Sm83::new_for_mode(mode),bus,ppu,gba_legacy_handoff:None })
+        Ok(Self { mode,cpu:Sm83::new_for_mode(mode),bus,ppu,gba_legacy_handoff:None,gba_legacy_elapsed_dots:0 })
     }
     #[inline] pub fn mode(&self)->HardwareMode {self.mode}
     #[inline] pub fn is_gba_compatibility(&self)->bool {self.mode.is_gba_compatibility()}
     /// BIOS request provenance, present only for the explicit GBA handoff path.
     #[inline] pub fn gba_legacy_handoff(&self)->Option<GbaLegacyHandoffMetadata> {self.gba_legacy_handoff}
+    /// Number of CGB master-clock dots elapsed since the validated AGB STOP boundary.
+    #[inline] pub fn gba_legacy_elapsed_dots(&self)->u64 {self.gba_legacy_elapsed_dots}
+    /// AGB-domain master-clock position corresponding to the current CGB execution point.
+    /// CGB PPU dots run at 1/4 of the AGB master-clock frequency, including CGB double speed.
+    #[inline] pub fn gba_master_cycles(&self)->Option<u64> {
+        self.gba_legacy_handoff.map(|handoff| handoff.gba_master_cycles_at_handoff
+            .saturating_add(self.gba_legacy_elapsed_dots.saturating_mul(4)))
+    }
     /// Logical host surface size for the selected console display.
     /// The framebuffer itself remains 160×144; GBA legacy mode centers it
     /// using GBA_LEGACY_VIEWPORT_X/Y inside the returned 240×160 surface.
@@ -198,6 +220,9 @@ impl GameBoy {
         let t_cycles=u32::from(machine_cycles)*4;
         let dots=if self.cpu.is_stopped() {0}else if was_double_speed {t_cycles/2}else{t_cycles};
         let frame_ready=self.ppu.tick(&mut self.bus,dots);
+        if self.gba_legacy_handoff.is_some() {
+            self.gba_legacy_elapsed_dots=self.gba_legacy_elapsed_dots.saturating_add(u64::from(dots));
+        }
         self.bus.tick_apu(dots);
         self.bus.cartridge_mut().advance_cycles(u64::from(dots));
         Ok(StepOutcome {machine_cycles,frame_ready})
@@ -256,6 +281,7 @@ impl GameBoy {
     }
     fn is_valid(&self)->bool{
         let visible_ly=if self.ppu.line()==153&&self.ppu.dot()>=4{0}else{self.ppu.line()};
+        let clock_valid=self.gba_legacy_handoff.is_some() || self.gba_legacy_elapsed_dots==0;
         let handoff_valid=self.gba_legacy_handoff.is_none_or(|handoff|
             self.mode.is_gba_compatibility()
                 &&handoff.cartridge_detected
@@ -264,7 +290,7 @@ impl GameBoy {
                 &&handoff.arm7_next_pc<0x4000
                 &&handoff.gba_master_cycles_at_handoff>0);
         self.bus.mode()==self.mode&&self.bus.is_valid()&&self.ppu.is_valid()&&self.cpu.is_valid()
-            &&handoff_valid
+            &&handoff_valid&&clock_valid
             &&self.bus.read(0xFF44)==visible_ly&&self.bus.read(0xFF41)&3==self.ppu.mode() as u8
             &&self.ppu.lcd_enabled()==(self.bus.read(0xFF40)&0x80!=0)
     }
@@ -286,7 +312,7 @@ impl GameBoy {
     pub fn load_state(&mut self,data:&[u8])->Result<(),SaveStateError> {
         if data.len()<18||&data[..8]!=SAVE_STATE_MAGIC{return Err(SaveStateError::InvalidHeader);}
         let version=u16::from_le_bytes([data[8],data[9]]);
-        if version!=1&&version!=SAVE_STATE_VERSION{return Err(SaveStateError::UnsupportedVersion(version));}
+        if version!=1&&version!=2&&version!=SAVE_STATE_VERSION{return Err(SaveStateError::UnsupportedVersion(version));}
         let payload_len_u64=u64::from_le_bytes(data[10..18].try_into().map_err(|_|SaveStateError::InvalidHeader)?);
         if payload_len_u64>MAX_SAVE_STATE_BYTES as u64{return Err(SaveStateError::TooLarge);}
         let payload_len=payload_len_u64 as usize;
@@ -296,7 +322,14 @@ impl GameBoy {
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
             ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
             if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
-            Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu, gba_legacy_handoff:None }
+            Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu, gba_legacy_handoff:None, gba_legacy_elapsed_dots:0 }
+        } else if version==2 {
+            let (old,consumed)=bincode::serde::decode_from_slice::<GameBoySaveStateV2,_>(
+                &data[18..],bincode::config::standard().with_limit::<67108864>(),
+            ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
+            if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
+            Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu,
+                gba_legacy_handoff:old.gba_legacy_handoff,gba_legacy_elapsed_dots:0 }
         } else {
             let (current,consumed)=bincode::serde::decode_from_slice::<Self,_>(
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
