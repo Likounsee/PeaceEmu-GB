@@ -431,6 +431,40 @@ mod tests {
     }
 
     #[test]
+    fn gba_legacy_dmg_mode_uses_locked_hle_compatibility_palettes() {
+        let mut rom=vec![0;0x8000];
+        rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
+        let mut bus=MemoryBus::new(
+            HardwareMode::GbaCompatibilityDmg,
+            Cartridge::from_bytes(rom).unwrap(),
+        );
+
+        // The HLE CGB-system-ROM phase seeds compatibility palettes, but
+        // DMG-mode software cannot access the CGB palette index/data ports.
+        assert_eq!(bus.ppu_palette_color(false,0,1),0xFFADADAD);
+        assert_eq!(bus.ppu_palette_color(true,0,1),0xFFADADAD);
+        assert_eq!(bus.read(0xFF68),0xFF);
+        assert_eq!(bus.read(0xFF6A),0xFF);
+        bus.write(0xFF68,0x80);
+        bus.write(0xFF69,0x1F);
+        assert_eq!(bus.ppu_palette_color(false,0,1),0xFFADADAD);
+
+        bus.write(0xFF40,0x93);
+        bus.write(0xFF47,0xE4);
+        bus.write(0xFF48,0xE4);
+        bus.write(0x8000,0xFF); // Tile 0 row 0: color index 1.
+        bus.write(0xFE00,16);
+        bus.write(0xFE01,8);
+        bus.write(0xFE02,0);
+        bus.write(0xFE03,0);
+
+        let mut ppu=Ppu::new();
+        assert_eq!(ppu.background_pixel(&bus,0x93,0,0).1,0xFFADADAD);
+        ppu.render_sprites(&bus,0x93,0);
+        assert_eq!(ppu.framebuffer()[0],0xFFADADAD);
+    }
+
+    #[test]
     fn gba_legacy_cgb_mode_renders_native_cgb_palette_data() {
         let mut rom=vec![0;0x8000];
         rom[0x143]=0x80;rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
