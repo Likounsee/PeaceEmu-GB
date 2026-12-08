@@ -133,6 +133,11 @@ fn run_rom(
                 serial_output.push(byte);
             }
         }
+        // Check after the final instruction too; otherwise a ROM that reaches
+        // the success signature exactly at the budget boundary is misreported.
+        if is_mooneye_success(&game) {
+            return Ok(RomResult::Passed);
+        }
     }
 
     let cpu = game.cpu();
@@ -211,6 +216,19 @@ mod tests {
         let args = ["roms", "--model", "gba", "--boot-rom", "gba_bios.bin"]
             .into_iter().map(OsString::from);
         assert!(parse_args(args).unwrap_err().contains("GBA BIOS execution is not implemented"));
+    }
+
+    #[test]
+    fn mooneye_success_signature_checks_the_six_documented_registers() {
+        let mut rom = vec![0; 0x8000];
+        rom[0x147] = 0;
+        rom[0x148] = 0;
+        rom[0x149] = 0;
+        let mut game = GameBoy::from_rom(rom, ModelSelection::Auto).unwrap();
+        assert!(!is_mooneye_success(&game));
+        let cpu = game.cpu_mut();
+        (cpu.b, cpu.c, cpu.d, cpu.e, cpu.h, cpu.l) = (3, 5, 8, 13, 21, 34);
+        assert!(is_mooneye_success(&game));
     }
 
     #[test]
