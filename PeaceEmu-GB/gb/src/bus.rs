@@ -321,7 +321,6 @@ impl MemoryBus {
         self.set_oam_dma_t_cycles_remaining(remaining - 1);
     }
 
-    /// Migrate legacy OAM/HDMA counters while retaining the serialized layout.
     fn hdma_dots_remaining(&self) -> u16 {
         self.hdma_cycles_remaining & Self::HDMA_TRANSFER_MASK
     }
@@ -344,6 +343,7 @@ impl MemoryBus {
                 & (Self::HDMA_LEGACY_STALL_BIT | Self::HDMA_CANCEL_AFTER_BLOCK_BIT));
     }
 
+    /// Migrate legacy OAM/HDMA counters while retaining the serialized layout.
     pub(crate) fn migrate_legacy_dma_counters(&mut self, save_state_version: u16) {
         let oam_remaining = self.oam_dma_t_cycles_remaining();
         if save_state_version < 5
