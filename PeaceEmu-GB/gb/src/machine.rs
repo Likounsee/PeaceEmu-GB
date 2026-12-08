@@ -470,6 +470,34 @@ mod tests {
     }
 
     #[test]
+    fn gba_legacy_clock_does_not_advance_while_sm83_is_stopped() {
+        let metadata = GbaLegacyHandoffMetadata {
+            arm7_pc: 0x100,
+            arm7_next_pc: 0xF8,
+            cartridge_detected: true,
+            cgb_mode_requested: true,
+            stop_keyinput: 0x03FF,
+            gba_master_cycles_at_handoff: 123_456,
+        };
+        let mut bios_rom = rom(true);
+        bios_rom[0x100..0x102].copy_from_slice(&[0x10, 0x00]); // STOP
+        let mut game = GameBoy::from_cartridge_with_gba_legacy_handoff(
+            Cartridge::from_bytes(bios_rom).unwrap(),
+            ModelSelection::GbaCompatibility,
+            vec![0; 0x40000].into_boxed_slice(),
+            vec![0; 0x8000].into_boxed_slice(),
+            metadata,
+        ).unwrap();
+
+        game.step().unwrap();
+        assert!(game.cpu().is_stopped());
+        assert_eq!(game.gba_legacy_elapsed_dots(), 0);
+        assert_eq!(game.gba_master_cycles(), Some(metadata.gba_master_cycles_at_handoff));
+        assert!(!game.run_for_master_dots(128).unwrap());
+        assert_eq!(game.gba_legacy_elapsed_dots(), 0);
+    }
+
+    #[test]
     fn version_two_save_states_migrate_handoff_provenance_without_inventing_elapsed_time() {
         let metadata = GbaLegacyHandoffMetadata {
             arm7_pc: 0x100,
