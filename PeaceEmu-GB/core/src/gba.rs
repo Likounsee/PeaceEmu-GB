@@ -1713,9 +1713,12 @@ mod dma_execution_tests {
         let request = gba
             .legacy_mode_switch_request()
             .expect("restored hardware prerequisites must produce a fresh request");
-        let (ewram, iwram) = gba
+        let handoff = gba
             .into_legacy_ram(request)
             .unwrap_or_else(|_| panic!("validated BIOS handoff must consume the stopped GBA machine"));
+        assert_eq!(handoff.request(), request);
+        let (request, ewram, iwram) = handoff.into_parts();
+        assert_eq!(request, stale_request);
         assert_eq!(ewram.len(), 0x40000);
         assert_eq!(iwram.len(), 0x8000);
         assert_eq!(ewram[0x10000], 0xA5);
