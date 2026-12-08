@@ -561,6 +561,47 @@ mod tests {
     }
 
     #[test]
+    fn cgb_boot_rom_reads_the_transferred_physical_ram_before_unmapping() {
+        let mut rom = vec![0; 0x8000];
+        rom[0x143] = 0x80;
+        rom[0x100..0x104].copy_from_slice(&[0x00, 0xC3, 0x00, 0x01]);
+        let cartridge = GbCartridge::from_bytes(rom).unwrap();
+        let agb_bios = synthetic_bios_that_seeds_legacy_ram();
+
+        // CGB boot firmware reads the WRAM and VRAM aliases while the boot
+        // overlay is still mapped. No host-side copy seeds these registers.
+        let mut cgb_boot = vec![0; 0x900];
+        cgb_boot[0..3].copy_from_slice(&[0xFA, 0x00, 0xC0]); // LD A, ($C000)
+        cgb_boot[3] = 0x47; // LD B, A
+        cgb_boot[4..7].copy_from_slice(&[0xFA, 0x00, 0x80]); // LD A, ($8000)
+        cgb_boot[7] = 0x4F; // LD C, A
+
+        let mut game = boot_gb_cartridge_through_gba_bios(
+            cartridge, &agb_bios, Some(&cgb_boot),
+        ).expect("AGB BIOS should transfer RAM and start the CGB boot ROM");
+
+        assert_eq!(game.cpu().pc, 0);
+        assert_eq!(game.bus().read(0), 0xFA, "CGB boot overlay must be mapped");
+        assert_eq!(game.bus().read(0xFF40), 0, "LCD must begin in boot-time reset state");
+        assert_eq!(game.bus().read(0xFF44), 0, "LY must begin at line zero");
+        assert!(!game.ppu().lcd_enabled(), "PPU must not inherit the GBA LCD state");
+
+        game.step().unwrap();
+        game.step().unwrap();
+        assert_eq!(game.cpu().b, 0x42, "CGB firmware must read transferred EWRAM as WRAM");
+        game.step().unwrap();
+        game.step().unwrap();
+        assert_eq!(game.cpu().c, 0xA5, "CGB firmware must read transferred IWRAM as VRAM");
+
+        let state = game.save_state().unwrap();
+        game.step().unwrap();
+        game.load_state(&state).unwrap();
+        assert_eq!(game.cpu().b, 0x42);
+        assert_eq!(game.cpu().c, 0xA5);
+        assert_eq!(game.bus().read(0), 0xFA, "boot overlay must survive save/load");
+    }
+
+    #[test]
     fn gba_handoff_moves_the_existing_mapper_state_into_the_sm83_bus() {
         let mut rom=vec![0;4*0x4000];
         for (bank,bytes) in rom.chunks_exact_mut(0x4000).enumerate(){bytes.fill(bank as u8);}
