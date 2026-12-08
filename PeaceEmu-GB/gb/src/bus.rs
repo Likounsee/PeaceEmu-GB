@@ -544,7 +544,12 @@ impl MemoryBus {
         let bank = if self.cgb_registers_accessible() { bank & 1 } else { 0 };
         self.read_vram_index(usize::from(bank) * 0x2000 + usize::from(address.wrapping_sub(0x8000) & 0x1FFF))
     }
-    #[inline] pub(crate) fn ppu_read_oam(&self, index: usize) -> u8 { self.oam.get(index).copied().unwrap_or(0xFF) }
+    /// OAM DMA owns the OAM port while active; the PPU sees unavailable data
+    /// rather than racing a DMA write on the same LCD dot.
+    #[inline] pub(crate) fn ppu_read_oam(&self, index: usize) -> u8 {
+        if self.oam_dma_dots_remaining()!=0 { return 0xFF; }
+        self.oam.get(index).copied().unwrap_or(0xFF)
+    }
     #[inline] fn hdma_status(&self)->u8 {
         if self.hdma_active {(self.hdma_remaining_blocks.saturating_sub(1) as u8)&0x7F}
         else if self.hdma_remaining_blocks==0 {0xFF}

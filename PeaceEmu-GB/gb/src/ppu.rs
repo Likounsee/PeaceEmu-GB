@@ -30,6 +30,48 @@ pub struct Ppu {
     bg_priority:Box<[bool]>,
     transfer_end:u16,
     lcd_enabled:bool,
+    /// First ten Y-matching OAM entries sampled during this line's mode-2 scan.
+    selected_sprites:[Sprite;10],
+    selected_sprite_count:u8,
+}
+
+/// Exact version-4 PPU payload shape, kept solely for save-state migration.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct PpuSaveStateV4 {
+    dot:u16,
+    line:u8,
+    mode:PpuMode,
+    stat_line:bool,
+    window_line:u8,
+    line_rendered:bool,
+    frame_count:u64,
+    framebuffer:Box<[u32]>,
+    bg_ids:Box<[u8]>,
+    bg_priority:Box<[bool]>,
+    transfer_end:u16,
+    lcd_enabled:bool,
+}
+
+impl PpuSaveStateV4 {
+    pub(crate) fn from_current(ppu:&Ppu)->Self {
+        Self {
+            dot:ppu.dot,line:ppu.line,mode:ppu.mode,stat_line:ppu.stat_line,
+            window_line:ppu.window_line,line_rendered:ppu.line_rendered,
+            frame_count:ppu.frame_count,framebuffer:ppu.framebuffer.clone(),
+            bg_ids:ppu.bg_ids.clone(),bg_priority:ppu.bg_priority.clone(),
+            transfer_end:ppu.transfer_end,lcd_enabled:ppu.lcd_enabled,
+        }
+    }
+
+    pub(crate) fn into_current(self)->Ppu {
+        Ppu {
+            dot:self.dot,line:self.line,mode:self.mode,stat_line:self.stat_line,
+            window_line:self.window_line,line_rendered:self.line_rendered,
+            frame_count:self.frame_count,framebuffer:self.framebuffer,bg_ids:self.bg_ids,
+            bg_priority:self.bg_priority,transfer_end:self.transfer_end,lcd_enabled:self.lcd_enabled,
+            selected_sprites:[Sprite::default();10],selected_sprite_count:0,
+        }
+    }
 }
 impl Default for Ppu {
     fn default()->Self { Self::new() }
@@ -38,7 +80,8 @@ impl Ppu {
     pub fn new()->Self {
         Self { dot:0,line:0,mode:PpuMode::VBlank,stat_line:false,window_line:0,
             line_rendered:false,frame_count:0,framebuffer:Box::new([WHITE;SCREEN_WIDTH*SCREEN_HEIGHT]),
-            bg_ids:Box::new([0;SCREEN_WIDTH]),bg_priority:Box::new([false;SCREEN_WIDTH]),transfer_end:252,lcd_enabled:true }
+            bg_ids:Box::new([0;SCREEN_WIDTH]),bg_priority:Box::new([false;SCREEN_WIDTH]),transfer_end:252,lcd_enabled:true,
+            selected_sprites:[Sprite::default();10],selected_sprite_count:0 }
     }
     /// Construct the LCD state left by the selected hardware boot ROM.
     pub(crate) fn post_boot(mode: HardwareMode, bus: &mut MemoryBus) -> Self {
@@ -54,19 +97,32 @@ impl Ppu {
         ppu.line_rendered = false;
         ppu.transfer_end = 252;
         ppu.lcd_enabled = true;
+        ppu.selected_sprites=[Sprite::default();10];
+        ppu.selected_sprite_count=0;
         bus.ppu_set_ly(visible_ly);
         bus.ppu_set_stat(stat);
         ppu
     }
 
-    pub(crate) fn reset_for_boot(&mut self){self.dot=0;self.line=0;self.mode=PpuMode::HBlank;self.stat_line=false;self.window_line=0;self.line_rendered=false;self.transfer_end=252;self.lcd_enabled=false;}
-        pub(crate) fn is_valid(&self)->bool { self.dot<456&&self.line<154&&self.framebuffer.len()==SCREEN_WIDTH*SCREEN_HEIGHT&&self.bg_ids.len()==SCREEN_WIDTH&&self.bg_priority.len()==SCREEN_WIDTH&&self.window_line<=144&&(252..456).contains(&self.transfer_end) }
+    pub(crate) fn reset_for_boot(&mut self){self.dot=0;self.line=0;self.mode=PpuMode::HBlank;self.stat_line=false;self.window_line=0;self.line_rendered=false;self.transfer_end=252;self.lcd_enabled=false;self.selected_sprites=[Sprite::default();10];self.selected_sprite_count=0;}
+        pub(crate) fn is_valid(&self)->bool { self.dot<456&&self.line<154&&self.framebuffer.len()==SCREEN_WIDTH*SCREEN_HEIGHT&&self.bg_ids.len()==SCREEN_WIDTH&&self.bg_priority.len()==SCREEN_WIDTH&&self.window_line<=144&&(252..456).contains(&self.transfer_end)&&self.selected_sprite_count<=10 }
     #[inline] pub fn lcd_enabled(&self)->bool { self.lcd_enabled }
     #[inline] pub fn dot(&self)->u16 { self.dot }
     #[inline] pub fn line(&self)->u8 { self.line }
     #[inline] pub fn mode(&self)->PpuMode { self.mode }
     #[inline] pub fn frame_count(&self)->u64 { self.frame_count }
     #[inline] pub fn framebuffer(&self)->&[u32] { &self.framebuffer[..] }
+
+    /// Rebuild the scanline selection when restoring a pre-v5 save state.
+    /// Older payloads did not retain the mode-2 OAM sampling latch.
+    pub(crate) fn migrate_legacy_oam_scan(&mut self,bus:&MemoryBus) {
+        self.selected_sprites=[Sprite::default();10];
+        self.selected_sprite_count=0;
+        if self.line>=144 || !self.lcd_enabled {return;}
+        let scanned=usize::from(self.dot.div_ceil(2)).min(40);
+        for index in 0..scanned {self.scan_oam_entry(bus,index);}
+        if self.dot>=80 {self.transfer_end=self.calculate_transfer_end(bus,bus.read(0xFF40));}
+    }
 
     /// Advance the PPU by LCD dots. Returns true once when a new VBlank frame begins.
     /// Interrupts are committed immediately for standalone callers.
@@ -93,13 +149,21 @@ impl Ppu {
                 self.lcd_enabled=false;
                 self.dot=0;self.line=0;self.mode=PpuMode::HBlank;self.window_line=0;
                 self.line_rendered=false;self.stat_line=false;self.transfer_end=252;
+                self.selected_sprites=[Sprite::default();10];self.selected_sprite_count=0;
                 bus.ppu_set_ly(0);
                 let stat=(bus.read(0xFF41)&0x78)|0x80;
                 bus.ppu_set_stat(stat);
                 continue;
             }
             self.lcd_enabled=true;
-            if self.dot==0 && self.line<144 {self.transfer_end=self.calculate_transfer_end(bus,lcdc);}
+            if self.dot==0 && self.line<144 {
+                self.selected_sprites=[Sprite::default();10];
+                self.selected_sprite_count=0;
+            }
+            if self.line<144 && self.dot<80 && self.dot&1==0 {
+                self.scan_oam_entry(bus,usize::from(self.dot/2));
+            }
+            if self.line<144 && self.dot==80 {self.transfer_end=self.calculate_transfer_end(bus,lcdc);}
             let next_mode=if self.line>=144 {PpuMode::VBlank}
                 else if self.dot<80 {PpuMode::OamSearch}
                 else if self.dot<self.transfer_end {PpuMode::Transfer}
@@ -117,6 +181,8 @@ impl Ppu {
                 self.dot=0;
                 self.line=self.line.wrapping_add(1);
                 self.line_rendered=false;
+                self.selected_sprites=[Sprite::default();10];
+                self.selected_sprite_count=0;
                 if self.line>=154 {self.line=0;self.window_line=0;}
                 bus.ppu_set_ly(self.line);
                 if self.line==144 {
@@ -129,24 +195,31 @@ impl Ppu {
         frame_ready
     }
 
+    fn scan_oam_entry(&mut self,bus:&MemoryBus,index:usize) {
+        if index>=40 || self.selected_sprite_count>=10 {return;}
+        let base=index*4;
+        let y=bus.ppu_read_oam(base);
+        let top=i16::from(y)-16;
+        let height=if bus.read(0xFF40)&0x04!=0 {16i16}else{8i16};
+        if (self.line as i16)<top || (self.line as i16)>=top+height {return;}
+        let sprite=Sprite {
+            y:top,x:i16::from(bus.ppu_read_oam(base+1))-8,
+            tile:bus.ppu_read_oam(base+2),attr:bus.ppu_read_oam(base+3),index:index as u8,
+        };
+        let slot=usize::from(self.selected_sprite_count);
+        self.selected_sprites[slot]=sprite;
+        self.selected_sprite_count+=1;
+    }
+
     fn calculate_transfer_end(&self,bus:&MemoryBus,lcdc:u8)->u16 {
         let scx=bus.read(0xFF43);
         let mut end=252+u16::from(scx&7);
         if lcdc&0x02!=0 {
-            let height=if lcdc&0x04!=0{16i16}else{8i16};
-            let mut selected=0;
-            for index in 0..40usize {
-                let top=i16::from(bus.ppu_read_oam(index*4))-16;
-                if (self.line as i16)>=top&&(self.line as i16)<top+height {
-                    if selected<10 {
-                        let raw_x=bus.ppu_read_oam(index*4+1);
-                        if raw_x>0&&raw_x<168 {
-                            let phase=raw_x.wrapping_add(scx)&7;
-                            end+=u16::from(11-phase.min(5));
-                        }
-                    }
-                    selected+=1;
-                    if selected==10{break;}
+            for sprite in self.selected_sprites.iter().take(usize::from(self.selected_sprite_count)) {
+                let raw_x=(sprite.x+8) as u8;
+                if raw_x>0&&raw_x<168 {
+                    let phase=raw_x.wrapping_add(scx)&7;
+                    end+=u16::from(11-phase.min(5));
                 }
             }
         }
@@ -183,7 +256,11 @@ impl Ppu {
             self.framebuffer[y*SCREEN_WIDTH+x]=bg_color;
         }
         if used_window {self.window_line=self.window_line.wrapping_add(1);}
-        if lcdc&0x02!=0 {self.render_sprites(bus,lcdc,y);}
+        if lcdc&0x02!=0 {
+            let count=usize::from(self.selected_sprite_count);
+            let selected=self.selected_sprites;
+            self.render_sprites_from_selection(bus,lcdc,y,&selected[..count]);
+        }
     }
 
     fn background_pixel(&self,bus:&MemoryBus,lcdc:u8,x:usize,y:usize)->(u8,u32,bool,bool) {
@@ -229,23 +306,28 @@ impl Ppu {
         (color,pixel_color,window,attr&0x80!=0)
     }
 
+    #[cfg(test)]
     fn render_sprites(&mut self,bus:&MemoryBus,lcdc:u8,y:usize) {
-        let height=if lcdc&0x04!=0 {16i16}else{8i16};
         let mut sprites=[Sprite::default();10];
         let mut count=0usize;
+        let height=if lcdc&0x04!=0 {16i16}else{8i16};
         for index in 0..40usize {
-            let sy=i16::from(bus.ppu_read_oam(index*4))-16;
-            if (y as i16)>=sy && (y as i16)<sy+height {
-                if count<10 {
-                    sprites[count]=Sprite {y:sy,x:i16::from(bus.ppu_read_oam(index*4+1))-8,
-                        tile:bus.ppu_read_oam(index*4+2),attr:bus.ppu_read_oam(index*4+3),index:index as u8};
-                    count+=1;
-                }
+            let top=i16::from(bus.ppu_read_oam(index*4))-16;
+            if (y as i16)>=top && (y as i16)<top+height && count<10 {
+                let base=index*4;
+                sprites[count]=Sprite {y:top,x:i16::from(bus.ppu_read_oam(base+1))-8,
+                    tile:bus.ppu_read_oam(base+2),attr:bus.ppu_read_oam(base+3),index:index as u8};
+                count+=1;
             }
         }
+        self.render_sprites_from_selection(bus,lcdc,y,&sprites[..count]);
+    }
+
+    fn render_sprites_from_selection(&mut self,bus:&MemoryBus,lcdc:u8,y:usize,sprites:&[Sprite]) {
+        let height=if lcdc&0x04!=0 {16i16}else{8i16};
         for x in 0..SCREEN_WIDTH {
             let mut winner: Option<(i16,u8,u8,u8)> = None;
-            for sprite in sprites.iter().take(count) {
+            for sprite in sprites {
                 let sx=x as i16-sprite.x;
                 if !(0..8).contains(&sx) {continue;}
                 let mut row=y as i16-sprite.y;
@@ -370,7 +452,7 @@ mod tests {
             bus.write(0xFF4A,0);bus.write(0xFF4B,7);
             let mut ppu=Ppu::new();
             assert_eq!(ppu.background_pixel(&bus,0xA0,0,0).2,false,"{mode:?}");
-            ppu.tick(&mut bus,1);
+            ppu.tick(&mut bus,81);
             assert_eq!(ppu.transfer_end,252,"{mode:?}");
         }
     }
@@ -385,9 +467,44 @@ mod tests {
             bus.write(0xFF4A,0);bus.write(0xFF4B,7);
             let mut ppu=Ppu::new();
             assert!(ppu.background_pixel(&bus,0xA0,0,0).2,"{mode:?}");
-            ppu.tick(&mut bus,1);
+            ppu.tick(&mut bus,81);
             assert_eq!(ppu.transfer_end,258,"{mode:?}");
         }
+    }
+
+    #[test]
+    fn mode2_samples_oam_progressively_and_keeps_the_selected_snapshot() {
+        let mut bus=bus();
+        bus.write(0xFF40,0x93);
+        for index in 0..2u16 {
+            bus.write(0xFE00+index*4,16);
+            bus.write(0xFE01+index*4,8+(index as u8));
+            bus.write(0xFE02+index*4,index as u8);
+        }
+        let mut ppu=Ppu::new();
+        ppu.tick(&mut bus,1);
+        assert_eq!(ppu.selected_sprite_count,1);
+        assert_eq!(ppu.selected_sprites[0].x,0);
+        bus.write(0xFE01,80);
+        ppu.tick(&mut bus,1);
+        assert_eq!(ppu.selected_sprite_count,1);
+        ppu.tick(&mut bus,1);
+        assert_eq!(ppu.selected_sprite_count,2);
+        assert_eq!(ppu.selected_sprites[0].x,0);
+        assert_eq!(ppu.selected_sprites[1].x,1);
+    }
+
+    #[test]
+    fn oam_dma_owns_oam_bus_and_ppu_sees_unavailable_entries() {
+        let mut bus=bus();
+        bus.write(0xFF40,0x93);
+        bus.write(0xFE00,16);
+        bus.write(0xFE01,8);
+        bus.write(0xFF46,0xC0);
+        assert_eq!(bus.ppu_read_oam(0),0xFF);
+        let mut ppu=Ppu::new();
+        ppu.tick(&mut bus,80);
+        assert_eq!(ppu.selected_sprite_count,0);
     }
 
     #[test] fn mode3_duration_includes_sprite_fetch_penalty() {
