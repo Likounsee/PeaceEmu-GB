@@ -1,6 +1,6 @@
 //! Coordinated GB/CGB machine: SM83, memory bus, timer, cartridge RTC and PPU.
 use serde::{Deserialize, Serialize};
-use crate::{Cartridge, CartridgeError, CpuFault, HardwareMode, JoypadButton, MemoryBus, ModelSelection, Ppu, Sm83};
+use crate::{Cartridge, CartridgeError, CpuBus, CpuFault, HardwareMode, JoypadButton, MemoryBus, ModelSelection, Ppu, Sm83};
 
 /// Clock-domain work performed by one atomic SM83 instruction step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +37,87 @@ pub struct InterruptSnapshot {
     pub cleared:u8,
 }
 
+/// Ordered device-dispatch phases for one atomic instruction boundary.
+///
+/// This is deliberately instruction-granular: it records the current scheduler
+/// contract without claiming sub-instruction bus-cycle arbitration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchedulerPhase {
+    CpuExecution,
+    CpuClockDevices,
+    Video,
+    Audio,
+    Cartridge,
+}
+
+/// Fixed-size execution trace; no heap allocation on the emulation hot path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SchedulerTrace {
+    pub phases: [SchedulerPhase; 5],
+    pub len: u8,
+}
+
+impl SchedulerTrace {
+    const INSTRUCTION_STEP: Self = Self {
+        phases: [
+            SchedulerPhase::CpuExecution,
+            SchedulerPhase::CpuClockDevices,
+            SchedulerPhase::Video,
+            SchedulerPhase::Audio,
+            SchedulerPhase::Cartridge,
+        ],
+        len: 5,
+    };
+}
+
+/// CPU adapter that records elapsed T-cycles and lets the machine scheduler
+/// dispatch clocked devices after the instruction has completed.
+#[derive(Debug)]
+struct DeferredClockBus<'a> {
+    inner: &'a mut MemoryBus,
+    elapsed_t_cycles: u32,
+}
+
+impl<'a> DeferredClockBus<'a> {
+    fn new(inner: &'a mut MemoryBus) -> Self {
+        Self { inner, elapsed_t_cycles: 0 }
+    }
+}
+
+impl CpuBus for DeferredClockBus<'_> {
+    fn read8(&mut self, address: u16) -> u8 { self.inner.cpu_read(address) }
+    fn write8(&mut self, address: u16, value: u8) { self.inner.cpu_write(address, value); }
+    fn tick(&mut self, t_cycles: u32) {
+        self.elapsed_t_cycles = self.elapsed_t_cycles.saturating_add(t_cycles);
+    }
+    fn pending_interrupts(&mut self) -> u8 { self.inner.cpu_pending_interrupts() }
+    fn acknowledge_interrupt(&mut self, bit: u8) { self.inner.acknowledge_interrupt(bit); }
+    fn stop(&mut self) -> bool { self.inner.handle_stop() }
+    fn stalled(&self) -> bool { self.inner.cpu_stalled() }
+}
+
+/// One deterministic instruction-boundary dispatch point for all clocked devices.
+#[derive(Debug, Default, Clone, Copy)]
+struct MachineScheduler;
+
+impl MachineScheduler {
+    fn advance_devices(
+        bus: &mut MemoryBus,
+        ppu: &mut Ppu,
+        cpu_t_cycles: u32,
+        cgb_dots: u32,
+    ) -> (bool, SchedulerTrace) {
+        // Keep this ordering explicit. CPU-clocked peripherals advance before
+        // PPU work; HBlank DMA is triggered from the PPU; APU and cartridge
+        // clocks then consume the same master-dot delta.
+        bus.tick(cpu_t_cycles);
+        let frame_ready = ppu.tick(bus, cgb_dots);
+        bus.tick_apu(cgb_dots);
+        bus.cartridge_mut().advance_cycles(u64::from(cgb_dots));
+        (frame_ready, SchedulerTrace::INSTRUCTION_STEP)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StepOutcome {
     /// SM83 machine cycles (one machine cycle is four CPU T-cycles).
@@ -49,6 +130,8 @@ pub struct StepOutcome {
     pub interrupts:InterruptSnapshot,
     /// Cumulative machine timeline after this step.
     pub timeline: MachineTimeline,
+    /// Explicit instruction-boundary device dispatch order.
+    pub scheduler: SchedulerTrace,
 }
 
 /// Monotonic emulated-time counters owned by the machine scheduler.
@@ -290,16 +373,22 @@ impl GameBoy {
     pub fn step(&mut self)->Result<StepOutcome,CpuFault> {
         let double_speed_during_step=self.bus.double_speed();
         let requested_before=self.bus.interrupt_flags()&0x1F;
-        let machine_cycles=self.cpu.step(&mut self.bus)?;
+        // The CPU reports elapsed T-cycles through the adapter. Clocked devices
+        // are advanced exactly once, at the central machine scheduler boundary.
+        let (machine_cycles, elapsed_t_cycles) = {
+            let mut cpu_bus = DeferredClockBus::new(&mut self.bus);
+            let cycles = self.cpu.step(&mut cpu_bus)?;
+            (cycles, cpu_bus.elapsed_t_cycles)
+        };
         let oscillator_stopped=self.cpu.is_stopped();
-        let cpu_t_cycles=if oscillator_stopped {0}else{u16::from(machine_cycles)*4};
+        let cpu_t_cycles=if oscillator_stopped {0}else{elapsed_t_cycles.min(u32::from(u16::MAX)) as u16};
         let dots=if oscillator_stopped {0}else if double_speed_during_step {u32::from(cpu_t_cycles)/2}else{u32::from(cpu_t_cycles)};
-        let frame_ready=self.ppu.tick(&mut self.bus,dots);
+        let (frame_ready, scheduler) = MachineScheduler::advance_devices(
+            &mut self.bus, &mut self.ppu, u32::from(cpu_t_cycles), dots,
+        );
         if self.gba_legacy_handoff.is_some() {
             self.gba_legacy_elapsed_dots=self.gba_legacy_elapsed_dots.saturating_add(u64::from(dots));
         }
-        self.bus.tick_apu(dots);
-        self.bus.cartridge_mut().advance_cycles(u64::from(dots));
 
         self.timeline.cpu_t_cycles = self.timeline.cpu_t_cycles.saturating_add(u64::from(cpu_t_cycles));
         self.timeline.cgb_dots = self.timeline.cgb_dots.saturating_add(u64::from(dots));
@@ -326,7 +415,7 @@ impl GameBoy {
             double_speed_during_step,
             oscillator_stopped,
         };
-        Ok(StepOutcome {machine_cycles,frame_ready,clock,interrupts,timeline:self.timeline})
+        Ok(StepOutcome {machine_cycles,frame_ready,clock,interrupts,timeline:self.timeline,scheduler})
     }
 
     /// Advance a bounded number of LCD master-clock dots, preserving frame pacing
@@ -1101,6 +1190,22 @@ mod tests {
             assert_eq!(game.bus().read(0xFF41) & 0x83, 0x81, "{expected_mode:?}");
             assert_eq!(game.ppu().mode(), PpuMode::VBlank, "{expected_mode:?}");
         }
+    }
+
+    #[test]
+    fn instruction_step_reports_central_scheduler_dispatch_order() {
+        let mut game = GameBoy::from_rom(rom(false), ModelSelection::Auto).unwrap();
+        let outcome = game.step().unwrap();
+        assert_eq!(outcome.scheduler.len, 5);
+        assert_eq!(outcome.scheduler.phases, [
+            SchedulerPhase::CpuExecution,
+            SchedulerPhase::CpuClockDevices,
+            SchedulerPhase::Video,
+            SchedulerPhase::Audio,
+            SchedulerPhase::Cartridge,
+        ]);
+        assert_eq!(outcome.clock.cpu_t_cycles, 4);
+        assert_eq!(outcome.clock.cgb_dots, 4);
     }
 
     #[test]
