@@ -93,6 +93,16 @@ fn collect_roms(root: &Path, output: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
+fn contains_new_marker(output: &[u8], previous_len: usize, marker: &[u8]) -> bool {
+    if marker.is_empty() || previous_len > output.len() || output.len() == previous_len {
+        return false;
+    }
+    let search_start = previous_len.saturating_sub(marker.len() - 1);
+    output[search_start..]
+        .windows(marker.len())
+        .any(|window| window == marker)
+}
+
 fn run_rom(
     path: &Path,
     instruction_budget: u64,
@@ -108,21 +118,24 @@ fn run_rom(
 
     for _ in 0..instruction_budget {
         machine.step()?;
+        let previous_output_len = output.len();
         while let Some(byte) = machine.take_serial_output_byte() {
             if output.len() < MAX_CAPTURED_OUTPUT {
                 output.push(byte);
             }
         }
 
-        if output.windows(6).any(|window| window == b"Passed") {
-            println!("PASS  {}", path.display());
-            print!("{}", String::from_utf8_lossy(&output));
-            return Ok(true);
-        }
-        if output.windows(6).any(|window| window == b"Failed") {
+        // Scan only the new serial bytes plus the marker overlap. Re-scanning
+        // the complete output on every CPU instruction becomes quadratic.
+        if contains_new_marker(&output, previous_output_len, b"Failed") {
             println!("FAIL  {}", path.display());
             print!("{}", String::from_utf8_lossy(&output));
             return Ok(false);
+        }
+        if contains_new_marker(&output, previous_output_len, b"Passed") {
+            println!("PASS  {}", path.display());
+            print!("{}", String::from_utf8_lossy(&output));
+            return Ok(true);
         }
     }
 
@@ -186,6 +199,14 @@ mod tests {
         let args = ["roms", "--model", "gba", "--boot-rom", "gba_bios.bin"]
             .into_iter().map(OsString::from);
         assert!(parse_args(args).unwrap_err().contains("GBA BIOS execution is not implemented"));
+    }
+
+    #[test]
+    fn serial_marker_detection_handles_chunk_boundaries_without_rescanning_old_output() {
+        let output = b"prefixPas";
+        assert!(!contains_new_marker(output, 0, b"Passed"));
+        assert!(contains_new_marker(b"prefixPassed", 9, b"Passed"));
+        assert!(!contains_new_marker(b"prefixPassed", 12, b"Passed"));
     }
 
     #[test]
