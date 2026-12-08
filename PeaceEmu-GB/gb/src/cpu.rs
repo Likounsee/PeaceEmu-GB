@@ -59,8 +59,11 @@ enum CpuMicroPhase {
     #[default]
     Fetch,
     Immediate8 { opcode: u8 },
-    ReadHl,
+    ReadHlToRegister { register: u8 },
+    ReadHlForAlu { operation: u8 },
     WriteHl { value: u8 },
+    ModifyHl { decrement: bool },
+    WriteHlModified { value: u8 },
     Immediate16Low,
     Immediate16High { low: u8 },
 }
@@ -239,17 +242,33 @@ impl Sm83 {
                 return Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 });
             }
 
+            // Register/memory transfer and ALU forms that access (HL).
+            if (0x40..=0x7F).contains(&opcode) && opcode != 0x76 {
+                let destination = (opcode >> 3) & 7;
+                let source = opcode & 7;
+                if source == 6 {
+                    state.phase = CpuMicroPhase::ReadHlToRegister { register: destination };
+                    bus.tick(4);
+                    return Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 });
+                }
+                if destination == 6 {
+                    state.phase = CpuMicroPhase::WriteHl { value: self.read_r(bus, source) };
+                    bus.tick(4);
+                    return Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 });
+                }
+            }
+            if (0x80..=0xBF).contains(&opcode) && opcode & 7 == 6 {
+                state.phase = CpuMicroPhase::ReadHlForAlu { operation: (opcode >> 3) & 7 };
+                bus.tick(4);
+                return Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 });
+            }
+            if opcode == 0x34 || opcode == 0x35 {
+                state.phase = CpuMicroPhase::ModifyHl { decrement: opcode == 0x35 };
+                bus.tick(4);
+                return Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 });
+            }
+
             match opcode {
-                0x7E => {
-                    state.phase = CpuMicroPhase::ReadHl;
-                    bus.tick(4);
-                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
-                }
-                0x77 => {
-                    state.phase = CpuMicroPhase::WriteHl { value: self.a };
-                    bus.tick(4);
-                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
-                }
                 0xC3 => {
                     state.phase = CpuMicroPhase::Immediate16Low;
                     bus.tick(4);
@@ -280,13 +299,44 @@ impl Sm83 {
                     bus.tick(4);
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
                 }
-                CpuMicroPhase::ReadHl => {
-                    self.a = bus.read8(self.hl());
+                CpuMicroPhase::ReadHlToRegister { register } => {
+                    let value = bus.read8(self.hl());
+                    self.write_r(bus, register, value);
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::ReadHlForAlu { operation } => {
+                    let value = bus.read8(self.hl());
+                    self.alu(operation, value);
                     self.retire_micro_instruction();
                     bus.tick(4);
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
                 }
                 CpuMicroPhase::WriteHl { value } => {
+                    bus.write8(self.hl(), value);
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::ModifyHl { decrement } => {
+                    let value = bus.read8(self.hl());
+                    let result = if decrement {
+                        let result = value.wrapping_sub(1);
+                        self.f = (self.f & C) | N | if result == 0 { Z } else { 0 }
+                            | if value & 0x0F == 0 { H } else { 0 };
+                        result
+                    } else {
+                        let result = value.wrapping_add(1);
+                        self.f = (self.f & C) | if result == 0 { Z } else { 0 }
+                            | if value & 0x0F == 0x0F { H } else { 0 };
+                        result
+                    };
+                    state.phase = CpuMicroPhase::WriteHlModified { value: result };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::WriteHlModified { value } => {
                     bus.write8(self.hl(), value);
                     self.retire_micro_instruction();
                     bus.tick(4);
@@ -490,6 +540,45 @@ mod tests {
         assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::InstructionRetired);
         assert_eq!(cpu.a, 0x5A);
         assert_eq!(bus.ticks, 8);
+    }
+
+    #[test]
+    fn micro_step_splits_indirect_register_transfer_and_alu_reads() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0103].copy_from_slice(&[0x56, 0x86, 0x00]); // LD D,(HL); ADD A,(HL)
+        bus.mem[0xC000] = 0x03;
+        let mut cpu = Sm83::new();
+        cpu.set_hl(0xC000);
+        cpu.a = 0x02;
+        let mut state = CpuMicroState::default();
+
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(cpu.d, 0);
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(cpu.d, 0x03);
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(cpu.a, 0x02);
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(cpu.a, 0x05);
+        assert_eq!(bus.ticks, 16);
+    }
+
+    #[test]
+    fn micro_step_splits_inc_hl_memory_read_and_write() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100] = 0x34; // INC (HL)
+        bus.mem[0xC000] = 0x0F;
+        let mut cpu = Sm83::new();
+        cpu.set_hl(0xC000);
+        let mut state = CpuMicroState::default();
+
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(bus.mem[0xC000], 0x0F, "write is a distinct third machine cycle");
+        assert_eq!(cpu.f & H, H);
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(bus.mem[0xC000], 0x10);
+        assert_eq!(bus.ticks, 12);
     }
 
     #[test]
