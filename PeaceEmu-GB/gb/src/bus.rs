@@ -284,6 +284,11 @@ impl MemoryBus {
     /// CGB General DMA halts the CPU; OAM DMA only blocks non-HRAM bus accesses.
     /// The CPU must keep executing HRAM-resident code while OAM DMA owns the bus.
     #[inline] pub(crate) fn cpu_stalled(&self)->bool {self.hdma_cycles_remaining!=0}
+
+    #[cfg(test)]
+    pub(crate) fn hdma_cycles_remaining(&self) -> u16 {
+        self.hdma_cycles_remaining
+    }
     pub(crate) fn is_valid(&self)->bool {
         (match &self.gba_legacy_ram {
             Some(ram) => self.mode.is_gba_compatibility()
