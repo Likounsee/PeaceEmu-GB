@@ -244,9 +244,10 @@ impl MachineScheduler {
         // one mask. IF is updated once, after every device on this edge ran.
         let mut interrupt_requests = bus.tick_devices(1);
         let frame_ready = if advance_dot {
-            // An HDMA block already in progress consumes this dot before the
-            // PPU can announce the next HBlank. A newly scheduled HBlank block
-            // therefore starts on the following LCD dot.
+            // HDMA owns the VRAM write slot at the leading edge of this dot.
+            // The PPU then observes the committed byte if it samples VRAM on
+            // the same edge (notably when entering HBlank and rendering here).
+            // A newly scheduled HBlank block starts on the following LCD dot.
             bus.tick_hdma_dot();
             let frame_ready = ppu.tick_with_interrupts(bus, 1, &mut interrupt_requests);
             // The PPU samples the current dot before the OAM DMA write is
@@ -2073,6 +2074,39 @@ mod scheduler_arbitration_tests {
         assert!(MachineScheduler::advance_t_cycle(&mut bus, &mut ppu, true));
         assert_eq!(bus.interrupt_flags() & 0x05, 0x05);
         assert_eq!(bus.read(0xFF05), 0xA7);
+    }
+
+    #[test]
+    fn gdma_commits_its_final_vram_byte_before_same_dot_ppu_hblank_sampling() {
+        let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cartridge());
+        let mut ppu=Ppu::new();
+        bus.write(0xFF40,0x91);
+        bus.write(0xFF42,7); // Pixel row 0 reads tile row 7.
+        bus.write(0x9800,0);
+        bus.write(0xFF68,0x82); // BG palette 0, color 1.
+        bus.write(0xFF69,0xE0);
+        bus.write(0xFF69,0x03);
+        bus.write(0xC00E,0xFF);
+        bus.write(0xC00F,0x00); // The last HDMA byte completes the colored row.
+        ppu.tick(&mut bus,221);
+        assert_eq!(ppu.mode(),crate::PpuMode::Transfer);
+        assert_eq!(ppu.dot(),221);
+
+        bus.write(0xFF51,0xC0);
+        bus.write(0xFF52,0);
+        bus.write(0xFF53,0);
+        bus.write(0xFF54,0);
+        bus.write(0xFF55,0); // One 32-dot General DMA block.
+        assert!(bus.cpu_stalled());
+
+        for _ in 0..32 {
+            MachineScheduler::advance_t_cycle(&mut bus,&mut ppu,true);
+        }
+
+        assert_eq!(bus.hdma_cycles_remaining(),0);
+        assert_eq!(ppu.mode(),crate::PpuMode::HBlank);
+        assert_eq!(ppu.framebuffer()[0],bus.ppu_palette_color(false,0,1),
+            "the PPU must see the final DMA byte on the HBlank transition dot");
     }
 
     #[test]
