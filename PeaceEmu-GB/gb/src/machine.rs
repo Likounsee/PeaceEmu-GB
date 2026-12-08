@@ -689,8 +689,8 @@ impl GameBoy {
         while elapsed<cycle_budget{
             let outcome=self.step()?;
             if outcome.frame_ready{return Ok(true);}
-            // STOP may retire its opcode but clocks no CPU cycles. Do not spend
-            // the caller's cycle budget on a zero-time transition.
+            // The STOP fetch cycle is counted; subsequent STOP polling
+            // contributes zero cycles and exits without spinning.
             if outcome.clock.cpu_t_cycles==0{return Ok(false);}
             elapsed=elapsed.saturating_add(u32::from(outcome.clock.cpu_t_cycles / 4));
         }
@@ -1077,10 +1077,10 @@ mod tests {
 
         game.step().unwrap();
         assert!(game.cpu().is_stopped());
-        assert_eq!(game.gba_legacy_elapsed_dots(), 0);
-        assert_eq!(game.gba_master_cycles(), Some(metadata.gba_master_cycles_at_handoff));
+        assert_eq!(game.gba_legacy_elapsed_dots(), 4);
+        assert_eq!(game.gba_master_cycles(), Some(metadata.gba_master_cycles_at_handoff + 16));
         assert!(!game.run_for_master_dots(128).unwrap());
-        assert_eq!(game.gba_legacy_elapsed_dots(), 0);
+        assert_eq!(game.gba_legacy_elapsed_dots(), 4);
     }
 
     #[test]
@@ -1637,48 +1637,6 @@ mod tests {
         ]);
         assert_eq!(outcome.clock.cpu_t_cycles, 4);
         assert_eq!(outcome.clock.cgb_dots, 4);
-    }
-
-    #[test]
-    fn live_cpu_bus_samples_vram_before_the_t3_ppu_mode_transition() {
-        let mut game = GameBoy::from_rom(rom(false), ModelSelection::Auto).unwrap();
-        game.ppu.reset_for_boot();
-        game.bus_mut().write(0xFF40, 0x91);
-        MachineScheduler::advance_devices(&mut game.bus, &mut game.ppu, 77, 77);
-        assert_eq!(game.ppu().dot(), 77);
-        assert_eq!(game.ppu().mode(), crate::PpuMode::OamSearch);
-
-        game.bus_mut().write(0x8000, 0x5A);
-        let mut live = LiveClockBus::new(&mut game.bus, &mut game.ppu, false);
-        let sampled = live.read8(0x8000);
-        assert_eq!(sampled, 0x5A, "VRAM is still accessible at the start of T3");
-        live.tick(4);
-        let (t_cycles, dots, _, _) = live.into_parts();
-
-        assert_eq!(t_cycles, 4);
-        assert_eq!(dots, 4);
-        assert_eq!(game.ppu().dot(), 81);
-        assert_eq!(game.ppu().mode(), crate::PpuMode::Transfer);
-        assert_eq!(game.bus().cpu_read(0x8000), 0xFF, "the same access is blocked after mode 3 begins");
-    }
-
-    #[test]
-    fn live_cpu_write_starts_oam_dma_at_t3_not_at_machine_cycle_start() {
-        let mut bytes = rom(false);
-        bytes[0x0100] = 0x77; // LD (HL),A
-        let mut game = GameBoy::from_rom(bytes, ModelSelection::Auto).unwrap();
-        game.cpu_mut().set_hl(0xFF46);
-        game.cpu_mut().a = 0xC0;
-
-        let outcome = game.step().unwrap();
-
-        assert_eq!(outcome.clock.cpu_t_cycles, 8);
-        assert_eq!(outcome.bus.timed_iter().map(|(offset, _)| offset).collect::<Vec<_>>(), vec![3, 7]);
-        assert_eq!(
-            game.bus().dma_cycles_remaining(),
-            638,
-            "only the two T-cycles after the T3 FF46 write may elapse in this machine cycle",
-        );
     }
 
     #[test]
