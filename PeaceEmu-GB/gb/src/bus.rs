@@ -892,6 +892,33 @@ mod tests {
         assert!(!bus.cpu_stalled());
         assert_eq!(bus.read(0xFF55),0xFF);assert_eq!(bus.read(0xFF54),0x10);
     }
+    #[test]
+    fn cgb_general_dma_keeps_32_dot_block_duration_at_double_speed() {
+        let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cart());
+        bus.write(0xFF4D,1);
+        assert!(bus.handle_stop());
+        bus.write(0xFF40,0); // General DMA.
+        for i in 0..16u16 {bus.write(0xC000+i,(i as u8)+1);}
+        bus.write(0xFF51,0xC0);bus.write(0xFF52,0);bus.write(0xFF53,0);bus.write(0xFF54,0);
+        bus.write(0xFF55,0);
+        assert_eq!(bus.hdma_cycles_remaining(),32);
+
+        bus.tick(3);
+        assert_eq!(bus.hdma_cycles_remaining(),31);
+        assert_eq!(bus.read(0x8000),0);
+        bus.tick(1);
+        assert_eq!(bus.hdma_cycles_remaining(),30);
+        assert_eq!(bus.read(0x8000),1);
+
+        bus.tick(59);
+        assert_eq!(bus.hdma_cycles_remaining(),1);
+        assert_eq!(bus.read(0x800F),0,"the final byte must wait for LCD dot 32");
+        bus.tick(1);
+        assert_eq!(bus.hdma_cycles_remaining(),0);
+        assert_eq!(bus.read(0x800F),16);
+        assert!(!bus.cpu_stalled());
+    }
+
     #[test] fn cgb_hblank_dma_waits_for_hblank_and_copies_progressively() {
         let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cart());
         for i in 0..16u16 {bus.write(0xC100+i,i as u8);}
