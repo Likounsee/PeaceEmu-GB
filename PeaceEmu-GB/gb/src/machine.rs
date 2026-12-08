@@ -223,7 +223,7 @@ impl CpuBus for LiveClockBus<'_> {
         let speed_switched = self.inner.handle_stop();
         self.trace.push(
             CpuBusOperation::Stop { speed_switched },
-            self.sample_offset(),
+            self.elapsed_t_cycles.min(u32::from(u16::MAX)) as u16,
         );
         speed_switched
     }
