@@ -105,6 +105,19 @@ enum CpuMicroPhase {
     CbReadHl { opcode: u8 },
     CbWriteHl { value: u8 },
     StopPadding,
+    AddHlInternal { pair: u8 },
+    IncDecPairInternal { pair: u8, decrement: bool },
+    ImmediateAlu { operation: u8 },
+    HighPageImmediate { is_read: bool },
+    HighPageC { is_read: bool },
+    AddSpOffset { to_hl: bool },
+    AddSpInternal { to_hl: bool, offset: u8 },
+    AddSpCommit { to_hl: bool, offset: u8 },
+    LoadSpFromHl,
+    StoreSpAddressLow,
+    StoreSpAddressHigh { low: u8 },
+    StoreSpLow { address: u16, value: u16 },
+    StoreSpHigh { address: u16, value: u16 },
 }
 
 /// Result of advancing the CPU by one micro-operation.
@@ -235,7 +248,8 @@ impl Sm83 {
     /// register operations, immediate/register and indirect loads/stores, ALU
     /// operations on (HL), INC/DEC (HL), 16-bit pair loads, absolute and relative
     /// jumps, CALL/RET/RETI, PUSH/POP, RST, absolute accumulator transfers,
-    /// all CB-prefixed operations, and STOP/HALT state transitions.
+    /// all CB-prefixed operations, STOP/HALT, 16-bit arithmetic, immediate ALU,
+    /// high-page loads/stores, signed SP arithmetic and absolute SP stores.
     /// Remaining unmigrated opcodes still use the explicitly reported atomic
     /// fallback path. This API models machine-cycle boundaries, not individual
     /// T-cycle bus phases.
@@ -364,6 +378,49 @@ impl Sm83 {
             }
 
             match opcode {
+                0x09 | 0x19 | 0x29 | 0x39 => {
+                    state.phase = CpuMicroPhase::AddHlInternal { pair: (opcode >> 4) & 3 };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                0x03 | 0x13 | 0x23 | 0x33 | 0x0B | 0x1B | 0x2B | 0x3B => {
+                    state.phase = CpuMicroPhase::IncDecPairInternal {
+                        pair: (opcode >> 4) & 3,
+                        decrement: opcode & 0x08 != 0,
+                    };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                0xC6 | 0xCE | 0xD6 | 0xDE | 0xE6 | 0xEE | 0xF6 | 0xFE => {
+                    state.phase = CpuMicroPhase::ImmediateAlu { operation: (opcode >> 3) & 7 };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                0xE0 | 0xF0 => {
+                    state.phase = CpuMicroPhase::HighPageImmediate { is_read: opcode == 0xF0 };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                0xE2 | 0xF2 => {
+                    state.phase = CpuMicroPhase::HighPageC { is_read: opcode == 0xF2 };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                0xE8 | 0xF8 => {
+                    state.phase = CpuMicroPhase::AddSpOffset { to_hl: opcode == 0xF8 };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                0xF9 => {
+                    state.phase = CpuMicroPhase::LoadSpFromHl;
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                0x08 => {
+                    state.phase = CpuMicroPhase::StoreSpAddressLow;
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
                 0x18 => {
                     state.phase = CpuMicroPhase::RelativeOffset { condition: None };
                     bus.tick(4);
@@ -695,6 +752,107 @@ impl Sm83 {
                     if !self.stopped { bus.tick(4); }
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
                 }
+                CpuMicroPhase::AddHlInternal { pair } => {
+                    let lhs = self.hl();
+                    let rhs = self.rp(pair);
+                    let (result, carry) = lhs.overflowing_add(rhs);
+                    self.f = (self.f & Z)
+                        | (if (lhs & 0x0FFF) + (rhs & 0x0FFF) > 0x0FFF { H } else { 0 })
+                        | (if carry { C } else { 0 });
+                    self.set_hl(result);
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::IncDecPairInternal { pair, decrement } => {
+                    let value = self.rp(pair).wrapping_add(if decrement { u16::MAX } else { 1 });
+                    self.set_rp(pair, value);
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::ImmediateAlu { operation } => {
+                    let value = self.fetch8(bus);
+                    self.alu(operation, value);
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::HighPageImmediate { is_read } => {
+                    let offset = self.fetch8(bus);
+                    let address = 0xFF00 | u16::from(offset);
+                    state.phase = if is_read {
+                        CpuMicroPhase::AbsoluteReadA { address }
+                    } else {
+                        CpuMicroPhase::AbsoluteWriteA { address, value: self.a }
+                    };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::HighPageC { is_read } => {
+                    let address = 0xFF00 | u16::from(self.c);
+                    if is_read { self.a = bus.read8(address); }
+                    else { bus.write8(address, self.a); }
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::AddSpOffset { to_hl } => {
+                    let offset = self.fetch8(bus);
+                    state.phase = if to_hl {
+                        CpuMicroPhase::AddSpCommit { to_hl, offset }
+                    } else {
+                        CpuMicroPhase::AddSpInternal { to_hl, offset }
+                    };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::AddSpInternal { to_hl, offset } => {
+                    state.phase = CpuMicroPhase::AddSpCommit { to_hl, offset };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::AddSpCommit { to_hl, offset } => {
+                    let sp = self.sp;
+                    let unsigned = u16::from(offset);
+                    let result = sp.wrapping_add_signed(i16::from(offset as i8));
+                    self.f = (if (sp & 0x0F) + (unsigned & 0x0F) > 0x0F { H } else { 0 })
+                        | (if (sp & 0x00FF) + (unsigned & 0x00FF) > 0x00FF { C } else { 0 });
+                    if to_hl { self.set_hl(result); } else { self.sp = result; }
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::LoadSpFromHl => {
+                    self.sp = self.hl();
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::StoreSpAddressLow => {
+                    let low = self.fetch8(bus);
+                    state.phase = CpuMicroPhase::StoreSpAddressHigh { low };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::StoreSpAddressHigh { low } => {
+                    let high = self.fetch8(bus);
+                    state.phase = CpuMicroPhase::StoreSpLow { address: u16::from_le_bytes([low, high]), value: self.sp };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::StoreSpLow { address, value } => {
+                    bus.write8(address, value as u8);
+                    state.phase = CpuMicroPhase::StoreSpHigh { address, value };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::StoreSpHigh { address, value } => {
+                    bus.write8(address.wrapping_add(1), (value >> 8) as u8);
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
                 CpuMicroPhase::RelativeOffset { condition } => {
                     let offset = self.fetch8(bus) as i8;
                     if condition.is_some_and(|code| !self.condition(code)) {
@@ -999,6 +1157,110 @@ mod tests {
         fn tick(&mut self,t_cycles:u32){self.ticks=self.ticks.saturating_add(t_cycles);}
         fn stalled(&self)->bool{self.stalled}
     }
+    #[test]
+    fn micro_step_add_hl_and_inc_dec_pairs_use_internal_cycles() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0104].copy_from_slice(&[0x09, 0x03, 0x0B, 0x00]);
+        let mut cpu = Sm83::new();
+        cpu.set_hl(0x0FFF);
+        cpu.set_bc(0x0001);
+        cpu.f = Z | N | C;
+        let mut state = CpuMicroState::default();
+
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(cpu.hl(), 0x0FFF);
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(cpu.hl(), 0x1000);
+        assert_eq!(cpu.f, Z | H);
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(cpu.bc(), 1);
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(cpu.bc(), 2);
+        assert_eq!(cpu.f, Z | H);
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(cpu.bc(), 1);
+        assert_eq!(bus.ticks, 24);
+    }
+
+    #[test]
+    fn micro_step_immediate_alu_updates_flags_on_operand_cycle() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0104].copy_from_slice(&[0xC6, 0x01, 0xFE, 0x10]);
+        let mut cpu = Sm83::new();
+        cpu.a = 0x0F;
+        let mut state = CpuMicroState::default();
+
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(cpu.a, 0x0F);
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(cpu.a, 0x10);
+        assert_eq!(cpu.f, H);
+        for _ in 0..2 { cpu.step_micro_op(&mut bus, &mut state).unwrap(); }
+        assert_eq!(cpu.a, 0x10);
+        assert_eq!(cpu.f, N | Z);
+        assert_eq!(bus.ticks, 16);
+    }
+
+    #[test]
+    fn micro_step_high_page_loads_have_separate_address_and_bus_cycles() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0105].copy_from_slice(&[0xE0, 0x80, 0xF0, 0x80, 0xE2]);
+        let mut cpu = Sm83::new();
+        cpu.a = 0x5A;
+        cpu.c = 0x81;
+        let mut state = CpuMicroState::default();
+
+        for _ in 0..3 { cpu.step_micro_op(&mut bus, &mut state).unwrap(); }
+        assert_eq!(bus.mem[0xFF80], 0x5A);
+        cpu.a = 0;
+        for _ in 0..3 { cpu.step_micro_op(&mut bus, &mut state).unwrap(); }
+        assert_eq!(cpu.a, 0x5A);
+        for _ in 0..2 { cpu.step_micro_op(&mut bus, &mut state).unwrap(); }
+        assert_eq!(bus.mem[0xFF81], 0x5A);
+        assert_eq!(bus.ticks, 32);
+    }
+
+    #[test]
+    fn micro_step_signed_sp_additions_match_hardware_flags_and_cycles() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0104].copy_from_slice(&[0xE8, 0x01, 0xF8, 0xFF]);
+        let mut cpu = Sm83::new();
+        cpu.sp = 0x00FF;
+        cpu.f = Z | N | H | C;
+        let mut state = CpuMicroState::default();
+
+        for _ in 0..4 { cpu.step_micro_op(&mut bus, &mut state).unwrap(); }
+        assert_eq!(cpu.sp, 0x0100);
+        assert_eq!(cpu.f, H | C);
+        for _ in 0..3 { cpu.step_micro_op(&mut bus, &mut state).unwrap(); }
+        assert_eq!(cpu.hl(), 0x00FF);
+        assert_eq!(cpu.sp, 0x0100);
+        assert_eq!(cpu.f, H | C);
+        assert_eq!(bus.ticks, 28);
+    }
+
+    #[test]
+    fn micro_step_ld_sp_hl_and_store_sp_absolute_split_each_bus_cycle() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0106].copy_from_slice(&[0xF9, 0x08, 0x00, 0xC0, 0x00, 0x00]);
+        let mut cpu = Sm83::new();
+        cpu.set_hl(0xBEEF);
+        cpu.sp = 0x1111;
+        let mut state = CpuMicroState::default();
+
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(cpu.sp, 0xBEEF);
+        for cycle in 0..4 {
+            let outcome = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+            assert_eq!(outcome.kind, if cycle == 3 { CpuMicroStepKind::InstructionRetired } else { CpuMicroStepKind::MicroOperation });
+            if cycle < 3 { assert_eq!(bus.mem[0xC000], 0); }
+        }
+        assert_eq!(&bus.mem[0xC000..0xC002], &[0xEF, 0xBE]);
+        assert_eq!(bus.ticks, 24);
+    }
+
     #[test]
     fn micro_step_splits_register_immediate_load_into_two_machine_cycles() {
         let mut bus = TestBus::default();
