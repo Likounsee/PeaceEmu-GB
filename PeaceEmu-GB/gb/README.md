@@ -18,8 +18,8 @@ Optional startup arguments:
 cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gb-desktop -- path/to/game.gbc --model cgb --boot-rom path/to/cgb_boot.bin
 ```
 
-- `--model auto|dmg|cgb|gba` selects automatic detection, original DMG, CGB, or the GBA's legacy GB-compatibility hardware profile.
-- `--boot-rom <path>` supplies a legally obtained 256-byte DMG or 2304-byte CGB boot ROM. It is not accepted with `--model gba`; the GBA BIOS boot path is not yet implemented. No firmware is bundled.
+- `--model auto|dmg|cgb|cgb-compat|gba` selects automatic detection, original DMG, native CGB, explicit CGB monochrome compatibility, or the GBA's legacy GB-compatibility hardware profile. Auto mode detects DMG/CGB capability from the cartridge header. `cgb` automatically uses monochrome compatibility for DMG-only carts; `cgb-compat` forces that mode even for dual-mode CGB-capable carts and rejects CGB-only carts.
+- `--boot-rom <path>` supplies a legally obtained 256-byte DMG or 2304-byte CGB boot ROM. In `cgb-compat` mode, the CGB boot ROM can initialize the title-specific palette RAM and use CGB PPU/register features during startup; those CPU-visible registers lock after FF50, while the PPU retains the loaded colors. Without a boot ROM, compatibility mode uses a neutral grayscale fallback. This option is not accepted with `--model gba`; the GBA BIOS boot path is not yet implemented. No firmware is bundled.
 - Default keys: arrows = D-pad, Z = A, X = B, Space = Select, Enter = Start.
 - `--keys` accepts eight comma-separated Windows virtual-key codes in D-pad, A, B, Select, Start order.
 - Host commands on stdin: `PAUSE`, `RESUME`, `RESET`, `SAVE_STATE`, `LOAD_STATE`, `TOGGLE_TURBO`, `TURBO_SPEED <factor>`, `TURBO_MUTE_AUDIO 0|1`, `FULLSCREEN`, `QUIT`.
@@ -91,20 +91,20 @@ This reports a synthetic instruction-loop throughput ratio; it is not a substitu
 The repository does not redistribute third-party test ROMs. Clone/build the Mooneye test ROMs separately, then point the runner at the directory containing the resulting `.gb` / `.gbc` files:
 
 ```sh
-cargo run --release --manifest-path PeaceEmu-GB/gb/Cargo.toml --example mooneye_suite -- <rom-directory> [instruction-budget]
+cargo run --release --manifest-path PeaceEmu-GB/gb/Cargo.toml --example mooneye_suite -- <rom-directory> [instruction-budget] [--model auto|dmg|cgb|cgb-compat|gba] [--boot-rom <path>]
 ```
 
-The runner searches subdirectories recursively and uses the Mooneye success signature in CPU registers B/C/D/E/H/L (3/5/8/13/21/34). The default budget is 10 million instructions per ROM. Boot-ROM tests requiring a real Nintendo boot ROM must be run separately with a boot-ROM-capable test harness; a timeout is reported as a failure, never as a pass.
+The runner searches subdirectories recursively without following directory symlinks, and uses the Mooneye success signature in CPU registers B/C/D/E/H/L (3/5/8/13/21/34). The default budget is 10 million instructions per ROM. Use `--model` to run a model-specific subset against a forced hardware profile; `--boot-rom` supplies a legally obtained 256-byte DMG or 2304-byte CGB boot ROM for tests that exercise the real startup path. GBA legacy mode rejects this option because the GBA BIOS-to-SM83 handoff is not implemented. Timeouts report the final PC, CPU registers and captured serial diagnostics; a timeout is always a failure, never a pass.
 
 ## Blargg serial-output test runner
 
 For Blargg-style test ROMs that print `Passed` or `Failed` over the Game Boy serial port, use:
 
 ```sh
-cargo run --release --manifest-path PeaceEmu-GB/gb/Cargo.toml --example blargg_suite -- <rom-directory> [instruction-budget]
+cargo run --release --manifest-path PeaceEmu-GB/gb/Cargo.toml --example blargg_suite -- <rom-directory> [instruction-budget] [--model auto|dmg|cgb|cgb-compat|gba] [--boot-rom <path>]
 ```
 
-The runner recursively scans the supplied directory, captures transmitted serial bytes, and reports PASS, FAIL or TIMEOUT per ROM. Its default budget is 10 million CPU instructions. It does not download or redistribute test ROMs; provide a legally obtained test set. This runner complements, rather than replaces, the Mooneye register-signature runner.
+The runner recursively scans the supplied directory without following directory symlinks, captures transmitted serial bytes, and reports PASS, FAIL or TIMEOUT per ROM. Its default budget is 10 million CPU instructions. Use `--model` for model-specific validation and `--boot-rom` with a legally obtained DMG/CGB boot ROM when the test requires startup execution; GBA legacy mode rejects this option until its BIOS handoff exists. It does not download or redistribute test ROMs; provide a legally obtained test set. This runner complements, rather than replaces, the Mooneye register-signature runner.
 
 ## Current limitations
 

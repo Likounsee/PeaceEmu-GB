@@ -38,9 +38,13 @@ fn parse_keys(value:&str)->Option<[i32;8]>{
         .collect::<Result<Vec<_>,_>>().ok()?;
     match values.len(){
         8=>values.try_into().ok(),
-        // PeaceEmu's shared GBA-family profile sends A, B, Select, Start,
-        // directions, R and L. GB hardware consumes the first eight controls.
-        10=>values[..8].try_into().ok(),
+        // PeaceEmu's shared GBA-family profile order is A, B, Select, Start,
+        // Right, Left, Up, Down, R, L. Reorder it to the GB host's
+        // D-pad, A, B, Select, Start order and ignore the GBA-only buttons.
+        10=>Some([
+            values[4],values[5],values[6],values[7],
+            values[0],values[1],values[2],values[3],
+        ]),
         _=>None,
     }
 }
@@ -160,16 +164,17 @@ fn parse_model_selection(value:Option<&str>,default_model:ModelSelection)->Resul
         Some("auto")=>Ok(ModelSelection::Auto),
         Some("dmg")=>Ok(ModelSelection::Dmg),
         Some("cgb")=>Ok(ModelSelection::Cgb),
+        Some("cgb-compat")=>Ok(ModelSelection::CgbCompatibility),
         Some("gba")=>Ok(ModelSelection::GbaCompatibility),
-        Some(value)=>Err(format!("Unknown model '{value}'; use auto, dmg, cgb or gba")),
+        Some(value)=>Err(format!("Unknown model '{value}'; use auto, dmg, cgb, cgb-compat or gba")),
     }
 }
 
 fn run(default_model:ModelSelection)->Result<(),String>{
     let mut args=std::env::args().skip(1);
-    let first=args.next().ok_or("Usage: peaceemu-gb-desktop <game.gb|game.gbc> [--model auto|dmg|cgb|gba] [--boot-rom <path>] [--keys <8 or 10 virtual-key-codes>]")?;
+    let first=args.next().ok_or("Usage: peaceemu-gb-desktop <game.gb|game.gbc> [--model auto|dmg|cgb|cgb-compat|gba] [--boot-rom <path>] [--keys <8 or 10 virtual-key-codes>]")?;
     if first=="--help"||first=="-h"{
-        println!("PeaceEmu GB/GBC {}\n\nUsage: peaceemu-gb-desktop <game.gb|game.gbc> [OPTIONS]\n\nOptions:\n  --model auto|dmg|cgb|gba\n  --boot-rom <path>\n  --keys <8 or 10 virtual-key-codes>\n  -h, --help\n  -V, --version",env!("CARGO_PKG_VERSION"));
+        println!("PeaceEmu GB/GBC {}\n\nUsage: peaceemu-gb-desktop <game.gb|game.gbc> [OPTIONS]\n\nOptions:\n  --model auto|dmg|cgb|cgb-compat|gba\n  --boot-rom <path>\n  --keys <8 or 10 virtual-key-codes>\n  -h, --help\n  -V, --version",env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     if first=="--version"||first=="-V"{println!("PeaceEmu GB/GBC {}",env!("CARGO_PKG_VERSION"));return Ok(());}
@@ -318,6 +323,26 @@ fn run(default_model:ModelSelection)->Result<(),String>{
 mod tests {
     use super::*;
     #[test]
+    fn eight_key_profile_uses_game_boy_host_order_unchanged() {
+        assert_eq!(parse_keys("1,2,3,4,5,6,7,8"), Some([1,2,3,4,5,6,7,8]));
+    }
+
+    #[test]
+    fn shared_ten_key_profile_is_reordered_to_game_boy_button_order() {
+        assert_eq!(
+            parse_keys("10,11,12,13,14,15,16,17,18,19"),
+            Some([14,15,16,17,10,11,12,13]),
+        );
+    }
+
+    #[test]
+    fn invalid_key_profile_lengths_are_rejected() {
+        assert_eq!(parse_keys("1,2,3,4,5,6,7"), None);
+        assert_eq!(parse_keys("1,2,3,4,5,6,7,8,9"), None);
+        assert_eq!(parse_keys("1,2,3,4,5,6,7,8,9,10,11"), None);
+    }
+
+    #[test]
     fn combined_module_defaults_gb_roms_to_gba_compatibility_but_allows_override() {
         assert_eq!(
             parse_model_selection(None, ModelSelection::GbaCompatibility).unwrap(),
@@ -335,12 +360,13 @@ mod tests {
             parse_model_selection(Some("gba"), ModelSelection::Auto).unwrap(),
             ModelSelection::GbaCompatibility
         );
+        assert_eq!(parse_model_selection(Some("cgb-compat"), ModelSelection::Auto).unwrap(),ModelSelection::CgbCompatibility);
         assert!(parse_model_selection(Some("invalid"), ModelSelection::Auto).is_err());
     }
 
     #[test]
     fn shared_gba_key_profile_is_accepted_for_gb_and_ignores_r_l() {
-        assert_eq!(parse_keys("1,2,3,4,5,6,7,8,9,10"),Some([1,2,3,4,5,6,7,8]));
+        assert_eq!(parse_keys("1,2,3,4,5,6,7,8,9,10"),Some([5,6,7,8,1,2,3,4]));
         assert_eq!(parse_keys("1,2,3,4,5,6,7,8"),Some([1,2,3,4,5,6,7,8]));
         assert!(parse_keys("1,2,3,4,5,6,7,8,9").is_none());
     }
@@ -372,3 +398,5 @@ pub(crate) fn run_gba_compatibility_entry(){
 fn run_entry_with_default_model(default_model:ModelSelection){
     if let Err(error)=run(default_model){eprintln!("PeaceEmu GB/GBC module: {error}");send_event(&format!("ERROR {error}"));std::process::exit(1);}
 }
+
+

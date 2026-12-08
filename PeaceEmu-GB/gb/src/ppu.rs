@@ -2,7 +2,7 @@
 //! Implements tile background/window and object rendering with DMG/CGB palettes,
 //! variable mode-3 penalties and priority handling. A cycle-accurate FIFO remains follow-up work.
 use serde::{Deserialize, Serialize};
-use crate::{MemoryBus, SCREEN_HEIGHT, SCREEN_WIDTH};
+use crate::{HardwareMode, MemoryBus, SCREEN_HEIGHT, SCREEN_WIDTH};
 
 const WHITE:u32=0xFFFF_FFFF;
 const LIGHT:u32=0xFFAA_AAAA;
@@ -40,6 +40,25 @@ impl Ppu {
             line_rendered:false,frame_count:0,framebuffer:Box::new([WHITE;SCREEN_WIDTH*SCREEN_HEIGHT]),
             bg_ids:Box::new([0;SCREEN_WIDTH]),bg_priority:Box::new([false;SCREEN_WIDTH]),transfer_end:252,lcd_enabled:true }
     }
+    /// Construct the LCD state left by the selected hardware boot ROM.
+    pub(crate) fn post_boot(mode: HardwareMode, bus: &mut MemoryBus) -> Self {
+        let (line, dot) = mode.post_boot_ppu_position();
+        let visible_ly = if line == 153 && dot >= 4 { 0 } else { line };
+        let stat = if mode.has_cgb_hardware() { 0x81 } else { 0x85 };
+        let mut ppu = Self::new();
+        ppu.dot = dot;
+        ppu.line = line;
+        ppu.mode = PpuMode::VBlank;
+        ppu.stat_line = false;
+        ppu.window_line = 0;
+        ppu.line_rendered = false;
+        ppu.transfer_end = 252;
+        ppu.lcd_enabled = true;
+        bus.ppu_set_ly(visible_ly);
+        bus.ppu_set_stat(stat);
+        ppu
+    }
+
     pub(crate) fn reset_for_boot(&mut self){self.dot=0;self.line=0;self.mode=PpuMode::HBlank;self.stat_line=false;self.window_line=0;self.line_rendered=false;self.transfer_end=252;self.lcd_enabled=false;}
         pub(crate) fn is_valid(&self)->bool { self.dot<456&&self.line<154&&self.framebuffer.len()==SCREEN_WIDTH*SCREEN_HEIGHT&&self.bg_ids.len()==SCREEN_WIDTH&&self.bg_priority.len()==SCREEN_WIDTH&&self.window_line<=144&&(252..456).contains(&self.transfer_end) }
     #[inline] pub fn lcd_enabled(&self)->bool { self.lcd_enabled }
@@ -117,7 +136,10 @@ impl Ppu {
             }
         }
         let wx=bus.read(0xFF4B);let wy=bus.read(0xFF4A);
-        if lcdc&0x20!=0&&self.line>=wy&&wx<=166 {end+=6;}
+        let window_enabled=lcdc&0x20!=0
+            &&(bus.ppu_color_features_enabled()||lcdc&1!=0)
+            &&self.line>=wy&&wx<=166;
+        if window_enabled {end+=6;}
         end.min(455)
     }
 
@@ -150,7 +172,15 @@ impl Ppu {
     }
 
     fn background_pixel(&self,bus:&MemoryBus,lcdc:u8,x:usize,y:usize)->(u8,u32,bool,bool) {
-        if lcdc&1==0 && bus.mode()==crate::HardwareMode::Dmg {return (0,self.dmg_color(0,bus.read(0xFF47)),false,false);}
+        if lcdc&1==0 && !bus.ppu_color_features_enabled() {
+            let bgp = bus.read(0xFF47);
+            let color = if bus.mode().uses_compatibility_palette_ram() {
+                bus.ppu_palette_color(false, 0, bgp & 3)
+            } else {
+                self.dmg_color(0, bgp)
+            };
+            return (0, color, false, false);
+        }
         let wx=bus.read(0xFF4B);
         let wy=bus.read(0xFF4A);
         let window=lcdc&0x20!=0 && self.line>=wy && wx<=166 && x+7>=usize::from(wx);
@@ -162,7 +192,7 @@ impl Ppu {
         };
         let map_addr=map_base+((py/8)&31)*32+((px/8)&31);
         let tile=bus.ppu_read_vram(0,map_addr as u16);
-        let attr=if bus.mode().color_features_enabled() {bus.ppu_read_vram(1,map_addr as u16)} else {0};
+        let attr=if bus.ppu_color_features_enabled() {bus.ppu_read_vram(1,map_addr as u16)} else {0};
         let tile_y=if attr&0x40!=0 {7-(py&7)} else {py&7};
         let tile_x=if attr&0x20!=0 {7-(px&7)} else {px&7};
         let row=if lcdc&0x10!=0 {0x8000u16+u16::from(tile)*16}
@@ -172,7 +202,15 @@ impl Ppu {
         let high=bus.ppu_read_vram(bank,row+(tile_y as u16)*2+1);
         let bit=7-tile_x;
         let color=((high>>bit)&1)*2+((low>>bit)&1);
-        let pixel_color=if bus.mode().color_features_enabled() {bus.ppu_palette_color(false,attr&7,color)} else {self.dmg_color(color,bus.read(0xFF47))};
+        let pixel_color = if bus.ppu_color_features_enabled() {
+            bus.ppu_palette_color(false, attr & 7, color)
+        } else if bus.mode().uses_compatibility_palette_ram() {
+            let bgp = bus.read(0xFF47);
+            let shade = (bgp >> (color * 2)) & 3;
+            bus.ppu_palette_color(false, 0, shade)
+        } else {
+            self.dmg_color(color, bus.read(0xFF47))
+        };
         (color,pixel_color,window,attr&0x80!=0)
     }
 
@@ -202,25 +240,35 @@ impl Ppu {
                 let mut tile=sprite.tile;
                 if height==16 {tile&=0xFE;if row>=8 {tile=tile.wrapping_add(1);row-=8;}}
                 let address=0x8000u16+u16::from(tile)*16+(row as u16)*2;
-                let bank=if bus.mode().color_features_enabled() {(sprite.attr>>3)&1}else{0};
+                let bank=if bus.ppu_color_features_enabled() {(sprite.attr>>3)&1}else{0};
                 let low=bus.ppu_read_vram(bank,address);
                 let high=bus.ppu_read_vram(bank,address+1);
                 let bit=7-col as u8;
                 let color=((high>>bit)&1)*2+((low>>bit)&1);
                 if color==0 {continue;}
-                let priority=if bus.mode().color_features_enabled() {i16::from(sprite.index)} else {sprite.x};
+                let priority=if bus.ppu_color_features_enabled() {i16::from(sprite.index)} else {sprite.x};
                 let candidate=(priority,sprite.index,color,sprite.attr);
                 if winner.is_none_or(|current| (candidate.0,candidate.1)<(current.0,current.1)) {winner=Some(candidate);}
             }
             if let Some((_,_,color,attr))=winner {
-                let cgb=bus.mode().color_features_enabled();
+                let cgb=bus.ppu_color_features_enabled();
                 let bg_nonzero=self.bg_ids[x]!=0;
                 let show=if cgb {
                     !bg_nonzero || lcdc&1==0 || !(self.bg_priority[x] || attr&0x80!=0)
                 } else {attr&0x80==0 || !bg_nonzero};
                 if show {
-                    let pixel=if cgb {bus.ppu_palette_color(true,attr&7,color)}
-                        else {let palette=if attr&0x10!=0 {bus.read(0xFF49)}else{bus.read(0xFF48)};self.dmg_color(color,palette)};
+                    let pixel = if cgb {
+                        bus.ppu_palette_color(true, attr & 7, color)
+                    } else {
+                        let palette = if attr & 0x10 != 0 { bus.read(0xFF49) } else { bus.read(0xFF48) };
+                        if bus.mode().uses_compatibility_palette_ram() {
+                            let shade = (palette >> (color * 2)) & 3;
+                            let palette_index = u8::from(attr & 0x10 != 0);
+                            bus.ppu_palette_color(true, palette_index, shade)
+                        } else {
+                            self.dmg_color(color, palette)
+                        }
+                    };
                     self.framebuffer[y*SCREEN_WIDTH+x]=pixel;
                 }
             }
@@ -240,6 +288,30 @@ mod tests {
         let mut rom=vec![0;0x8000];rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
         MemoryBus::new(HardwareMode::Dmg,Cartridge::from_bytes(rom).unwrap())
     }
+    #[test]
+    fn post_boot_lcd_position_matches_each_hardware_profile() {
+        let profiles = [
+            (HardwareMode::Dmg, (153, 405), 0x00),
+            (HardwareMode::CgbCompatibility, (148, 361), 0x00),
+            (HardwareMode::Cgb, (144, 173), 0x80),
+            (HardwareMode::GbaCompatibilityDmg, (148, 365), 0x00),
+            (HardwareMode::GbaCompatibilityCgb, (144, 177), 0x80),
+        ];
+        for (mode, expected, cgb_flag) in profiles {
+            let mut rom = vec![0; 0x8000];
+            rom[0x143] = cgb_flag;
+            rom[0x147] = 0;
+            rom[0x148] = 0;
+            rom[0x149] = 0;
+            let cartridge = Cartridge::from_bytes(rom).unwrap();
+            let mut bus = MemoryBus::new(mode, cartridge);
+            let ppu = Ppu::post_boot(mode, &mut bus);
+            assert_eq!((ppu.line(), ppu.dot()), expected, "{mode:?}");
+            assert_eq!(ppu.mode(), PpuMode::VBlank, "{mode:?}");
+            assert_eq!(bus.read(0xFF44), if expected.0 == 153 { 0 } else { expected.0 }, "{mode:?}");
+        }
+    }
+
     #[test] fn scanline_renderer_draws_background_tiles() {
         let mut bus=bus();let mut ppu=Ppu::new();
         bus.write(0xFF40,0x91);bus.write(0xFF43,0);bus.write(0xFF47,0xE4);
@@ -269,6 +341,40 @@ mod tests {
         assert_eq!(ppu.framebuffer()[0],WHITE);
         assert!(!ppu.lcd_enabled());
     }
+    #[test]
+    fn monochrome_profiles_disable_window_when_lcdc_bg_enable_is_clear() {
+        for mode in [
+            HardwareMode::Dmg,
+            HardwareMode::CgbCompatibility,
+            HardwareMode::GbaCompatibilityDmg,
+        ] {
+            let mut rom=vec![0;0x8000];
+            rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
+            let mut bus=MemoryBus::new(mode,Cartridge::from_bytes(rom).unwrap());
+            bus.write(0xFF40,0xA0); // LCD on, window on, BG/window enable clear
+            bus.write(0xFF4A,0);bus.write(0xFF4B,7);
+            let mut ppu=Ppu::new();
+            assert_eq!(ppu.background_pixel(&bus,0xA0,0,0).2,false,"{mode:?}");
+            ppu.tick(&mut bus,1);
+            assert_eq!(ppu.transfer_end,252,"{mode:?}");
+        }
+    }
+
+    #[test]
+    fn color_profiles_keep_window_enabled_when_lcdc_priority_bit_is_clear() {
+        for mode in [HardwareMode::Cgb,HardwareMode::GbaCompatibilityCgb] {
+            let mut rom=vec![0;0x8000];
+            rom[0x143]=0x80;rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
+            let mut bus=MemoryBus::new(mode,Cartridge::from_bytes(rom).unwrap());
+            bus.write(0xFF40,0xA0); // CGB bit 0 controls priority, not BG/window display
+            bus.write(0xFF4A,0);bus.write(0xFF4B,7);
+            let mut ppu=Ppu::new();
+            assert!(ppu.background_pixel(&bus,0xA0,0,0).2,"{mode:?}");
+            ppu.tick(&mut bus,1);
+            assert_eq!(ppu.transfer_end,258,"{mode:?}");
+        }
+    }
+
     #[test] fn mode3_duration_includes_sprite_fetch_penalty() {
         let mut bus=bus();
         bus.write(0xFF40,0x93);bus.write(0xFF43,0);bus.write(0xFF42,0);
@@ -288,6 +394,42 @@ mod tests {
         bus.write(0xFF6A,0x80);bus.write(0xFF6B,0x00);bus.write(0xFF6B,0x7C);
         assert_eq!(bus.ppu_palette_color(true,0,0),0xFF0000FF);
     }
+    #[test]
+    fn cgb_monochrome_compatibility_renders_boot_loaded_bg_and_obj_palettes() {
+        let mut rom = vec![0; 0x8000];
+        rom[0x147] = 0;
+        rom[0x148] = 0;
+        rom[0x149] = 0;
+        let cart = Cartridge::from_bytes(rom).unwrap();
+        let mut bus = MemoryBus::new(HardwareMode::CgbCompatibility, cart);
+        bus.set_boot_rom(vec![0; 0x900]).unwrap();
+
+        // BG palette 0, color 0 = red.
+        bus.write(0xFF68, 0x80);
+        bus.write(0xFF69, 0x1F);
+        bus.write(0xFF69, 0x00);
+        // OBJ palette 0, color 1 = green.
+        bus.write(0xFF6A, 0x82);
+        bus.write(0xFF6B, 0xE0);
+        bus.write(0xFF6B, 0x03);
+        bus.write(0xFF47, 0xE4);
+        bus.write(0xFF48, 0xE4);
+        bus.write(0xFF40, 0x93);
+        bus.write(0x9800, 1); // Background uses blank tile 1 (color index 0).
+        bus.write(0x8000, 0xFF); // Sprite tile 0, first row: color index 1.
+        bus.write(0xFE00, 16);
+        bus.write(0xFE01, 8);
+        bus.write(0xFE02, 0);
+        bus.write(0xFE03, 0);
+        bus.write(0xFF50, 1);
+
+        let mut ppu = Ppu::new();
+        assert_eq!(ppu.background_pixel(&bus, 0x93, 0, 0).1, 0xFFFF0000);
+        ppu.render_sprites(&bus, 0x93, 0);
+        assert_eq!(ppu.framebuffer()[0], 0xFF00FF00);
+        assert_eq!(bus.read(0xFF68), 0xFF, "palette index registers lock after boot");
+    }
+
     #[test]
     fn gba_legacy_cgb_mode_renders_native_cgb_palette_data() {
         let mut rom=vec![0;0x8000];

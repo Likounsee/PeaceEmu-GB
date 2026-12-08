@@ -34,6 +34,7 @@ pub enum CartridgeError {
     CgbHardwareRequired,
     InvalidBootRomSize { expected: usize, actual: usize },
     GbaCompatibilityBootRomUnsupported,
+    CgbCompatibilityUnsupported,
 }
 
 impl fmt::Display for CartridgeError {
@@ -49,6 +50,7 @@ impl fmt::Display for CartridgeError {
             Self::CgbHardwareRequired => write!(f, "this cartridge requires Game Boy Color hardware"),
             Self::InvalidBootRomSize { expected, actual } => write!(f, "invalid boot ROM size: expected {expected} bytes, got {actual}"),
             Self::GbaCompatibilityBootRomUnsupported => write!(f, "GBA backward-compatibility mode does not accept a DMG/CGB boot ROM; the GBA BIOS boot path is not implemented"),
+            Self::CgbCompatibilityUnsupported => write!(f, "CGB monochrome compatibility cannot run a CGB-only cartridge"),
         }
     }
 }

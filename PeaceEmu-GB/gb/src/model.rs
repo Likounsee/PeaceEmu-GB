@@ -24,6 +24,8 @@ pub enum ModelSelection {
     Dmg,
     /// Force Game Boy Color hardware.
     Cgb,
+    /// Force CGB silicon to run without CGB color features (DMG compatibility).
+    CgbCompatibility,
     /// Run the cartridge through the Game Boy backward-compatibility mode of a GBA.
     GbaCompatibility,
 }
@@ -39,6 +41,13 @@ impl HardwareMode {
         matches!(self, Self::Cgb | Self::GbaCompatibilityCgb)
     }
 
+    /// The PPU uses CGB palette RAM for DMG shade indices in CGB monochrome
+    /// compatibility mode, even though CGB CPU features remain locked.
+    #[inline]
+    pub fn uses_compatibility_palette_ram(self) -> bool {
+        matches!(self, Self::CgbCompatibility)
+    }
+
     #[inline]
     pub fn is_gba_compatibility(self) -> bool {
         matches!(self, Self::GbaCompatibilityDmg | Self::GbaCompatibilityCgb)
@@ -49,6 +58,29 @@ impl HardwareMode {
     pub fn supports_cgb_speed_switch(self) -> bool {
         matches!(self, Self::Cgb)
     }
+
+    /// Divider phase left by the corresponding real boot ROM at cartridge entry.
+    pub(crate) fn post_boot_divider(self) -> u16 {
+        match self {
+            Self::Dmg => 0xABCC,
+            Self::CgbCompatibility => 0x2678,
+            Self::Cgb => 0x1EA0,
+            Self::GbaCompatibilityDmg => 0x267C,
+            Self::GbaCompatibilityCgb => 0x1EA4,
+        }
+    }
+
+    /// LCD position at cartridge entry after the boot ROM has completed.
+    /// The GBA and CGB compatibility paths have longer, model-specific handoffs.
+    pub(crate) fn post_boot_ppu_position(self) -> (u8, u16) {
+        match self {
+            Self::Dmg => (153, 405),
+            Self::CgbCompatibility => (148, 361),
+            Self::Cgb => (144, 173),
+            Self::GbaCompatibilityDmg => (148, 365),
+            Self::GbaCompatibilityCgb => (144, 177),
+        }
+    }
 }
 
 impl ModelSelection {
@@ -57,6 +89,7 @@ impl ModelSelection {
             Self::Dmg => HardwareMode::Dmg,
             Self::Cgb if matches!(cgb_flag, 0x80 | 0xC0) => HardwareMode::Cgb,
             Self::Cgb => HardwareMode::CgbCompatibility,
+            Self::CgbCompatibility => HardwareMode::CgbCompatibility,
             Self::GbaCompatibility if matches!(cgb_flag, 0x80 | 0xC0) => {
                 HardwareMode::GbaCompatibilityCgb
             }
@@ -74,6 +107,8 @@ mod tests {
     #[test]
     fn forcing_cgb_on_a_dmg_only_rom_uses_compatibility_mode() {
         assert_eq!(ModelSelection::Cgb.resolve(0), HardwareMode::CgbCompatibility);
+        assert_eq!(ModelSelection::CgbCompatibility.resolve(0x00), HardwareMode::CgbCompatibility);
+        assert_eq!(ModelSelection::CgbCompatibility.resolve(0x80), HardwareMode::CgbCompatibility);
         assert_eq!(ModelSelection::Cgb.resolve(0x80), HardwareMode::Cgb);
         assert!(!HardwareMode::CgbCompatibility.color_features_enabled());
         assert!(HardwareMode::CgbCompatibility.has_cgb_hardware());

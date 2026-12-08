@@ -39,26 +39,104 @@ pub struct MemoryBus {
     bg_palette_index: u8,
     obj_palette_index: u8,
 }
+fn fill_compatibility_palette(ram: &mut [u8]) {
+    // Neutral four-shade fallback when the CGB boot ROM is skipped.
+    // A user-supplied CGB boot ROM replaces these entries with its game palette.
+    const SHADES: [u16; 4] = [0x7FFF, 0x56B5, 0x294A, 0x0000];
+    for palette in 0..8 {
+        for (shade, value) in SHADES.into_iter().enumerate() {
+            let offset = palette * 8 + shade * 2;
+            ram[offset] = value as u8;
+            ram[offset + 1] = (value >> 8) as u8;
+        }
+    }
+}
+
 impl MemoryBus {
     pub fn new(mode: HardwareMode, cartridge: Cartridge) -> Self {
         let mut io = Box::new([0xFF; 0x80]);
-        io[0x0F] = 1;
-        // Post-boot LCD register state used when the boot ROM is skipped.
-        io[0x40] = 0x91; io[0x41] = 0x85; io[0x42] = 0; io[0x43] = 0;
-        io[0x44] = 0; io[0x45] = 0; io[0x47] = 0xFC; io[0x48] = 0xFF;
-        io[0x49] = 0xFF; io[0x4A] = 0; io[0x4B] = 0;
+        let cgb_hardware = mode.has_cgb_hardware();
+        let (line, dot) = mode.post_boot_ppu_position();
+        let visible_ly = if line == 153 && dot >= 4 { 0 } else { line };
+        io[0x0F] = 1; // IF reads $E1 after the boot ROM handoff.
+        io[0x40] = 0x91;
+        io[0x41] = if cgb_hardware { 0x81 } else { 0x85 };
+        io[0x42] = 0;
+        io[0x43] = 0;
+        io[0x44] = visible_ly;
+        io[0x45] = 0;
+        io[0x46] = if cgb_hardware { 0x00 } else { 0xFF };
+        io[0x47] = 0xFC;
+        io[0x48] = if cgb_hardware { 0x00 } else { 0xFF };
+        io[0x49] = if cgb_hardware { 0x00 } else { 0xFF };
+        io[0x4A] = 0;
+        io[0x4B] = 0;
+        // CGB-revision CPU-only registers remain visible in DMG compatibility.
+        if cgb_hardware {
+            io[0x72] = 0;
+            io[0x73] = 0;
+            io[0x75] = 0;
+        }
+        let mut bg_palette_ram = Box::new([0xFF; 64]);
+        let mut obj_palette_ram = Box::new([0xFF; 64]);
+        if mode.uses_compatibility_palette_ram() {
+            fill_compatibility_palette(&mut bg_palette_ram[..]);
+            fill_compatibility_palette(&mut obj_palette_ram[..]);
+        }
         Self {
-            mode, cartridge, vram: Box::new([0; 0x4000]), wram: Box::new([0; 0x8000]),
-            oam: Box::new([0; 0xA0]), hram: Box::new([0; 0x7F]), io,
-            interrupt_enable: 0, vram_bank: 0, wram_bank: 1, timer: Timer::with_divider(if mode.has_cgb_hardware(){0x1E00}else{0xAB00}), double_speed: false, speed_switch_prepared: false, joypad: Joypad::post_boot(), serial: SerialPort::new(), dma_cycles_remaining: 0, ppu_mode: 1, apu: Apu::post_boot(), bg_palette_ram: Box::new([0xFF;64]), obj_palette_ram: Box::new([0xFF;64]), bg_palette_index: 0, obj_palette_index: 0, boot_rom: None, boot_rom_mapped: false, hdma_source: 0, hdma_destination: 0x8000, hdma_remaining_blocks: 0, hdma_active: false, hdma_hblank: false, hdma_cycles_remaining: 0,
+            mode,
+            cartridge,
+            vram: Box::new([0; 0x4000]),
+            wram: Box::new([0; 0x8000]),
+            oam: Box::new([0; 0xA0]),
+            hram: Box::new([0; 0x7F]),
+            io,
+            interrupt_enable: 0,
+            vram_bank: 0,
+            wram_bank: 1,
+            timer: Timer::with_divider(mode.post_boot_divider()),
+            double_speed: false,
+            speed_switch_prepared: false,
+            joypad: Joypad::post_boot_for_mode(mode),
+            serial: SerialPort::new(),
+            dma_cycles_remaining: 0,
+            ppu_mode: 1,
+            apu: Apu::post_boot(),
+            bg_palette_ram,
+            obj_palette_ram,
+            bg_palette_index: if mode.color_features_enabled() { 0x88 } else { 0 },
+            obj_palette_index: if mode.color_features_enabled() { 0x90 } else { 0 },
+            boot_rom: None,
+            boot_rom_mapped: false,
+            hdma_source: 0,
+            hdma_destination: 0x8000,
+            hdma_remaining_blocks: 0,
+            hdma_active: false,
+            hdma_hblank: false,
+            hdma_cycles_remaining: 0,
         }
     }
+    #[inline]
+    fn cgb_registers_accessible(&self) -> bool {
+        self.mode.color_features_enabled()
+            || (self.mode.has_cgb_hardware() && self.boot_rom_mapped)
+    }
+    #[inline]
+    fn speed_switch_available(&self) -> bool {
+        self.mode.supports_cgb_speed_switch()
+            || (self.mode.uses_compatibility_palette_ram() && self.boot_rom_mapped)
+    }
+    #[inline]
+    pub(crate) fn ppu_color_features_enabled(&self) -> bool {
+        self.cgb_registers_accessible()
+    }
+
     /// Install a DMG (256-byte) or CGB (2304-byte) boot ROM and reset boot-time IO state.
     pub fn set_boot_rom(&mut self,bytes:Vec<u8>)->Result<(),crate::CartridgeError> {
         let expected=if self.mode.has_cgb_hardware(){0x900}else{0x100};
         if bytes.len()!=expected {return Err(crate::CartridgeError::InvalidBootRomSize{expected,actual:bytes.len()});}
         self.boot_rom=Some(bytes.into_boxed_slice());self.boot_rom_mapped=true;
-        self.io.fill(0);self.interrupt_enable=0;self.timer.reset();self.apu=Apu::new();
+        self.io.fill(0);self.interrupt_enable=0;self.timer.reset();self.apu=Apu::new();self.bg_palette_ram.fill(0);self.obj_palette_ram.fill(0);self.bg_palette_index=0;self.obj_palette_index=0;
         self.joypad=Joypad::new();self.serial=SerialPort::new();self.vram_bank=0;self.wram_bank=1;
         self.double_speed=false;self.speed_switch_prepared=false;self.ppu_mode=0;
         self.hdma_source=0;self.hdma_destination=0x8000;self.hdma_remaining_blocks=0;self.hdma_active=false;self.hdma_hblank=false;self.hdma_cycles_remaining=0;
@@ -76,14 +154,14 @@ impl MemoryBus {
     #[inline] pub(crate) fn cpu_read(&self,address:u16)->u8 {
         if self.dma_cycles_remaining!=0 && !(0xFF80..=0xFFFE).contains(&address) { return 0xFF; }
         if self.io[0x40]&0x80!=0 && ((0x8000..=0x9FFF).contains(&address)&&self.ppu_mode==3 || (0xFE00..=0xFE9F).contains(&address)&&(self.ppu_mode==2||self.ppu_mode==3)) { return 0xFF; }
-        if self.mode.color_features_enabled() && self.ppu_mode==3 && matches!(address,0xFF69|0xFF6B) { return 0xFF; }
+        if self.cgb_registers_accessible() && self.ppu_mode==3 && matches!(address,0xFF69|0xFF6B) { return 0xFF; }
         self.read(address)
     }
     /// CPU-visible write path, including OAM DMA bus ownership.
     #[inline] pub(crate) fn cpu_write(&mut self,address:u16,value:u8) {
         if self.dma_cycles_remaining!=0 && !(0xFF80..=0xFFFE).contains(&address) && address!=0xFF46 { return; }
         if self.io[0x40]&0x80!=0 && ((0x8000..=0x9FFF).contains(&address)&&self.ppu_mode==3 || (0xFE00..=0xFE9F).contains(&address)&&(self.ppu_mode==2||self.ppu_mode==3)) { return; }
-        if self.mode.color_features_enabled() && self.ppu_mode==3 && matches!(address,0xFF69|0xFF6B) { return; }
+        if self.cgb_registers_accessible() && self.ppu_mode==3 && matches!(address,0xFF69|0xFF6B) { return; }
         self.write(address,value);
     }
     /// CGB General DMA halts the CPU; OAM DMA only blocks non-HRAM bus accesses.
@@ -118,12 +196,12 @@ impl MemoryBus {
             0x0000..=0x7FFF => self.read_boot_rom(address).unwrap_or_else(|| self.cartridge.read(address)),
             0xA000..=0xBFFF => self.cartridge.read(address),
             0x8000..=0x9FFF => {
-                let bank = if self.mode.color_features_enabled() { self.vram_bank & 1 } else { 0 };
+                let bank = if self.cgb_registers_accessible() { self.vram_bank & 1 } else { 0 };
                 self.vram[usize::from(bank) * 0x2000 + usize::from(address - 0x8000)]
             }
             0xC000..=0xCFFF => self.wram[usize::from(address - 0xC000)],
             0xD000..=0xDFFF => {
-                let bank = if self.mode.color_features_enabled() { self.wram_bank.max(1) & 7 } else { 1 };
+                let bank = if self.cgb_registers_accessible() { self.wram_bank.max(1) & 7 } else { 1 };
                 self.wram[usize::from(bank) * 0x1000 + usize::from(address - 0xD000)]
             }
             0xE000..=0xEFFF => self.read(address - 0x2000),
@@ -132,20 +210,21 @@ impl MemoryBus {
             0xFEA0..=0xFEFF => 0xFF,
             0xFF00 => self.joypad.read(),
             0xFF01 => self.serial.read_sb(),
-            0xFF02 => self.serial.read_sc(self.mode.color_features_enabled()),
+            0xFF02 => self.serial.read_sc(self.cgb_registers_accessible()),
             0xFF04..=0xFF07 => self.timer.read(address),
             0xFF0F => self.io[0x0F] | 0xE0,
             0xFF50 => if self.boot_rom_mapped {0xFE}else{0xFF},
-            0xFF68 if self.mode.color_features_enabled() => 0x40 | self.bg_palette_index,
-            0xFF69 if self.mode.color_features_enabled() => self.bg_palette_ram[usize::from(self.bg_palette_index & 0x3F)],
-            0xFF6A if self.mode.color_features_enabled() => 0x40 | self.obj_palette_index,
-            0xFF6B if self.mode.color_features_enabled() => self.obj_palette_ram[usize::from(self.obj_palette_index & 0x3F)],
-            0xFF4D if self.mode.supports_cgb_speed_switch() => 0x7E | (u8::from(self.double_speed) << 7) | u8::from(self.speed_switch_prepared),
+            0xFF68 if self.cgb_registers_accessible() => 0x40 | self.bg_palette_index,
+            0xFF69 if self.cgb_registers_accessible() => self.bg_palette_ram[usize::from(self.bg_palette_index & 0x3F)],
+            0xFF6A if self.cgb_registers_accessible() => 0x40 | self.obj_palette_index,
+            0xFF6B if self.cgb_registers_accessible() => self.obj_palette_ram[usize::from(self.obj_palette_index & 0x3F)],
+            0xFF72 | 0xFF73 | 0xFF75 if self.mode.has_cgb_hardware() => self.io[usize::from(address - 0xFF00)],
+            0xFF4D if self.speed_switch_available() => 0x7E | (u8::from(self.double_speed) << 7) | u8::from(self.speed_switch_prepared),
             0xFF4D => 0xFF,
-            0xFF4F | 0xFF51..=0xFF56 | 0xFF68..=0xFF6B | 0xFF70..=0xFF75 if !self.mode.color_features_enabled() => 0xFF,
-            0xFF55 if self.mode.color_features_enabled() => self.hdma_status(),
+            0xFF4F | 0xFF51..=0xFF56 | 0xFF68..=0xFF6B | 0xFF70..=0xFF75 if !self.cgb_registers_accessible() => 0xFF,
+            0xFF55 if self.cgb_registers_accessible() => self.hdma_status(),
             0xFF10..=0xFF26 | 0xFF30..=0xFF3F => self.apu.read(address),
-            0xFF00..=0xFF7F => match address { 0xFF4F if self.mode.color_features_enabled() => 0xFE | self.vram_bank, 0xFF70 if self.mode.color_features_enabled() => 0xF8 | self.wram_bank, _ => self.io[usize::from(address - 0xFF00)] },
+            0xFF00..=0xFF7F => match address { 0xFF4F if self.cgb_registers_accessible() => 0xFE | self.vram_bank, 0xFF70 if self.cgb_registers_accessible() => 0xF8 | self.wram_bank, _ => self.io[usize::from(address - 0xFF00)] },
             0xFF80..=0xFFFE => self.hram[usize::from(address - 0xFF80)],
             0xFFFF => self.interrupt_enable,
         }
@@ -154,12 +233,12 @@ impl MemoryBus {
         match address {
             0x0000..=0x7FFF | 0xA000..=0xBFFF => self.cartridge.write(address, value),
             0x8000..=0x9FFF => {
-                let bank = if self.mode.color_features_enabled() { self.vram_bank & 1 } else { 0 };
+                let bank = if self.cgb_registers_accessible() { self.vram_bank & 1 } else { 0 };
                 self.vram[usize::from(bank) * 0x2000 + usize::from(address - 0x8000)] = value;
             }
             0xC000..=0xCFFF => self.wram[usize::from(address - 0xC000)] = value,
             0xD000..=0xDFFF => {
-                let bank = if self.mode.color_features_enabled() { self.wram_bank.max(1) & 7 } else { 1 };
+                let bank = if self.cgb_registers_accessible() { self.wram_bank.max(1) & 7 } else { 1 };
                 self.wram[usize::from(bank) * 0x1000 + usize::from(address - 0xD000)] = value;
             }
             0xE000..=0xEFFF => self.write(address - 0x2000, value),
@@ -168,23 +247,24 @@ impl MemoryBus {
             0xFEA0..=0xFEFF => {}
             0xFF00 => { if self.joypad.write(value) { self.request_interrupt(4); } },
             0xFF01 => self.serial.write_sb(value),
-            0xFF02 => self.serial.write_sc(value,self.mode.color_features_enabled()),
+            0xFF02 => self.serial.write_sc(value,self.cgb_registers_accessible()),
             0xFF04..=0xFF07 => self.timer.write(address, value),
             0xFF0F => self.io[0x0F] = value & 0x1F,
             0xFF50 => { if self.boot_rom_mapped && value & 1 != 0 { self.boot_rom_mapped = false; } },
-            0xFF68 if self.mode.color_features_enabled() => self.bg_palette_index = value & 0xBF,
-            0xFF69 if self.mode.color_features_enabled() => { let index=usize::from(self.bg_palette_index&0x3F); self.bg_palette_ram[index]=value; if self.bg_palette_index&0x80!=0 { self.bg_palette_index=0x80|((self.bg_palette_index.wrapping_add(1))&0x3F); } },
-            0xFF6A if self.mode.color_features_enabled() => self.obj_palette_index = value & 0xBF,
-            0xFF6B if self.mode.color_features_enabled() => { let index=usize::from(self.obj_palette_index&0x3F); self.obj_palette_ram[index]=value; if self.obj_palette_index&0x80!=0 { self.obj_palette_index=0x80|((self.obj_palette_index.wrapping_add(1))&0x3F); } },
+            0xFF68 if self.cgb_registers_accessible() => self.bg_palette_index = value & 0xBF,
+            0xFF69 if self.cgb_registers_accessible() => { let index=usize::from(self.bg_palette_index&0x3F); self.bg_palette_ram[index]=value; if self.bg_palette_index&0x80!=0 { self.bg_palette_index=0x80|((self.bg_palette_index.wrapping_add(1))&0x3F); } },
+            0xFF6A if self.cgb_registers_accessible() => self.obj_palette_index = value & 0xBF,
+            0xFF6B if self.cgb_registers_accessible() => { let index=usize::from(self.obj_palette_index&0x3F); self.obj_palette_ram[index]=value; if self.obj_palette_index&0x80!=0 { self.obj_palette_index=0x80|((self.obj_palette_index.wrapping_add(1))&0x3F); } },
+            0xFF72 | 0xFF73 | 0xFF75 if self.mode.has_cgb_hardware() => self.io[usize::from(address - 0xFF00)] = value,
             0xFF46 => {
                 self.io[0x46] = value;
                 let source = u16::from(value) << 8;
                 for offset in 0..0xA0u16 { let byte = self.read(source.wrapping_add(offset)); self.oam[usize::from(offset)] = byte; }
                 self.dma_cycles_remaining = 640 * if self.double_speed { 2 } else { 1 };
             },
-            0xFF4D if self.mode.supports_cgb_speed_switch() => self.speed_switch_prepared = value & 1 != 0,
+            0xFF4D if self.speed_switch_available() => self.speed_switch_prepared = value & 1 != 0,
             0xFF4D => {},
-            0xFF4F | 0xFF51..=0xFF56 | 0xFF68..=0xFF6B | 0xFF70..=0xFF75 if !self.mode.color_features_enabled() => {},
+            0xFF4F | 0xFF51..=0xFF56 | 0xFF68..=0xFF6B | 0xFF70..=0xFF75 if !self.cgb_registers_accessible() => {},
             0xFF51 => { self.io[0x51]=value; self.hdma_source = (u16::from(value)<<8)|(self.hdma_source&0x00F0); },
             0xFF52 => { self.io[0x52]=value&0xF0; self.hdma_source = (self.hdma_source&0xFF00)|u16::from(value&0xF0); },
             0xFF53 => { self.io[0x53]=value&0x1F; self.hdma_destination = 0x8000|((u16::from(value&0x1F))<<8)|(self.hdma_destination&0x00F0); },
@@ -195,7 +275,7 @@ impl MemoryBus {
             0xFF10..=0xFF26 | 0xFF30..=0xFF3F => self.apu.write(address,value),
             0xFF00..=0xFF7F => {
                 self.io[usize::from(address - 0xFF00)] = value;
-                if self.mode.color_features_enabled() {
+                if self.cgb_registers_accessible() {
                     match address { 0xFF4F => self.vram_bank = value & 1, 0xFF70 => self.wram_bank = (value & 7).max(1), _ => {} }
                 }
             }
@@ -215,7 +295,7 @@ impl MemoryBus {
     #[inline] pub(crate) fn ppu_set_ly(&mut self, value: u8) { self.io[0x44] = value; }
     #[inline] pub(crate) fn ppu_set_stat(&mut self, value: u8) { self.io[0x41] = value; self.ppu_mode = value & 3; }
     #[inline] pub(crate) fn ppu_read_vram(&self, bank: u8, address: u16) -> u8 {
-        let bank = if self.mode.color_features_enabled() { bank & 1 } else { 0 };
+        let bank = if self.cgb_registers_accessible() { bank & 1 } else { 0 };
         self.vram[usize::from(bank) * 0x2000 + usize::from(address.wrapping_sub(0x8000) & 0x1FFF)]
     }
     #[inline] pub(crate) fn ppu_read_oam(&self, index: usize) -> u8 { self.oam.get(index).copied().unwrap_or(0xFF) }
@@ -241,7 +321,7 @@ impl MemoryBus {
     }
     fn copy_hdma_block(&mut self) {
         if !self.hdma_active||self.hdma_remaining_blocks==0{return;}
-        let bank=if self.mode.color_features_enabled(){self.vram_bank&1}else{0};
+        let bank=if self.cgb_registers_accessible(){self.vram_bank&1}else{0};
         for offset in 0..16u16 {
             let value=self.read(self.hdma_source.wrapping_add(offset));
             let index=usize::from(bank)*0x2000+usize::from(self.hdma_destination.wrapping_add(offset).wrapping_sub(0x8000)&0x1FFF);
@@ -271,7 +351,7 @@ impl MemoryBus {
         if self.timer.tick(t_cycles) { self.request_interrupt(2); }
         self.dma_cycles_remaining = self.dma_cycles_remaining.saturating_sub(t_cycles.min(u32::from(u16::MAX)) as u16);
         self.hdma_cycles_remaining = self.hdma_cycles_remaining.saturating_sub(t_cycles.min(u32::from(u16::MAX)) as u16);
-        if self.serial.tick(t_cycles,self.mode.color_features_enabled()) { self.request_interrupt(3); }
+        if self.serial.tick(t_cycles,self.cgb_registers_accessible()) { self.request_interrupt(3); }
     }
     /// Clock an externally-driven serial transfer edge (for a linked second console).
     pub fn serial_external_clock(&mut self, incoming_bit: u8) { if self.serial.external_clock(incoming_bit) { self.request_interrupt(3); } }
@@ -285,7 +365,7 @@ impl MemoryBus {
     #[inline] pub fn double_speed(&self) -> bool { self.double_speed }
     /// STOP toggles CGB speed only when KEY1 prepare was set; returns whether it switched.
     pub fn handle_stop(&mut self) -> bool {
-        if self.mode.supports_cgb_speed_switch() && self.speed_switch_prepared {
+        if self.speed_switch_available() && self.speed_switch_prepared {
             self.double_speed = !self.double_speed;
             self.speed_switch_prepared = false;
             true
@@ -320,7 +400,7 @@ mod tests {
     #[test] fn timer_registers_and_interrupt_flag_are_wired_to_the_bus() {
         let mut bus = MemoryBus::new(HardwareMode::Dmg, test_cart());
         assert_eq!(bus.read(0xFF0F) & 0x1F, 1);
-        bus.write(0xFF06, 0x42); bus.write(0xFF05, 0xFF); bus.write(0xFF07, 0x05);
+        bus.write(0xFF04, 0); bus.write(0xFF06, 0x42); bus.write(0xFF05, 0xFF); bus.write(0xFF07, 0x05);
         bus.tick(16); bus.tick(4);
         assert_eq!(bus.read(0xFF05), 0x42);
         assert_ne!(bus.read(0xFF0F) & 0x04, 0);
@@ -474,6 +554,28 @@ mod tests {
         assert_eq!(bus.read(0xFF55),0xFE);
         assert!(bus.cpu_stalled());bus.tick(32);assert!(!bus.cpu_stalled());
     }
+    #[test]
+    fn cgb_compatibility_palette_ram_is_writable_only_during_boot_and_remains_visible_to_ppu() {
+        let mut bus = MemoryBus::new(HardwareMode::CgbCompatibility, test_cart());
+        assert_eq!(bus.read(0xFF68), 0xFF);
+        bus.set_boot_rom(vec![0; 0x900]).unwrap();
+        assert!(bus.ppu_color_features_enabled());
+        assert_eq!(bus.read(0xFF4F), 0xFE);
+        bus.write(0xFF4F, 1);
+        assert_eq!(bus.read(0xFF4F), 0xFF);
+        bus.write(0xFF68, 0x80);
+        bus.write(0xFF69, 0x1F);
+        bus.write(0xFF69, 0x00);
+        assert_eq!(bus.ppu_palette_color(false, 0, 0), 0xFFFF0000);
+        bus.write(0xFF50, 1);
+        assert!(!bus.ppu_color_features_enabled());
+        assert_eq!(bus.read(0xFF68), 0xFF);
+        assert_eq!(bus.read(0xFF4F), 0xFF);
+        bus.write(0xFF68, 0x80);
+        bus.write(0xFF69, 0x00);
+        assert_eq!(bus.ppu_palette_color(false, 0, 0), 0xFFFF0000);
+    }
+
     #[test] fn boot_rom_mapping_resets_post_boot_interrupt_flags() {
         let mut bus=MemoryBus::new(HardwareMode::Dmg,test_cart());
         assert_eq!(bus.read(0xFF0F),0xE1);
@@ -481,14 +583,40 @@ mod tests {
         assert_eq!(bus.read(0xFF0F),0xE0);
         assert_eq!(bus.read(0x0000),0);
     }
+    #[test]
+    fn cgb_revision_unused_registers_remain_visible_in_monochrome_compatibility() {
+        let mut compat = MemoryBus::new(HardwareMode::CgbCompatibility, test_cart());
+        assert_eq!(compat.read(0xFF72), 0);
+        assert_eq!(compat.read(0xFF73), 0);
+        assert_eq!(compat.read(0xFF75), 0);
+        compat.write(0xFF72, 0x12);
+        compat.write(0xFF73, 0x34);
+        compat.write(0xFF75, 0x05);
+        assert_eq!(compat.read(0xFF72), 0x12);
+        assert_eq!(compat.read(0xFF73), 0x34);
+        assert_eq!(compat.read(0xFF75), 0x05);
+
+        let dmg = MemoryBus::new(HardwareMode::Dmg, test_cart());
+        assert_eq!(dmg.read(0xFF72), 0xFF);
+    }
+
     #[test] fn post_boot_timer_phase_matches_dmg_and_cgb_models() {
         let dmg=MemoryBus::new(HardwareMode::Dmg,test_cart());
         let cgb=MemoryBus::new(HardwareMode::Cgb,test_cart());
         let compat=MemoryBus::new(HardwareMode::CgbCompatibility,test_cart());
         assert_eq!(dmg.read(0xFF04),0xAB);
         assert_eq!(cgb.read(0xFF04),0x1E);
-        assert_eq!(compat.read(0xFF04),0x1E);
+        assert_eq!(compat.read(0xFF04),0x26);
         assert_eq!(dmg.read(0xFF0F),0xE1);assert_eq!(dmg.read(0xFF00),0xCF);
+        assert_eq!(cgb.read(0xFF00),0xFF);
+        assert_eq!(compat.read(0xFF00),0xFF);
+        assert_eq!(compat.read(0xFF48),0x00);
+        assert_eq!(compat.read(0xFF49),0x00);
+        let gba_dmg=MemoryBus::new(HardwareMode::GbaCompatibilityDmg,test_cart());
+        let gba_cgb=MemoryBus::new(HardwareMode::GbaCompatibilityCgb,test_cart());
+        assert_eq!(gba_dmg.read(0xFF04),0x26);
+        assert_eq!(gba_cgb.read(0xFF04),0x1E);
+        assert_eq!(gba_dmg.read(0xFF00),0xFF);
     }
     #[test] fn post_boot_apu_is_powered_and_exposes_documented_status() {
         let dmg=MemoryBus::new(HardwareMode::Dmg,test_cart());

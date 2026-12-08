@@ -1,17 +1,18 @@
 # Game Boy family core — implementation plan
 
-The `PeaceEmu-GB/gb` crate is the shared machine family for DMG, CGB, CGB monochrome compatibility and GBA legacy compatibility profiles. It is intentionally separate from the ARM7TDMI GBA core: GBA backwards compatibility switches to GB-family CPU/devices and cannot be implemented by running GB ROMs as ARM code.
+The `PeaceEmu-GB/gb` crate is the shared machine family for five selectable hardware profiles: native DMG, native CGB, CGB monochrome compatibility, GBA legacy DMG compatibility and GBA legacy CGB compatibility. The desktop host exposes `--model cgb-compat` for explicit monochrome compatibility; automatic selection remains header-driven. It is intentionally separate from the ARM7TDMI GBA core: GBA backwards compatibility switches to GB-family CPU/devices and cannot be implemented by running GB ROMs as ARM code.
 
 ## Implemented foundation
 
 - Cartridge header parsing, CGB capability detection and DMG/CGB/CGB-compatibility/GBA-legacy selection; CGB-only ROMs are rejected on forced DMG hardware. GBA legacy mode chooses DMG-compatible or CGB-capable behavior from the ROM header, disables native CGB KEY1 speed switching, and exposes the 240×160 display viewport with the 160×144 GB picture centered.
+- Skip-BIOS startup now seeds model-specific SM83 register signatures, DIV phase, JOYP state, STAT/LY, sprite-palette defaults and measured LCD handoff position for all five profiles. CGB monochrome compatibility uses CGB CPU signatures with DMG-compatible DE/HL values. The actual DMG/CGB boot ROM can also be supplied externally; its CGB palette registers and full CGB PPU features remain available only while the boot ROM is mapped, then lock at FF50 while the PPU retains the loaded compatibility palettes.
 - ROM-only, MBC1, MBC2, MBC3 and MBC5 banking, including MBC5 rumble bank semantics.
 - Cartridge RAM banking, MBC2 512 × 4-bit RAM, battery metadata and versioned persistent-data import/export; version-2 battery images are bound to the exact ROM fingerprint (legacy version-1 images remain readable).
 - MBC3 RTC advances in O(1) from master-clock cycles (including very large cycle batches), supports halt/day overflow/carry, and persists with battery data.
 - Central 16-bit memory decoder, echo RAM, HRAM/OAM, CGB VRAM/WRAM banks and CGB palette RAM/auto-increment.
 - SM83 decoder for all 256 base opcodes and all 256 CB-prefixed opcodes; illegal opcodes are reported, with register/ALU/stack/interrupt/EI-delay/HALT-bug/STOP behavior and machine-cycle accounting.
 - DIV/TIMA/TMA/TAC timer with falling-edge clocking, overflow reload delay and timer interrupt.
-- Scanline PPU foundation: 456 dots/line, 154 lines/frame, mode/STAT/LY/LYC including the line-153 readback quirk, VBlank interrupt, tile backgrounds, window, 8×8/8×16 sprites, DMG palettes, CGB RGB555 palettes and BG/OBJ priority handling.
+- Scanline PPU foundation: 456 dots/line, 154 lines/frame, mode/STAT/LY/LYC including the line-153 readback quirk, VBlank interrupt, tile backgrounds, window, 8×8/8×16 sprites, DMG palettes, CGB RGB555 palettes and BG/OBJ priority handling. LCDC bit-0 behavior now distinguishes monochrome/compatibility profiles (BG and window disabled) from native CGB/GBA-CGB priority semantics.
 - OAM DMA copy and 640 LCD-dot transfer window; CPU accesses outside HRAM are blocked while HRAM execution continues, interrupt service is deferred until the DMA bus is released, and CPU VRAM/OAM restrictions follow PPU modes.
 - CGB GDMA and HBlank DMA block transfers (1–128 blocks), source/destination register progression, cancellation and CPU stall timing.
 - DMG/CGB boot ROM overlay mapping, FF50 one-way unmapping and a user-supplied boot ROM startup path.
@@ -24,7 +25,7 @@ The `PeaceEmu-GB/gb` crate is the shared machine family for DMG, CGB, CGB monoch
 - Host frame pacing uses master LCD dots so LCD-off games and CGB double-speed transitions do not distort emulated time.
 - Versioned complete-machine save states using bounded binary decoding, ROM/hardware-mode checks and post-decode memory/device invariant validation.
 - GitHub Actions validates the GB core and standalone GhostEngine desktop host on Linux, Windows and macOS. Commit `6a21b2b` passed **88/88 unit tests on all three platforms**, Release desktop builds, `--help` startup smoke tests and synthetic 120-frame benchmarks. The synthetic throughput measured **11.77× on Linux, 13.79× on macOS and 15.22× on Windows** on those specific CI runners; these are not commercial-game compatibility results or end-user performance guarantees. The subsequent OAM-DMA interrupt fix at `4b36bc2` passed **89/89 tests** plus Release build, startup smoke test and benchmark on Linux and Windows. The exhaustive 8-bit ALU reference test added at `3b0af3e` raises the suite to **90 tests**; its unit-test step has passed on Linux and Windows, while the latest macOS matrix job is still queued. The full desktop build/benchmark matrix for that latest commit is still running.
-- External acceptance harnesses are available: a Mooneye register-signature runner and a Blargg-style serial-output runner. The runners compile in CI, but no external ROM corpus has yet been executed against this core.
+- External acceptance harnesses are available: Mooneye and Blargg runners both support forced DMG, CGB, CGB-monochrome and GBA-legacy profiles plus user-supplied DMG/CGB boot ROMs. They avoid following symlinked test directories, validate CLI arguments and report detailed failure/timeout diagnostics. The runners compile in CI, but no external ROM corpus has yet been executed against this core.
 
 ## Remaining work before calling the emulator complete
 
