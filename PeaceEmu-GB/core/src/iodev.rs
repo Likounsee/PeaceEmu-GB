@@ -1166,6 +1166,9 @@ pub struct IoDevices {
     pub keycnt: u16,
     pub post_boot_flag: bool,
     pub waitcnt: WaitControl,
+    /// Physical cartridge-slot detect line sampled by the GBA BIOS (WAITCNT bit 15).
+    #[serde(skip, default)]
+    pub gb_cart_detected: bool,
     #[serde(skip, default = "default_extended_waitcnt")]
     pub extended_waitcnt: u32,
     #[serde(skip)]
@@ -1203,6 +1206,7 @@ impl IoDevices {
             keyinput: keypad::KEYINPUT_ALL_RELEASED,
             keycnt: 0,
             waitcnt: WaitControl(0),
+            gb_cart_detected: false,
             extended_waitcnt: DEFAULT_EXTENDED_WAITCNT,
             serial: SerialController::default(),
             debug: DebugPort::new(),
@@ -1321,7 +1325,10 @@ impl BusIO for IoDevices {
                 io.dmac.read_16(channel_id, ofs % 12)
             }
 
-            REG_WAITCNT => io.waitcnt.0 & WAITCNT_WRITABLE_MASK,
+            REG_WAITCNT => {
+                (io.waitcnt.0 & WAITCNT_WRITABLE_MASK)
+                    | (u16::from(io.gb_cart_detected) << 15)
+            },
             REG_EXTWAITCNT_LO => io.extended_waitcnt as u16,
             REG_EXTWAITCNT_HI => (io.extended_waitcnt >> 16) as u16,
 
