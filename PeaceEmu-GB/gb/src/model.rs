@@ -116,6 +116,15 @@ mod tests {
     }
 
     #[test]
+    fn gba_dmg_compatibility_uses_palette_ram_without_enabling_cgb_cpu_features() {
+        let mode = HardwareMode::GbaCompatibilityDmg;
+        assert!(mode.has_cgb_hardware());
+        assert!(!mode.color_features_enabled());
+        assert!(mode.uses_compatibility_palette_ram());
+        assert!(!mode.supports_cgb_speed_switch());
+    }
+
+    #[test]
     fn auto_selection_uses_header_capability_bits() {
         assert_eq!(ModelSelection::Auto.resolve(0x00), HardwareMode::Dmg);
         assert_eq!(ModelSelection::Auto.resolve(0x80), HardwareMode::Cgb);
