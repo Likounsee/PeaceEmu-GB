@@ -1,6 +1,6 @@
 //! Coordinated GB/CGB machine: SM83, memory bus, timer, cartridge RTC and PPU.
 use serde::{Deserialize, Serialize};
-use crate::{Cartridge, CartridgeError, CpuBus, CpuFault, CpuMicroState, CpuMicroStepOutcome, HardwareMode, JoypadButton, MemoryBus, ModelSelection, Ppu, Sm83};
+use crate::{Cartridge, CartridgeError, CpuBus, CpuFault, CpuMicroState, CpuMicroStepKind, CpuMicroStepOutcome, HardwareMode, JoypadButton, MemoryBus, ModelSelection, Ppu, Sm83};
 
 /// Clock-domain work performed by one CPU execution step (instruction or micro-operation).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
