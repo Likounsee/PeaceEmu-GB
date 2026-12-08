@@ -1158,6 +1158,43 @@ mod tests {
         fn stalled(&self)->bool{self.stalled}
     }
     #[test]
+    fn micro_step_covers_every_legal_base_opcode_without_atomic_fallback() {
+        let illegal = [0xD3u8, 0xDB, 0xDD, 0xE3, 0xE4, 0xEB, 0xEC, 0xED, 0xF4, 0xFC, 0xFD];
+        for opcode in 0u16..=255 {
+            let opcode = opcode as u8;
+            let mut bus = TestBus::default();
+            bus.mem[0x0100..0x0104].copy_from_slice(&[opcode, 0x00, 0x00, 0x00]);
+            let mut cpu = Sm83::new();
+            let mut state = CpuMicroState::default();
+
+            if illegal.contains(&opcode) {
+                assert!(cpu.step_micro_op(&mut bus, &mut state).is_err(), "illegal opcode {opcode:02X}");
+                continue;
+            }
+
+            let mut retired = false;
+            for _ in 0..8 {
+                let outcome = cpu.step_micro_op(&mut bus, &mut state)
+                    .unwrap_or_else(|error| panic!("opcode {opcode:02X}: {error}"));
+                assert_ne!(
+                    outcome.kind,
+                    CpuMicroStepKind::AtomicFallback,
+                    "legal opcode {opcode:02X} still uses atomic fallback"
+                );
+                if outcome.kind == CpuMicroStepKind::InstructionRetired {
+                    retired = true;
+                    break;
+                }
+                if outcome.kind == CpuMicroStepKind::Stopped {
+                    break;
+                }
+            }
+            assert!(retired || cpu.is_stopped(), "opcode {opcode:02X} did not finish");
+            assert!(state.is_instruction_boundary(), "opcode {opcode:02X} left a partial cursor");
+        }
+    }
+
+    #[test]
     fn micro_step_add_hl_and_inc_dec_pairs_use_internal_cycles() {
         let mut bus = TestBus::default();
         bus.mem[0x0100..0x0104].copy_from_slice(&[0x09, 0x03, 0x0B, 0x00]);
