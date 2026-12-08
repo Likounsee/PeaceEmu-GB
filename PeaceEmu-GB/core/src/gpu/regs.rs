@@ -20,7 +20,9 @@ pub enum ObjMapping {
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct DisplayControl {
     pub mode: u16,
-    /// AGB compatibility-mode request (DISPCNT bit 3).
+    /// AGB compatibility-mode request (DISPCNT bit 3). This is a transient
+    /// BIOS handoff latch and is deliberately omitted from save-state encoding.
+    #[serde(skip)]
     pub cgb_mode: bool,
     pub display_frame_select: u16,
     pub hblank_interval_free: bool,
