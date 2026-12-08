@@ -60,6 +60,8 @@ pub struct GameBoyAdvance {
     frame_overshoot: usize,
     interruptible_frame_overshoot: usize,
     last_keyinput: u16,
+    // Prevent a stopped GBA bus from yielding replacement zero-filled RAM twice.
+    legacy_ram_transferred: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -732,6 +734,7 @@ impl GameBoyAdvance {
             frame_overshoot: 0,
             interruptible_frame_overshoot: 0,
             last_keyinput: keypad::KEYINPUT_ALL_RELEASED,
+            legacy_ram_transferred: false,
         };
 
         gba.sysbus.init(gba.cpu.weak_ptr());
@@ -794,6 +797,7 @@ impl GameBoyAdvance {
             frame_overshoot: 0,
             interruptible_frame_overshoot: 0,
             last_keyinput,
+            legacy_ram_transferred: false,
         })
     }
 
@@ -1124,8 +1128,14 @@ impl GameBoyAdvance {
     /// This is only available after the BIOS has completed a valid legacy-mode
     /// request. The stopped ARM core must not be resumed after this operation.
     pub fn take_legacy_ram(&mut self) -> Option<(Box<[u8]>, Box<[u8]>)> {
+        if self.legacy_ram_transferred {
+            return None;
+        }
         self.legacy_mode_switch_request()?;
-        Some((self.sysbus.take_ewram(), self.sysbus.take_iwram()))
+        let ewram = self.sysbus.take_ewram();
+        let iwram = self.sysbus.take_iwram();
+        self.legacy_ram_transferred = true;
+        Some((ewram, iwram))
     }
 
     pub fn get_game_title(&self) -> String {
@@ -1663,7 +1673,7 @@ mod dma_execution_tests {
         assert_eq!(iwram[0], 0x5A);
         assert_eq!(gba.sysbus.ewram[0x10000], 0);
         assert_eq!(gba.sysbus.iwram[0], 0);
-        assert!(gba.take_legacy_ram().is_some(), "request remains observable after move");
+        assert!(gba.take_legacy_ram().is_none(), "physical RAM can only be transferred once");
     }
 
     #[test]
