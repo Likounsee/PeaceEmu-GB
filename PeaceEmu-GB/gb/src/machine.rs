@@ -37,10 +37,10 @@ pub struct InterruptSnapshot {
     pub cleared:u8,
 }
 
-/// Ordered device-dispatch phases for one CPU execution step.
+/// Ordered device-dispatch phases for one CPU scheduling slice.
 ///
-/// This is deliberately instruction-granular: it records the current scheduler
-/// contract without claiming sub-instruction bus-cycle arbitration.
+/// The order is applied after each machine-cycle micro-operation. It does not
+/// claim T-cycle bus-phase arbitration or an electrical-edge event queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchedulerPhase {
     CpuExecution,
@@ -158,7 +158,7 @@ impl CpuBus for DeferredClockBus<'_> {
     fn stalled(&self) -> bool { self.inner.cpu_stalled() }
 }
 
-/// One deterministic CPU-step dispatch point for all clocked devices.
+/// One deterministic machine-cycle dispatch point for all clocked devices.
 #[derive(Debug, Default, Clone, Copy)]
 struct MachineScheduler;
 
@@ -192,7 +192,7 @@ pub struct StepOutcome {
     pub interrupts:InterruptSnapshot,
     /// Cumulative machine timeline after this step.
     pub timeline: MachineTimeline,
-    /// Explicit instruction-boundary device dispatch order.
+    /// Device dispatch order applied after each machine-cycle slice.
     pub scheduler: SchedulerTrace,
     /// Ordered logical CPU bus operations; no cycle offsets are implied.
     pub bus: CpuBusTrace,
@@ -440,54 +440,79 @@ impl GameBoy {
     #[inline] pub fn ppu(&self)->&Ppu {&self.ppu}
     #[inline] pub fn framebuffer(&self)->&[u32] {self.ppu.framebuffer()}
 
-    /// Execute one CPU instruction and advance all currently implemented devices.
-    pub fn step(&mut self)->Result<StepOutcome,CpuFault> {
-        let double_speed_during_step=self.bus.double_speed();
-        let requested_before=self.bus.interrupt_flags()&0x1F;
-        // The CPU reports elapsed T-cycles through the adapter. Clocked devices
-        // are advanced exactly once, at the central machine scheduler boundary.
-        let (machine_cycles, elapsed_t_cycles, bus_trace) = {
-            let mut cpu_bus = DeferredClockBus::new(&mut self.bus);
-            let cycles = self.cpu.step(&mut cpu_bus)?;
-            let (elapsed_t_cycles, trace) = cpu_bus.into_parts();
-            (cycles, elapsed_t_cycles, trace)
-        };
-        let oscillator_stopped=self.cpu.is_stopped();
-        let cpu_t_cycles=if oscillator_stopped {0}else{elapsed_t_cycles.min(u32::from(u16::MAX)) as u16};
-        let dots=if oscillator_stopped {0}else if double_speed_during_step {u32::from(cpu_t_cycles)/2}else{u32::from(cpu_t_cycles)};
-        let (frame_ready, scheduler) = MachineScheduler::advance_devices(
-            &mut self.bus, &mut self.ppu, u32::from(cpu_t_cycles), dots,
-        );
-        if self.gba_legacy_handoff.is_some() {
-            self.gba_legacy_elapsed_dots=self.gba_legacy_elapsed_dots.saturating_add(u64::from(dots));
+    /// Execute one complete CPU instruction, scheduling devices after every
+    /// resumable machine-cycle micro-operation.
+    ///
+    /// HALT idle and STOP polling still return after one scheduler slice. DMA
+    /// stalls encountered inside an instruction are serviced without losing
+    /// the in-flight CPU micro-operation cursor.
+    pub fn step(&mut self) -> Result<StepOutcome, CpuFault> {
+        let requested_before = self.bus.interrupt_flags() & 0x1F;
+        let mut state = CpuMicroState::default();
+        let mut machine_cycles = 0u8;
+        let mut cpu_t_cycles = 0u16;
+        let mut dots = 0u32;
+        let mut double_speed_during_step = self.bus.double_speed();
+        let mut oscillator_stopped = self.cpu.is_stopped();
+        let mut frame_ready = false;
+        let mut raised = 0u8;
+        let mut cleared = 0u8;
+        let mut bus_trace = CpuBusTrace::default();
+
+        loop {
+            let outcome = self.step_micro_op(&mut state)?;
+            if machine_cycles == 0 {
+                double_speed_during_step = outcome.machine.clock.double_speed_during_step;
+            }
+            machine_cycles = machine_cycles.saturating_add(outcome.cpu.machine_cycles);
+            cpu_t_cycles = cpu_t_cycles.saturating_add(outcome.machine.clock.cpu_t_cycles);
+            dots = dots.saturating_add(outcome.machine.clock.cgb_dots);
+            frame_ready |= outcome.machine.frame_ready;
+            raised |= outcome.machine.interrupts.raised;
+            cleared |= outcome.machine.interrupts.cleared;
+            oscillator_stopped = outcome.machine.clock.oscillator_stopped;
+            for operation in outcome.machine.bus.iter() {
+                bus_trace.push(operation);
+            }
+            bus_trace.overflowed |= outcome.machine.bus.overflowed;
+
+            match outcome.cpu.kind {
+                CpuMicroStepKind::InstructionRetired
+                | CpuMicroStepKind::AtomicFallback
+                | CpuMicroStepKind::Stopped => break,
+                // HALT idle is a scheduler cycle, not an instruction in flight.
+                CpuMicroStepKind::MicroOperation if self.cpu.is_halted() => break,
+                // Preserve the cursor while DMA stalls the CPU between bus phases.
+                CpuMicroStepKind::MicroOperation | CpuMicroStepKind::Stalled => {}
+            }
         }
 
-        self.timeline.cpu_t_cycles = self.timeline.cpu_t_cycles.saturating_add(u64::from(cpu_t_cycles));
-        self.timeline.cgb_dots = self.timeline.cgb_dots.saturating_add(u64::from(dots));
-        self.timeline.steps = self.timeline.steps.saturating_add(1);
-        if frame_ready {
-            self.timeline.frames_completed = self.timeline.frames_completed.saturating_add(1);
-        }
-
-        let requested=self.bus.interrupt_flags()&0x1F;
-        let enabled=self.bus.interrupt_enable()&0x1F;
-        let interrupts=InterruptSnapshot {
-            requested,
-            enabled,
-            pending:self.bus.cpu_pending_interrupts()&0x1F,
-            raised:requested&!requested_before,
-            cleared:requested_before&!requested,
-        };
-        let agb_master_cycles_elapsed=self.gba_legacy_handoff.map(|_|dots.saturating_mul(4));
-        let clock=ClockAdvance {
+        let requested = self.bus.interrupt_flags() & 0x1F;
+        let enabled = self.bus.interrupt_enable() & 0x1F;
+        let clock = ClockAdvance {
             cpu_t_cycles,
-            cgb_dots:dots,
-            agb_master_cycles_elapsed,
-            agb_master_cycles:self.gba_master_cycles(),
+            cgb_dots: dots,
+            agb_master_cycles_elapsed: self.gba_legacy_handoff.map(|_| dots.saturating_mul(4)),
+            agb_master_cycles: self.gba_master_cycles(),
             double_speed_during_step,
             oscillator_stopped,
         };
-        Ok(StepOutcome {machine_cycles,frame_ready,clock,interrupts,timeline:self.timeline,scheduler,bus:bus_trace})
+        let interrupts = InterruptSnapshot {
+            requested,
+            enabled,
+            pending: self.bus.cpu_pending_interrupts() & 0x1F,
+            raised,
+            cleared,
+        };
+        Ok(StepOutcome {
+            machine_cycles,
+            frame_ready,
+            clock,
+            interrupts,
+            timeline: self.timeline,
+            scheduler: SchedulerTrace::CPU_STEP,
+            bus: bus_trace,
+        })
     }
 
     /// Execute one resumable CPU micro-operation and advance the machine scheduler.
