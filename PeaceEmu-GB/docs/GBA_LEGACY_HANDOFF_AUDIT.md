@@ -108,7 +108,7 @@ This records the transition's provenance; it does not claim that the GBA GPU, ti
 `GameBoy::step` now returns a typed `StepOutcome` containing a `ClockAdvance` and `InterruptSnapshot` in addition to the existing machine-cycle/frame fields:
 
 - `ClockAdvance` reports CPU T-cycles actually clocked, CGB master dots, the corresponding AGB master-cycle delta and absolute epoch when GBA provenance exists, the speed domain used for conversion, and whether the SM83 oscillator is stopped.
-- `InterruptSnapshot` reports IF requests, IE enables, CPU-visible pending lines, and IF bits raised/cleared across the atomic step. It observes both CPU-bus timer/serial/DMA work and PPU events produced before the step returns.
+- `InterruptSnapshot` reports IF requests, IE enables, CPU-visible pending lines (including HDMA CPU-stall arbitration), and IF bits raised/cleared across the atomic step. It observes both CPU-bus timer/serial/DMA work and PPU events produced before the step returns.
 - A CGB STOP speed-switch step is attributed to the speed active before the switch; the next step uses the new speed. The timer/serial/DMA domains remain clocked in CPU T-cycles, while PPU/APU/cartridge domains advance in CGB dots.
 
 This is an observable synchronization contract for a future lifecycle scheduler, not a shared event queue. CPU memory accesses and timer/serial/DMA ticking still occur inside the SM83 bus interface, while PPU/APU/cartridge advancement remains after the instruction. Interrupt edge reporting is instruction-step granularity; it is not a claim of sub-instruction bus-cycle accuracy.
