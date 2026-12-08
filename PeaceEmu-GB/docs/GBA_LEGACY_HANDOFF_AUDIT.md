@@ -219,6 +219,6 @@ The machine scheduler now advances CPU-clocked peripherals one T-cycle at a time
 - PPU mode transitions and HBlank DMA are therefore processed during the machine-cycle dispatch, before the next CPU micro-operation can access the bus.
 - APU and cartridge/RTC clocks advance alongside each LCD dot, preserving their CGB master-dot clock domain.
 - STOP slices with a halted oscillator advance neither T-cycles nor LCD dots. A CGB speed-switch STOP retains the speed domain active before the switch for its own clock conversion.
-- Regression tests cover the TIMA falling edge at T-cycle 16 and the 2:1 CPU-T-cycle/LCD-dot relationship in double speed.
+- Regression tests cover the TIMA falling edge at T-cycle 16, the 2:1 CPU-T-cycle/LCD-dot relationship in double speed, and HBlank DMA beginning on a PPU transition then consuming the remaining T-cycles of that same scheduler slice.
 
 This improves peripheral clock interleaving, but it does **not** make CPU bus accesses T-cycle accurate: reads and writes are still issued at the beginning of their machine-cycle micro-operation, without individual T-cycle offsets. DMA arbitration still takes effect at the next CPU micro-operation boundary. A timestamped bus-phase model and same-T-cycle event priority remain required for electrical/bus accuracy.
