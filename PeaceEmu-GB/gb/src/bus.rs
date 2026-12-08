@@ -218,6 +218,7 @@ impl MemoryBus {
             0xFF69 if self.cgb_registers_accessible() => self.bg_palette_ram[usize::from(self.bg_palette_index & 0x3F)],
             0xFF6A if self.cgb_registers_accessible() => 0x40 | self.obj_palette_index,
             0xFF6B if self.cgb_registers_accessible() => self.obj_palette_ram[usize::from(self.obj_palette_index & 0x3F)],
+            0xFF72 | 0xFF73 | 0xFF75 if self.mode.has_cgb_hardware() => self.io[usize::from(address - 0xFF00)],
             0xFF4D if self.speed_switch_available() => 0x7E | (u8::from(self.double_speed) << 7) | u8::from(self.speed_switch_prepared),
             0xFF4D => 0xFF,
             0xFF4F | 0xFF51..=0xFF56 | 0xFF68..=0xFF6B | 0xFF70..=0xFF75 if !self.cgb_registers_accessible() => 0xFF,
@@ -254,6 +255,7 @@ impl MemoryBus {
             0xFF69 if self.cgb_registers_accessible() => { let index=usize::from(self.bg_palette_index&0x3F); self.bg_palette_ram[index]=value; if self.bg_palette_index&0x80!=0 { self.bg_palette_index=0x80|((self.bg_palette_index.wrapping_add(1))&0x3F); } },
             0xFF6A if self.cgb_registers_accessible() => self.obj_palette_index = value & 0xBF,
             0xFF6B if self.cgb_registers_accessible() => { let index=usize::from(self.obj_palette_index&0x3F); self.obj_palette_ram[index]=value; if self.obj_palette_index&0x80!=0 { self.obj_palette_index=0x80|((self.obj_palette_index.wrapping_add(1))&0x3F); } },
+            0xFF72 | 0xFF73 | 0xFF75 if self.mode.has_cgb_hardware() => self.io[usize::from(address - 0xFF00)] = value,
             0xFF46 => {
                 self.io[0x46] = value;
                 let source = u16::from(value) << 8;
@@ -581,6 +583,23 @@ mod tests {
         assert_eq!(bus.read(0xFF0F),0xE0);
         assert_eq!(bus.read(0x0000),0);
     }
+    #[test]
+    fn cgb_revision_unused_registers_remain_visible_in_monochrome_compatibility() {
+        let mut compat = MemoryBus::new(HardwareMode::CgbCompatibility, test_cart());
+        assert_eq!(compat.read(0xFF72), 0);
+        assert_eq!(compat.read(0xFF73), 0);
+        assert_eq!(compat.read(0xFF75), 0);
+        compat.write(0xFF72, 0x12);
+        compat.write(0xFF73, 0x34);
+        compat.write(0xFF75, 0x05);
+        assert_eq!(compat.read(0xFF72), 0x12);
+        assert_eq!(compat.read(0xFF73), 0x34);
+        assert_eq!(compat.read(0xFF75), 0x05);
+
+        let dmg = MemoryBus::new(HardwareMode::Dmg, test_cart());
+        assert_eq!(dmg.read(0xFF72), 0xFF);
+    }
+
     #[test] fn post_boot_timer_phase_matches_dmg_and_cgb_models() {
         let dmg=MemoryBus::new(HardwareMode::Dmg,test_cart());
         let cgb=MemoryBus::new(HardwareMode::Cgb,test_cart());
