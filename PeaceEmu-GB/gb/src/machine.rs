@@ -121,7 +121,7 @@ impl CpuBusTrace {
         self.operations[..usize::from(self.len)]
             .iter()
             .zip(self.t_cycle_offsets[..usize::from(self.len)].iter())
-            .filter_map(|(operation, offset)| operation.map(|operation| (*offset, operation)))
+            .filter_map(|(operation, offset)| (*operation).map(|operation| (*offset, operation)))
     }
 }
 
@@ -625,11 +625,17 @@ impl GameBoy {
     ) -> Result<MachineMicroStepOutcome, CpuFault> {
         let double_speed_during_step = self.bus.double_speed();
         let requested_before = self.bus.interrupt_flags() & 0x1F;
-        let (cpu, elapsed_t_cycles, dots, frame_ready, bus_trace) = {
+        let (cpu_result, elapsed_t_cycles, dots, frame_ready, bus_trace) = {
             let mut cpu_bus = LiveClockBus::new(
                 &mut self.bus, &mut self.ppu, double_speed_during_step,
             );
-            let outcome = self.cpu.step_micro_op(&mut cpu_bus, state)?;
+            let outcome = self.cpu.step_micro_op(&mut cpu_bus, state);
+            // Illegal opcodes are rejected after their opcode fetch. Complete
+            // that in-flight machine cycle so live device clocks and timeline
+            // accounting cannot be left halfway through T3.
+            if outcome.is_err() && cpu_bus.cycle_progress != 0 {
+                cpu_bus.tick(4);
+            }
             let (elapsed, dots, frame_ready, trace) = cpu_bus.into_parts();
             (outcome, elapsed, dots, frame_ready, trace)
         };
@@ -657,6 +663,7 @@ impl GameBoy {
             agb_master_cycles: self.gba_master_cycles(),
             double_speed_during_step, oscillator_stopped,
         };
+        let cpu = cpu_result?;
         let machine = StepOutcome {
             machine_cycles: cpu.machine_cycles, frame_ready, clock, interrupts,
             timeline: self.timeline, scheduler, bus: bus_trace,
@@ -1660,6 +1667,21 @@ mod tests {
         assert_eq!(game.ppu().dot(), 81);
         assert_eq!(game.ppu().mode(), crate::PpuMode::Transfer);
         assert_eq!(game.bus().cpu_read(0x8000), 0xFF, "the same access is blocked after mode 3 begins");
+    }
+
+    #[test]
+    fn illegal_opcode_fetch_finishes_its_live_machine_cycle_before_returning_error() {
+        let mut bytes = rom(false);
+        bytes[0x0100] = 0xD3; // illegal SM83 opcode
+        let mut game = GameBoy::from_rom(bytes, ModelSelection::Auto).unwrap();
+        let initial_dot = game.ppu().dot();
+
+        assert!(game.step().is_err());
+
+        assert_eq!(game.timeline().cpu_t_cycles, 4);
+        assert_eq!(game.timeline().cgb_dots, 4);
+        assert_eq!(game.ppu().dot(), (initial_dot + 4) % 456);
+        assert_eq!(game.cpu().pc, 0x0101);
     }
 
     #[test]
