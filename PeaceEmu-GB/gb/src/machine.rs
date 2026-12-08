@@ -425,7 +425,7 @@ mod tests {
             vec![0; 0x8000].into_boxed_slice(),
             metadata,
         );
-        assert!(matches!(result, Err(CartridgeError::GbaLegacyRamRequiresCompatibilityMode)));
+        assert!(matches!(result, Err(CartridgeError::InvalidGbaLegacyHandoffMetadata)));
     }
 
     #[test] fn machine_save_api_round_trips_battery_ram() {
