@@ -636,7 +636,33 @@ fn check_real_bios(bios: &[u8]) -> bool {
 }
 
 impl GameBoyAdvance {
+    /// Construct a GBA instance after validating the external BIOS image size.
+    /// The copyrighted BIOS is intentionally not bundled; callers supply their own.
+    pub fn try_new(
+        bios_rom: Box<[u8]>,
+        gamepak: Cartridge,
+        audio_interface: DynAudioInterface,
+    ) -> GBAResult<GameBoyAdvance> {
+        if bios_rom.len() != crate::GBA_BIOS_SIZE {
+            return Err(GBAError::InvalidBiosSize {
+                actual: bios_rom.len(),
+                expected: crate::GBA_BIOS_SIZE,
+            });
+        }
+        Ok(Self::new_unchecked_bios(bios_rom, gamepak, audio_interface))
+    }
+
+    /// Legacy infallible constructor. New integrations should prefer try_new.
     pub fn new(
+        bios_rom: Box<[u8]>,
+        gamepak: Cartridge,
+        audio_interface: DynAudioInterface,
+    ) -> GameBoyAdvance {
+        Self::try_new(bios_rom, gamepak, audio_interface)
+            .expect("Game Boy Advance BIOS must be exactly 16 KiB")
+    }
+
+    fn new_unchecked_bios(
         bios_rom: Box<[u8]>,
         gamepak: Cartridge,
         audio_interface: DynAudioInterface,
