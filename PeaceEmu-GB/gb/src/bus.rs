@@ -620,7 +620,9 @@ impl MemoryBus {
         let remaining=self.hdma_dots_remaining();
         if remaining==0 {return;}
         let next=remaining-1;
-        if !self.hdma_legacy_stall() && self.hdma_active && self.hdma_remaining_blocks!=0 {
+        let legacy_stall=self.hdma_legacy_stall();
+        let cancel_after_block=self.hdma_cancel_after_block();
+        if !legacy_stall && self.hdma_active && self.hdma_remaining_blocks!=0 {
             let elapsed_in_block=if next%32==0 {32}else{32-next%32};
             if elapsed_in_block%2==0 {
                 self.copy_hdma_byte(elapsed_in_block==32);
@@ -629,9 +631,7 @@ impl MemoryBus {
         let flags=self.hdma_cycles_remaining & !Self::HDMA_TRANSFER_MASK;
         if next==0 {
             self.hdma_cycles_remaining=Self::HDMA_DOT_DOMAIN_BIT;
-            if self.hdma_legacy_stall() || self.hdma_cancel_after_block()
-                || self.hdma_remaining_blocks==0
-            {
+            if cancel_after_block || self.hdma_remaining_blocks==0 {
                 self.hdma_active=false;
                 self.hdma_hblank=false;
             }
