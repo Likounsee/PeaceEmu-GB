@@ -1,6 +1,6 @@
 use ghostengine::prelude::{Color, DesktopHost, Framebuffer, HostEvent, HostRunControl};
 use peaceemu_gb_core::{
-    Cartridge, GameBoy, JoypadButton, ModelSelection, DOTS_PER_FRAME, GBA_SCREEN_WIDTH,
+    Cartridge as GbCartridge, GameBoy, JoypadButton, ModelSelection, DOTS_PER_FRAME, GBA_SCREEN_WIDTH,
     GBA_SCREEN_HEIGHT, GBA_LEGACY_VIEWPORT_X, GBA_LEGACY_VIEWPORT_Y,
 };
 use rustboyadvance_core::prelude::{
@@ -180,7 +180,7 @@ fn build_gba_bootstrap_cartridge() -> Result<rustboyadvance_core::prelude::Cartr
 /// Execute the real user-supplied AGB BIOS until it requests the CGB-mode
 /// handoff. The CGB system-ROM phase and physical bus switch are skipped;
 /// the GB core is initialized at its model-specific post-BIOS state.
-fn boot_gb_cartridge_through_gba_bios(cartridge: Cartridge, bios: &[u8]) -> Result<GameBoy, String> {
+fn boot_gb_cartridge_through_gba_bios(cartridge: GbCartridge, bios: &[u8]) -> Result<GameBoy, String> {
     if bios.len() != GBA_BIOS_SIZE {
         return Err(format!("Invalid GBA BIOS: expected {GBA_BIOS_SIZE} bytes, got {}", bios.len()));
     }
@@ -223,7 +223,7 @@ fn build_selected_machine(
             if boot.is_some() {
                 return Err("--boot-rom cannot be combined with --bios; GBA legacy startup uses the AGB BIOS".into());
             }
-            let cartridge = Cartridge::from_bytes(rom.to_vec())
+            let cartridge = GbCartridge::from_bytes(rom.to_vec())
                 .map_err(|error| format!("Could not parse GB/GBC cartridge before GBA startup: {error}"))?;
             boot_gb_cartridge_through_gba_bios(cartridge, bytes)
         }
@@ -439,7 +439,7 @@ mod tests {
 
         let mut rom=vec![0;0x8000];
         rom[0x100..0x104].copy_from_slice(&[0x00,0xC3,0x00,0x01]);
-        let cartridge=Cartridge::from_bytes(rom).expect("test GB cartridge should parse");
+        let cartridge=GbCartridge::from_bytes(rom).expect("test GB cartridge should parse");
         let game=boot_gb_cartridge_through_gba_bios(cartridge,&bios)
             .expect("synthetic GBA BIOS should request the legacy-mode handoff");
         assert!(game.is_gba_compatibility());
@@ -453,7 +453,7 @@ mod tests {
         rom[0x147]=0x01; // MBC1
         rom[0x148]=0x01; // four ROM banks
         rom[0x149]=0x00;
-        let mut cartridge=Cartridge::from_bytes(rom).expect("MBC1 cartridge should parse");
+        let mut cartridge=GbCartridge::from_bytes(rom).expect("MBC1 cartridge should parse");
         cartridge.write(0x2000,2);
 
         let mut bios=vec![0;GBA_BIOS_SIZE];
@@ -481,7 +481,7 @@ mod tests {
         let game=build_selected_machine(&rom,None,ModelSelection::GbaCompatibility,None)
             .expect("skip-BIOS legacy mode remains available");
         assert!(game.is_gba_compatibility());
-        let cartridge=Cartridge::from_bytes(rom.clone()).unwrap();
+        let cartridge=GbCartridge::from_bytes(rom.clone()).unwrap();
         assert!(boot_gb_cartridge_through_gba_bios(cartridge,&[0;GBA_BIOS_SIZE-1]).is_err());
     }
 
