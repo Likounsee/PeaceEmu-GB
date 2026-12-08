@@ -95,6 +95,8 @@ enum CpuMicroPhase {
     AbsoluteAddressHigh { low: u8, is_read: bool },
     AbsoluteReadA { address: u16 },
     AbsoluteWriteA { address: u16, value: u8 },
+    RelativeOffset { condition: Option<u8> },
+    RelativeJumpInternal { target: u16 },
 }
 
 /// Result of advancing the CPU by one micro-operation.
@@ -1043,6 +1045,32 @@ mod tests {
         assert_eq!(fourth.kind, CpuMicroStepKind::InstructionRetired);
         assert_eq!(cpu.pc, 0x1234);
         assert_eq!(bus.ticks, 16);
+    }
+
+    #[test]
+    fn micro_step_splits_relative_jumps_with_signed_offsets() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0105].copy_from_slice(&[
+            0x18, 0xFE, // JR -2: return to $0100
+            0x20, 0x02, // JR NZ,+2: taken when Z clear
+            0x00,
+        ]);
+        let mut cpu = Sm83::new();
+        let mut state = CpuMicroState::default();
+
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(cpu.pc, 0x0100, "negative relative offsets must wrap from the post-operand PC");
+
+        cpu.pc = 0x0102;
+        cpu.f = 0;
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(cpu.pc, 0x0106);
+        assert_eq!(bus.ticks, 24);
+        assert!(state.is_instruction_boundary());
     }
 
     #[test]
