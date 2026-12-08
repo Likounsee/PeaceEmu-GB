@@ -70,29 +70,91 @@ impl SchedulerTrace {
     };
 }
 
-/// CPU adapter that records elapsed T-cycles and lets the machine scheduler
-/// dispatch clocked devices after the instruction has completed.
+/// One ordered bus-visible operation performed during an SM83 instruction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CpuBusOperation {
+    Read { address: u16, value: u8 },
+    Write { address: u16, value: u8 },
+    InterruptAcknowledge { bit: u8 },
+    Stop { speed_switched: bool },
+}
+
+/// Fixed-capacity, allocation-free bus trace for one CPU step.
+///
+/// Operations are ordered exactly as the CPU issued them. This records logical
+/// ordering only: cycle offsets are intentionally absent until the CPU exposes
+/// individual machine-cycle micro-operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CpuBusTrace {
+    pub operations: [Option<CpuBusOperation>; 16],
+    pub len: u8,
+    pub overflowed: bool,
+}
+
+impl Default for CpuBusTrace {
+    fn default() -> Self {
+        Self { operations: [None; 16], len: 0, overflowed: false }
+    }
+}
+
+impl CpuBusTrace {
+    fn push(&mut self, operation: CpuBusOperation) {
+        let index = usize::from(self.len);
+        if let Some(slot) = self.operations.get_mut(index) {
+            *slot = Some(operation);
+            self.len += 1;
+        } else {
+            self.overflowed = true;
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = CpuBusOperation> + '_ {
+        self.operations[..usize::from(self.len)].iter().filter_map(|entry| *entry)
+    }
+}
+
+/// CPU adapter that records ordered bus operations and elapsed T-cycles, then
+/// lets the machine scheduler dispatch clocked devices after the instruction.
 #[derive(Debug)]
 struct DeferredClockBus<'a> {
     inner: &'a mut MemoryBus,
     elapsed_t_cycles: u32,
+    trace: CpuBusTrace,
 }
 
 impl<'a> DeferredClockBus<'a> {
     fn new(inner: &'a mut MemoryBus) -> Self {
-        Self { inner, elapsed_t_cycles: 0 }
+        Self { inner, elapsed_t_cycles: 0, trace: CpuBusTrace::default() }
+    }
+
+    fn into_parts(self) -> (u32, CpuBusTrace) {
+        (self.elapsed_t_cycles, self.trace)
     }
 }
 
 impl CpuBus for DeferredClockBus<'_> {
-    fn read8(&mut self, address: u16) -> u8 { self.inner.cpu_read(address) }
-    fn write8(&mut self, address: u16, value: u8) { self.inner.cpu_write(address, value); }
+    fn read8(&mut self, address: u16) -> u8 {
+        let value = self.inner.cpu_read(address);
+        self.trace.push(CpuBusOperation::Read { address, value });
+        value
+    }
+    fn write8(&mut self, address: u16, value: u8) {
+        self.trace.push(CpuBusOperation::Write { address, value });
+        self.inner.cpu_write(address, value);
+    }
     fn tick(&mut self, t_cycles: u32) {
         self.elapsed_t_cycles = self.elapsed_t_cycles.saturating_add(t_cycles);
     }
     fn pending_interrupts(&mut self) -> u8 { self.inner.cpu_pending_interrupts() }
-    fn acknowledge_interrupt(&mut self, bit: u8) { self.inner.acknowledge_interrupt(bit); }
-    fn stop(&mut self) -> bool { self.inner.handle_stop() }
+    fn acknowledge_interrupt(&mut self, bit: u8) {
+        self.trace.push(CpuBusOperation::InterruptAcknowledge { bit });
+        self.inner.acknowledge_interrupt(bit);
+    }
+    fn stop(&mut self) -> bool {
+        let speed_switched = self.inner.handle_stop();
+        self.trace.push(CpuBusOperation::Stop { speed_switched });
+        speed_switched
+    }
     fn stalled(&self) -> bool { self.inner.cpu_stalled() }
 }
 
@@ -132,6 +194,8 @@ pub struct StepOutcome {
     pub timeline: MachineTimeline,
     /// Explicit instruction-boundary device dispatch order.
     pub scheduler: SchedulerTrace,
+    /// Ordered logical CPU bus operations; no cycle offsets are implied.
+    pub bus: CpuBusTrace,
 }
 
 /// Monotonic emulated-time counters owned by the machine scheduler.
@@ -375,10 +439,11 @@ impl GameBoy {
         let requested_before=self.bus.interrupt_flags()&0x1F;
         // The CPU reports elapsed T-cycles through the adapter. Clocked devices
         // are advanced exactly once, at the central machine scheduler boundary.
-        let (machine_cycles, elapsed_t_cycles) = {
+        let (machine_cycles, elapsed_t_cycles, bus_trace) = {
             let mut cpu_bus = DeferredClockBus::new(&mut self.bus);
             let cycles = self.cpu.step(&mut cpu_bus)?;
-            (cycles, cpu_bus.elapsed_t_cycles)
+            let (elapsed_t_cycles, trace) = cpu_bus.into_parts();
+            (cycles, elapsed_t_cycles, trace)
         };
         let oscillator_stopped=self.cpu.is_stopped();
         let cpu_t_cycles=if oscillator_stopped {0}else{elapsed_t_cycles.min(u32::from(u16::MAX)) as u16};
@@ -415,7 +480,7 @@ impl GameBoy {
             double_speed_during_step,
             oscillator_stopped,
         };
-        Ok(StepOutcome {machine_cycles,frame_ready,clock,interrupts,timeline:self.timeline,scheduler})
+        Ok(StepOutcome {machine_cycles,frame_ready,clock,interrupts,timeline:self.timeline,scheduler,bus:bus_trace})
     }
 
     /// Advance a bounded number of LCD master-clock dots, preserving frame pacing
@@ -1190,6 +1255,42 @@ mod tests {
             assert_eq!(game.bus().read(0xFF41) & 0x83, 0x81, "{expected_mode:?}");
             assert_eq!(game.ppu().mode(), PpuMode::VBlank, "{expected_mode:?}");
         }
+    }
+
+    #[test]
+    fn cpu_step_exposes_ordered_bus_operations_without_claiming_cycle_offsets() {
+        let mut bytes=rom(false);
+        bytes[0x100..0x102].copy_from_slice(&[0x7E, 0x00]); // LD A,(HL)
+        let mut game=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
+        game.cpu_mut().h=0xC0;
+        game.cpu_mut().l=0x00;
+        game.bus_mut().write(0xC000,0x5A);
+
+        let outcome=game.step().unwrap();
+        assert_eq!(outcome.bus.len,2);
+        assert!(!outcome.bus.overflowed);
+        assert_eq!(outcome.bus.iter().collect::<Vec<_>>(),vec![
+            CpuBusOperation::Read {address:0x0100,value:0x7E},
+            CpuBusOperation::Read {address:0xC000,value:0x5A},
+        ]);
+        assert_eq!(game.cpu().a,0x5A);
+    }
+
+    #[test]
+    fn cpu_step_trace_records_writes_after_the_opcode_fetch() {
+        let mut bytes=rom(false);
+        bytes[0x100]=0x77; // LD (HL),A
+        let mut game=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
+        game.cpu_mut().h=0xC0;
+        game.cpu_mut().l=0x01;
+        game.cpu_mut().a=0xA5;
+
+        let outcome=game.step().unwrap();
+        assert_eq!(outcome.bus.iter().collect::<Vec<_>>(),vec![
+            CpuBusOperation::Read {address:0x0100,value:0x77},
+            CpuBusOperation::Write {address:0xC001,value:0xA5},
+        ]);
+        assert_eq!(game.bus().read(0xC001),0xA5);
     }
 
     #[test]
