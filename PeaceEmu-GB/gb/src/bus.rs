@@ -759,4 +759,59 @@ mod tests {
         assert_eq!(bus.read(0xD000), 0x33);
         bus.write(0xFF70, 0); assert_eq!(bus.read(0xD000), 0x11);
     }
+
+    #[test]
+    fn gba_legacy_wram_aliases_low_bytes_of_ewram_halfwords_across_all_banks() {
+        let mut ewram = vec![0xEE; 0x40000].into_boxed_slice();
+        let iwram = vec![0; 0x8000].into_boxed_slice();
+        let base = 0x10000;
+        ewram[base] = 0x11;
+        ewram[base + 1] = 0xA1; // upper byte is not visible to CGB WRAM
+        ewram[base + 0x2000] = 0x22; // bank 1
+        ewram[base + 0xE000] = 0x77; // bank 7
+        let mut bus = MemoryBus::new_with_gba_legacy_ram(
+            HardwareMode::GbaCompatibilityCgb, test_cart(), ewram, iwram,
+        ).unwrap();
+
+        assert_eq!(bus.read(0xC000), 0x11);
+        assert_eq!(bus.read(0xD000), 0x22);
+        bus.write(0xFF70, 7);
+        assert_eq!(bus.read(0xD000), 0x77);
+        bus.write(0xD001, 0x5A);
+        assert_eq!(bus.gba_legacy_ram.as_ref().unwrap().ewram[0x1E002], 0x5A);
+        assert_eq!(bus.gba_legacy_ram.as_ref().unwrap().ewram[0x1E003], 0xEE);
+    }
+
+    #[test]
+    fn gba_legacy_vram_aliases_all_four_iwram_lanes_and_both_pages() {
+        let ewram = vec![0; 0x40000].into_boxed_slice();
+        let mut iwram = vec![0xCC; 0x8000].into_boxed_slice();
+        iwram[0..4].copy_from_slice(&[0x10, 0x20, 0x30, 0x40]);
+        let mut bus = MemoryBus::new_with_gba_legacy_ram(
+            HardwareMode::GbaCompatibilityCgb, test_cart(), ewram, iwram,
+        ).unwrap();
+
+        bus.write(0xFF4F, 0); assert_eq!(bus.read(0x8000), 0x10); assert_eq!(bus.read(0x9000), 0x20);
+        bus.write(0xFF4F, 1); assert_eq!(bus.read(0x8000), 0x30); assert_eq!(bus.read(0x9000), 0x40);
+
+        bus.write(0xFF4F, 0); bus.write(0x8000, 0xA0);
+        bus.write(0x9000, 0xB0);
+        bus.write(0xFF4F, 1); bus.write(0x8000, 0xC0);
+        bus.write(0x9000, 0xD0);
+        let ram = bus.gba_legacy_ram.as_ref().unwrap();
+        assert_eq!(&ram.iwram[0..4], &[0xA0, 0xB0, 0xC0, 0xD0]);
+        assert_eq!(bus.ppu_read_vram(1, 0x8000), 0xC0);
+        assert_eq!(bus.ppu_read_vram(1, 0x9000), 0xD0);
+    }
+
+    #[test]
+    fn gba_legacy_ram_requires_exact_physical_allocation_sizes() {
+        let error = MemoryBus::new_with_gba_legacy_ram(
+            HardwareMode::GbaCompatibilityCgb,
+            test_cart(),
+            vec![0; 0x3FFFF].into_boxed_slice(),
+            vec![0; 0x8000].into_boxed_slice(),
+        ).unwrap_err();
+        assert!(matches!(error, crate::CartridgeError::InvalidGbaLegacyRamSize { .. }));
+    }
 }
