@@ -723,7 +723,8 @@ impl MemoryBus {
     /// Request one of the five hardware interrupts (VBlank, STAT, timer, serial, joypad).
     pub fn request_interrupt(&mut self, bit: u8) { if bit < 5 { self.io[0x0F] |= 1 << bit; } }
     #[inline] pub fn pending_interrupts(&self) -> u8 { self.interrupt_enable & self.io[0x0F] & 0x1F }
-    /// CPU interrupt sampling is deferred while OAM DMA owns the external bus.
+    /// CPU interrupt sampling remains deferred for the full OAM DMA transfer.
+    /// This is conservative even when CGB leaves the opposite data bus available.
     #[inline] pub(crate) fn cpu_pending_interrupts(&self)->u8 { if self.oam_dma_dots_remaining()!=0 {0}else{self.pending_interrupts()} }
     /// Interrupt acknowledge is internal to the CPU/interrupt controller and bypasses bus gating.
     #[inline] pub(crate) fn acknowledge_interrupt(&mut self,bit:u8) { if bit<5 {self.io[0x0F]&=!(1<<bit);} }
