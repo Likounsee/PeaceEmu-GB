@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use crate::{Cartridge, CartridgeError, CpuBus, CpuFault, CpuMicroState, CpuMicroStepOutcome, HardwareMode, JoypadButton, MemoryBus, ModelSelection, Ppu, Sm83};
 
-/// Clock-domain work performed by one atomic SM83 instruction step.
+/// Clock-domain work performed by one CPU execution step (instruction or micro-operation).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClockAdvance {
     /// CPU T-cycles actually clocked into the timer, serial and DMA domains.
@@ -22,7 +22,7 @@ pub struct ClockAdvance {
     pub oscillator_stopped:bool,
 }
 
-/// Interrupt-line state at the end of one atomic CPU/device step.
+/// Interrupt-line state at the end of one CPU/device step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InterruptSnapshot {
     /// Interrupt requests currently latched in IF (bits 0..4).
@@ -37,7 +37,7 @@ pub struct InterruptSnapshot {
     pub cleared:u8,
 }
 
-/// Ordered device-dispatch phases for one atomic instruction boundary.
+/// Ordered device-dispatch phases for one CPU execution step.
 ///
 /// This is deliberately instruction-granular: it records the current scheduler
 /// contract without claiming sub-instruction bus-cycle arbitration.
@@ -58,7 +58,7 @@ pub struct SchedulerTrace {
 }
 
 impl SchedulerTrace {
-    const INSTRUCTION_STEP: Self = Self {
+    const CPU_STEP: Self = Self {
         phases: [
             SchedulerPhase::CpuExecution,
             SchedulerPhase::CpuClockDevices,
@@ -114,7 +114,7 @@ impl CpuBusTrace {
 }
 
 /// CPU adapter that records ordered bus operations and elapsed T-cycles, then
-/// lets the machine scheduler dispatch clocked devices after the instruction.
+/// lets the machine scheduler dispatch clocked devices after the current CPU step.
 #[derive(Debug)]
 struct DeferredClockBus<'a> {
     inner: &'a mut MemoryBus,
@@ -158,7 +158,7 @@ impl CpuBus for DeferredClockBus<'_> {
     fn stalled(&self) -> bool { self.inner.cpu_stalled() }
 }
 
-/// One deterministic instruction-boundary dispatch point for all clocked devices.
+/// One deterministic CPU-step dispatch point for all clocked devices.
 #[derive(Debug, Default, Clone, Copy)]
 struct MachineScheduler;
 
@@ -176,7 +176,7 @@ impl MachineScheduler {
         let frame_ready = ppu.tick(bus, cgb_dots);
         bus.tick_apu(cgb_dots);
         bus.cartridge_mut().advance_cycles(u64::from(cgb_dots));
-        (frame_ready, SchedulerTrace::INSTRUCTION_STEP)
+        (frame_ready, SchedulerTrace::CPU_STEP)
     }
 }
 
