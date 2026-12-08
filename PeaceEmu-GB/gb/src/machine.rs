@@ -1,6 +1,7 @@
 //! Coordinated GB/CGB machine: SM83, memory bus, timer, cartridge RTC and PPU.
 use serde::{Deserialize, Serialize};
 use crate::{Cartridge, CartridgeError, CpuBus, CpuFault, CpuMicroState, CpuMicroStepKind, CpuMicroStepOutcome, HardwareMode, JoypadButton, MemoryBus, ModelSelection, Ppu, Sm83};
+use crate::ppu::PpuSaveStateV4;
 
 /// Clock-domain work performed by one CPU execution step (instruction or micro-operation).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -355,7 +356,7 @@ impl core::fmt::Display for SaveStateError {
 impl std::error::Error for SaveStateError {}
 
 const SAVE_STATE_MAGIC:&[u8;8]=b"PGGBSTAT";
-const SAVE_STATE_VERSION:u16=4;
+const SAVE_STATE_VERSION:u16=5;
 const MAX_SAVE_STATE_BYTES:usize=64*1024*1024;
 /// Provenance captured by the AGB core when its BIOS requested CGB legacy mode.
 /// This records the validated request; it does not claim cycle-accurate bus switching.
@@ -376,7 +377,7 @@ struct GameBoySaveStateV1 {
     mode: HardwareMode,
     cpu: Sm83,
     bus: MemoryBus,
-    ppu: Ppu,
+    ppu: PpuSaveStateV4,
 }
 
 /// Version-two payload layout, before elapsed CGB dots were serialized.
@@ -385,7 +386,7 @@ struct GameBoySaveStateV2 {
     mode: HardwareMode,
     cpu: Sm83,
     bus: MemoryBus,
-    ppu: Ppu,
+    ppu: PpuSaveStateV4,
     gba_legacy_handoff: Option<GbaLegacyHandoffMetadata>,
 }
 
@@ -396,9 +397,21 @@ struct GameBoySaveStateV3 {
     mode: HardwareMode,
     cpu: Sm83,
     bus: MemoryBus,
-    ppu: Ppu,
+    ppu: PpuSaveStateV4,
     gba_legacy_handoff: Option<GbaLegacyHandoffMetadata>,
     gba_legacy_elapsed_dots: u64,
+}
+
+/// Version-four payload layout, before the PPU retained mode-2 OAM samples.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GameBoySaveStateV4 {
+    mode: HardwareMode,
+    cpu: Sm83,
+    bus: MemoryBus,
+    ppu: PpuSaveStateV4,
+    gba_legacy_handoff: Option<GbaLegacyHandoffMetadata>,
+    gba_legacy_elapsed_dots: u64,
+    timeline: MachineTimeline,
 }
 
 /// One shared machine implementation for original DMG and CGB hardware.
@@ -777,7 +790,7 @@ impl GameBoy {
     pub fn load_state(&mut self,data:&[u8])->Result<(),SaveStateError> {
         if data.len()<18||&data[..8]!=SAVE_STATE_MAGIC{return Err(SaveStateError::InvalidHeader);}
         let version=u16::from_le_bytes([data[8],data[9]]);
-        if version!=1&&version!=2&&version!=3&&version!=SAVE_STATE_VERSION{return Err(SaveStateError::UnsupportedVersion(version));}
+        if !(1..=SAVE_STATE_VERSION).contains(&version){return Err(SaveStateError::UnsupportedVersion(version));}
         let payload_len_u64=u64::from_le_bytes(data[10..18].try_into().map_err(|_|SaveStateError::InvalidHeader)?);
         if payload_len_u64>MAX_SAVE_STATE_BYTES as u64{return Err(SaveStateError::TooLarge);}
         let payload_len=payload_len_u64 as usize;
@@ -787,30 +800,49 @@ impl GameBoy {
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
             ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
             if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
-            let timeline=MachineTimeline { frames_completed:old.ppu.frame_count(), ..MachineTimeline::default() };
-            Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu,
+            let mut ppu=old.ppu.into_current();
+            ppu.migrate_legacy_oam_scan(&old.bus);
+            let timeline=MachineTimeline { frames_completed:ppu.frame_count(), ..MachineTimeline::default() };
+            Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu,
                 gba_legacy_handoff:None,gba_legacy_elapsed_dots:0,timeline }
         } else if version==2 {
             let (old,consumed)=bincode::serde::decode_from_slice::<GameBoySaveStateV2,_>(
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
             ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
             if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
-            let timeline=MachineTimeline { frames_completed:old.ppu.frame_count(), ..MachineTimeline::default() };
-            Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu,
+            let mut ppu=old.ppu.into_current();
+            ppu.migrate_legacy_oam_scan(&old.bus);
+            let timeline=MachineTimeline { frames_completed:ppu.frame_count(), ..MachineTimeline::default() };
+            Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu,
                 gba_legacy_handoff:old.gba_legacy_handoff,gba_legacy_elapsed_dots:0,timeline }
         } else if version==3 {
             let (old,consumed)=bincode::serde::decode_from_slice::<GameBoySaveStateV3,_>(
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
             ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
             if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
+            let mut ppu=old.ppu.into_current();
+            ppu.migrate_legacy_oam_scan(&old.bus);
             let timeline=MachineTimeline {
                 cgb_dots: if old.gba_legacy_handoff.is_some() { old.gba_legacy_elapsed_dots } else { 0 },
-                frames_completed: old.ppu.frame_count(),
+                frames_completed: ppu.frame_count(),
                 ..MachineTimeline::default()
             };
-            Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu,
+            Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu,
                 gba_legacy_handoff:old.gba_legacy_handoff,
                 gba_legacy_elapsed_dots:old.gba_legacy_elapsed_dots,timeline }
+        } else if version==4 {
+            let (old,consumed)=bincode::serde::decode_from_slice::<GameBoySaveStateV4,_>(
+                &data[18..],bincode::config::standard().with_limit::<67108864>(),
+            ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
+            if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
+            let mut ppu=old.ppu.into_current();
+            ppu.migrate_legacy_oam_scan(&old.bus);
+            Self {
+                mode:old.mode,cpu:old.cpu,bus:old.bus,ppu,
+                gba_legacy_handoff:old.gba_legacy_handoff,
+                gba_legacy_elapsed_dots:old.gba_legacy_elapsed_dots,
+                timeline:old.timeline,
+            }
         } else {
             let (current,consumed)=bincode::serde::decode_from_slice::<Self,_>(
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
@@ -1109,6 +1141,56 @@ mod tests {
     }
 
     #[test]
+    fn mode2_sprite_latch_survives_a_version_five_save_state_round_trip() {
+        let mut game=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
+        game.bus.write(0xFF40,0);
+        game.ppu.tick(&mut game.bus,1);
+        game.bus.write(0xFE00,16);
+        game.bus.write(0xFE01,8);
+        game.bus.write(0xFE02,0);
+        game.bus.write(0xFE03,0);
+        game.bus.write(0xFF40,0x93);
+        game.ppu.tick(&mut game.bus,1);
+        assert_eq!(game.ppu.selected_sprite_count,1);
+        game.bus.write(0xFE01,80);
+
+        let state=game.save_state().unwrap();
+        let mut restored=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
+        restored.load_state(&state).unwrap();
+        assert_eq!(restored.ppu.selected_sprite_count,1);
+        assert_eq!(restored.ppu.selected_sprites[0].x,0);
+    }
+
+    #[test]
+    fn version_four_save_states_migrate_the_mode2_scan_latch() {
+        let mut game=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
+        game.bus.write(0xFF40,0);
+        game.ppu.tick(&mut game.bus,1);
+        game.bus.write(0xFE00,16);
+        game.bus.write(0xFE01,8);
+        game.bus.write(0xFE04,16);
+        game.bus.write(0xFE05,9);
+        game.bus.write(0xFF40,0x93);
+        game.ppu.tick(&mut game.bus,3);
+        let old=GameBoySaveStateV4 {
+            mode:game.mode,cpu:game.cpu.clone(),bus:game.bus.clone(),
+            ppu:PpuSaveStateV4::from_current(&game.ppu),
+            gba_legacy_handoff:game.gba_legacy_handoff,
+            gba_legacy_elapsed_dots:game.gba_legacy_elapsed_dots,
+            timeline:game.timeline,
+        };
+        let payload=bincode::serde::encode_to_vec(old,bincode::config::standard()).unwrap();
+        let mut legacy=Vec::with_capacity(18+payload.len());
+        legacy.extend_from_slice(SAVE_STATE_MAGIC);
+        legacy.extend_from_slice(&4u16.to_le_bytes());
+        legacy.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        legacy.extend_from_slice(&payload);
+        let mut restored=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
+        restored.load_state(&legacy).unwrap();
+        assert_eq!(restored.ppu.selected_sprite_count,2);
+    }
+
+    #[test]
     fn version_one_save_states_load_without_handoff_provenance() {
         // Previous v1 states may already contain the physical GBA RAM backing
         // introduced before handoff provenance was added.
@@ -1122,7 +1204,7 @@ mod tests {
             mode: game.mode,
             cpu: game.cpu.clone(),
             bus: game.bus.clone(),
-            ppu: game.ppu.clone(),
+            ppu: PpuSaveStateV4::from_current(&game.ppu),
         };
         let payload = bincode::serde::encode_to_vec(old, bincode::config::standard()).unwrap();
         let mut legacy_state = Vec::with_capacity(18 + payload.len());
@@ -1186,7 +1268,7 @@ mod tests {
             mode: game.mode,
             cpu: game.cpu.clone(),
             bus: game.bus.clone(),
-            ppu: game.ppu.clone(),
+            ppu: PpuSaveStateV4::from_current(&game.ppu),
             gba_legacy_handoff: Some(metadata),
         };
         let payload = bincode::serde::encode_to_vec(old, bincode::config::standard()).unwrap();
@@ -1227,7 +1309,7 @@ mod tests {
             mode: game.mode,
             cpu: game.cpu.clone(),
             bus: game.bus.clone(),
-            ppu: game.ppu.clone(),
+            ppu: PpuSaveStateV4::from_current(&game.ppu),
             gba_legacy_handoff: game.gba_legacy_handoff,
             gba_legacy_elapsed_dots: game.gba_legacy_elapsed_dots,
         };
