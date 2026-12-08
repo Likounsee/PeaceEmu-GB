@@ -20,7 +20,7 @@ mod timer;
 
 pub use bus::{MemoryBus, MemoryRegion};
 pub use apu::Apu;
-pub use cpu::{CpuBus, CpuFault, Sm83};
+pub use cpu::{CpuBus, CpuFault, CpuMicroState, CpuMicroStepKind, CpuMicroStepOutcome, Sm83};
 pub use cartridge::{
     Cartridge, CartridgeError, CartridgeHeader, CartridgeType, MapperKind, RamSize, RomSize,
 };
