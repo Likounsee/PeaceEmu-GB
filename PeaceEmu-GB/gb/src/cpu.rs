@@ -62,10 +62,20 @@ impl Sm83 {
     pub fn new_for_mode(mode: crate::HardwareMode) -> Self {
         match mode {
             crate::HardwareMode::Dmg | crate::HardwareMode::CgbCompatibility => Self::new(),
-            crate::HardwareMode::Cgb
-            | crate::HardwareMode::GbaCompatibilityDmg
-            | crate::HardwareMode::GbaCompatibilityCgb => Self {
+            crate::HardwareMode::Cgb => Self {
                 a:0x11, f:0x80, b:0, c:0, d:0xFF, e:0x56, h:0, l:0x0D,
+                sp:0xFFFE, pc:0x0100, ime:false, ime_delay:0, halted:false,
+                stopped:false, halt_bug:false, instructions:0
+            },
+            // AGB post-BIOS register signatures differ from both DMG and CGB.
+            // These values are visible to games immediately at cartridge entry.
+            crate::HardwareMode::GbaCompatibilityDmg => Self {
+                a:0x11, f:0x00, b:0x01, c:0x00, d:0x00, e:0x08, h:0x00, l:0x7C,
+                sp:0xFFFE, pc:0x0100, ime:false, ime_delay:0, halted:false,
+                stopped:false, halt_bug:false, instructions:0
+            },
+            crate::HardwareMode::GbaCompatibilityCgb => Self {
+                a:0x11, f:0x00, b:0x01, c:0x00, d:0xFF, e:0x56, h:0x00, l:0x0D,
                 sp:0xFFFE, pc:0x0100, ime:false, ime_delay:0, halted:false,
                 stopped:false, halt_bug:false, instructions:0
             },
@@ -331,6 +341,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn gba_compatibility_profiles_use_agb_post_bios_register_signatures() {
+        let dmg = Sm83::new_for_mode(crate::HardwareMode::GbaCompatibilityDmg);
+        assert_eq!((dmg.af(), dmg.bc(), dmg.de(), dmg.hl()), (0x1100, 0x0100, 0x0008, 0x007C));
+        assert_eq!((dmg.sp, dmg.pc), (0xFFFE, 0x0100));
+
+        let cgb = Sm83::new_for_mode(crate::HardwareMode::GbaCompatibilityCgb);
+        assert_eq!((cgb.af(), cgb.bc(), cgb.de(), cgb.hl()), (0x1100, 0x0100, 0xFF56, 0x000D));
+        assert_eq!((cgb.sp, cgb.pc), (0xFFFE, 0x0100));
     }
 
     #[test] fn arithmetic_flags_cover_carry_and_borrow_edges() {
