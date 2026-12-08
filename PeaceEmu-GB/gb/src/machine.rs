@@ -60,6 +60,9 @@ impl GameBoy {
         if selection==ModelSelection::Dmg && cartridge.header.cgb_flag==0xC0 {
             return Err(CartridgeError::CgbHardwareRequired);
         }
+        if selection==ModelSelection::CgbCompatibility && cartridge.header.cgb_flag==0xC0 {
+            return Err(CartridgeError::CgbCompatibilityUnsupported);
+        }
         let mode=selection.resolve(cartridge.header.cgb_flag);
         Ok(Self { mode,cpu:Sm83::new_for_mode(mode),bus:MemoryBus::new(mode,cartridge),ppu:Ppu::new() })
     }
