@@ -173,7 +173,13 @@ impl Ppu {
 
     fn background_pixel(&self,bus:&MemoryBus,lcdc:u8,x:usize,y:usize)->(u8,u32,bool,bool) {
         if lcdc&1==0 && !bus.mode().color_features_enabled() {
-            return (0,self.dmg_color(0,bus.read(0xFF47)),false,false);
+            let bgp = bus.read(0xFF47);
+            let color = if bus.mode().uses_compatibility_palette_ram() {
+                bus.ppu_palette_color(false, 0, bgp & 3)
+            } else {
+                self.dmg_color(0, bgp)
+            };
+            return (0, color, false, false);
         }
         let wx=bus.read(0xFF4B);
         let wy=bus.read(0xFF4A);
@@ -196,7 +202,15 @@ impl Ppu {
         let high=bus.ppu_read_vram(bank,row+(tile_y as u16)*2+1);
         let bit=7-tile_x;
         let color=((high>>bit)&1)*2+((low>>bit)&1);
-        let pixel_color=if bus.mode().color_features_enabled() {bus.ppu_palette_color(false,attr&7,color)} else {self.dmg_color(color,bus.read(0xFF47))};
+        let pixel_color = if bus.mode().color_features_enabled() {
+            bus.ppu_palette_color(false, attr & 7, color)
+        } else if bus.mode().uses_compatibility_palette_ram() {
+            let bgp = bus.read(0xFF47);
+            let shade = (bgp >> (color * 2)) & 3;
+            bus.ppu_palette_color(false, 0, shade)
+        } else {
+            self.dmg_color(color, bus.read(0xFF47))
+        };
         (color,pixel_color,window,attr&0x80!=0)
     }
 
@@ -243,8 +257,18 @@ impl Ppu {
                     !bg_nonzero || lcdc&1==0 || !(self.bg_priority[x] || attr&0x80!=0)
                 } else {attr&0x80==0 || !bg_nonzero};
                 if show {
-                    let pixel=if cgb {bus.ppu_palette_color(true,attr&7,color)}
-                        else {let palette=if attr&0x10!=0 {bus.read(0xFF49)}else{bus.read(0xFF48)};self.dmg_color(color,palette)};
+                    let pixel = if cgb {
+                        bus.ppu_palette_color(true, attr & 7, color)
+                    } else {
+                        let palette = if attr & 0x10 != 0 { bus.read(0xFF49) } else { bus.read(0xFF48) };
+                        if bus.mode().uses_compatibility_palette_ram() {
+                            let shade = (palette >> (color * 2)) & 3;
+                            let palette_index = u8::from(attr & 0x10 != 0);
+                            bus.ppu_palette_color(true, palette_index, shade)
+                        } else {
+                            self.dmg_color(color, palette)
+                        }
+                    };
                     self.framebuffer[y*SCREEN_WIDTH+x]=pixel;
                 }
             }
@@ -370,6 +394,41 @@ mod tests {
         bus.write(0xFF6A,0x80);bus.write(0xFF6B,0x00);bus.write(0xFF6B,0x7C);
         assert_eq!(bus.ppu_palette_color(true,0,0),0xFF0000FF);
     }
+    #[test]
+    fn cgb_monochrome_compatibility_renders_boot_loaded_bg_and_obj_palettes() {
+        let mut rom = vec![0; 0x8000];
+        rom[0x147] = 0;
+        rom[0x148] = 0;
+        rom[0x149] = 0;
+        let cart = Cartridge::from_bytes(rom).unwrap();
+        let mut bus = MemoryBus::new(HardwareMode::CgbCompatibility, cart);
+        bus.set_boot_rom(vec![0; 0x900]).unwrap();
+
+        // BG palette 0, color 0 = red.
+        bus.write(0xFF68, 0x80);
+        bus.write(0xFF69, 0x1F);
+        bus.write(0xFF69, 0x00);
+        // OBJ palette 0, color 1 = green.
+        bus.write(0xFF6A, 0x82);
+        bus.write(0xFF6B, 0xE0);
+        bus.write(0xFF6B, 0x03);
+        bus.write(0xFF47, 0xE4);
+        bus.write(0xFF48, 0xE4);
+        bus.write(0xFF40, 0x93);
+        bus.write(0x8000, 0xFF); // Tile 0, first row: color index 1.
+        bus.write(0xFE00, 16);
+        bus.write(0xFE01, 8);
+        bus.write(0xFE02, 0);
+        bus.write(0xFE03, 0);
+        bus.write(0xFF50, 1);
+
+        let mut ppu = Ppu::new();
+        assert_eq!(ppu.background_pixel(&bus, 0x93, 0, 0).1, 0xFFFF0000);
+        ppu.render_sprites(&bus, 0x93, 0);
+        assert_eq!(ppu.framebuffer()[0], 0xFF00FF00);
+        assert_eq!(bus.read(0xFF68), 0xFF, "palette index registers lock after boot");
+    }
+
     #[test]
     fn gba_legacy_cgb_mode_renders_native_cgb_palette_data() {
         let mut rom=vec![0;0x8000];
