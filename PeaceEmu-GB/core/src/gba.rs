@@ -1059,6 +1059,19 @@ impl GameBoyAdvance {
         Some(response[..len].to_vec())
     }
 
+    /// Report the hardware request to hand control from the ARM7TDMI to the
+    /// integrated SM83 compatibility CPU. The request is valid only when
+    /// DISPCNT bit 3 was prepared while execution is still in the GBA BIOS,
+    /// and HALTCNT has subsequently stopped the ARM core.
+    ///
+    /// This is a handoff signal for the host integration; it does not itself
+    /// switch the cartridge, memory map, PPU, or CPU implementation.
+    pub fn is_legacy_mode_switch_pending(&self) -> bool {
+        self.cpu.pc < 0x4000
+            && self.io_devs.gpu.dispcnt.cgb_mode
+            && matches!(self.io_devs.haltcnt, HaltState::Stop(_))
+    }
+
     pub fn get_game_title(&self) -> String {
         self.sysbus.cartridge.header.game_title.clone()
     }
@@ -1510,6 +1523,21 @@ mod dma_execution_tests {
             test_cartridge(),
             NullAudio::new(),
         )
+    }
+
+    #[test]
+    fn legacy_mode_switch_requires_bios_request_and_halt() {
+        let mut gba = test_gba();
+        assert!(!gba.is_legacy_mode_switch_pending());
+
+        gba.sysbus.store_16(0x0400_0000, 1 << 3, MemoryAccess::NonSeq);
+        assert!(!gba.is_legacy_mode_switch_pending(), "DISPCNT alone only prepares the handoff");
+
+        gba.sysbus.store_8(0x0400_0301, 0x80, MemoryAccess::NonSeq);
+        assert!(gba.is_legacy_mode_switch_pending(), "HALTCNT applies a prepared BIOS handoff");
+
+        gba.cpu.pc = 0x0800_0000;
+        assert!(!gba.is_legacy_mode_switch_pending(), "cartridge code cannot request the BIOS-only switch");
     }
 
     #[test]
