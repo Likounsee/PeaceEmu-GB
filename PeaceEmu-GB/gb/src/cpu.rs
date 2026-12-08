@@ -2,8 +2,10 @@
 use serde::{Deserialize, Serialize};
 use crate::MemoryBus;
 
-/// CPU bus interface. Devices are advanced by the machine scheduler using the
-/// returned machine-cycle count; memory accesses occur in instruction order.
+/// CPU bus interface. `tick` reports elapsed CPU T-cycles; the production
+/// machine scheduler interleaves CPU-clocked and dot-clocked devices at those
+/// boundaries. A memory access is still issued at the start of its machine-cycle
+/// micro-operation, not at a modeled individual T-cycle bus phase.
 pub trait CpuBus {
     fn read8(&mut self, address: u16) -> u8;
     fn write8(&mut self, address: u16, value: u8);
