@@ -244,6 +244,10 @@ impl MachineScheduler {
         let mut interrupt_requests = bus.tick_devices(1);
         let frame_ready = if advance_dot {
             let frame_ready = ppu.tick_with_interrupts(bus, 1, &mut interrupt_requests);
+            // The PPU samples the current dot before the DMA write is committed
+            // at its trailing edge. This ordering is deterministic; exact
+            // electrical contention remains a separate hardware-accuracy task.
+            bus.tick_oam_dma_dot();
             bus.tick_apu(1);
             bus.cartridge_mut().advance_cycles(1);
             frame_ready
@@ -775,7 +779,7 @@ impl GameBoy {
         if payload_len_u64>MAX_SAVE_STATE_BYTES as u64{return Err(SaveStateError::TooLarge);}
         let payload_len=payload_len_u64 as usize;
         if data.len()!=18+payload_len{return Err(SaveStateError::InvalidHeader);}
-        let restored=if version==1 {
+        let mut restored=if version==1 {
             let (old,consumed)=bincode::serde::decode_from_slice::<GameBoySaveStateV1,_>(
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
             ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
@@ -811,6 +815,7 @@ impl GameBoy {
             if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
             current
         };
+        restored.bus.migrate_legacy_oam_dma_counter();
         if restored.mode!=self.mode{return Err(SaveStateError::WrongHardwareMode);}
         if !restored.is_valid(){return Err(SaveStateError::InvalidHeader);}
         if restored.bus.cartridge().rom_fingerprint()!=self.bus.cartridge().rom_fingerprint(){return Err(SaveStateError::WrongRom);}
