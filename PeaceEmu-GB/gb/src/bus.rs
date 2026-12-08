@@ -39,6 +39,19 @@ pub struct MemoryBus {
     bg_palette_index: u8,
     obj_palette_index: u8,
 }
+fn fill_compatibility_palette(ram: &mut [u8]) {
+    // Neutral four-shade fallback when the CGB boot ROM is skipped.
+    // A user-supplied CGB boot ROM replaces these entries with its game palette.
+    const SHADES: [u16; 4] = [0x7FFF, 0x56B5, 0x294A, 0x0000];
+    for palette in 0..8 {
+        for (shade, value) in SHADES.into_iter().enumerate() {
+            let offset = palette * 8 + shade * 2;
+            ram[offset] = value as u8;
+            ram[offset + 1] = (value >> 8) as u8;
+        }
+    }
+}
+
 impl MemoryBus {
     pub fn new(mode: HardwareMode, cartridge: Cartridge) -> Self {
         let mut io = Box::new([0xFF; 0x80]);
@@ -64,6 +77,12 @@ impl MemoryBus {
             io[0x73] = 0;
             io[0x75] = 0;
         }
+        let mut bg_palette_ram = Box::new([0xFF; 64]);
+        let mut obj_palette_ram = Box::new([0xFF; 64]);
+        if mode.uses_compatibility_palette_ram() {
+            fill_compatibility_palette(&mut bg_palette_ram[..]);
+            fill_compatibility_palette(&mut obj_palette_ram[..]);
+        }
         Self {
             mode,
             cartridge,
@@ -83,8 +102,8 @@ impl MemoryBus {
             dma_cycles_remaining: 0,
             ppu_mode: 1,
             apu: Apu::post_boot(),
-            bg_palette_ram: Box::new([0xFF; 64]),
-            obj_palette_ram: Box::new([0xFF; 64]),
+            bg_palette_ram,
+            obj_palette_ram,
             bg_palette_index: if mode.color_features_enabled() { 0x88 } else { 0 },
             obj_palette_index: if mode.color_features_enabled() { 0x90 } else { 0 },
             boot_rom: None,
@@ -97,6 +116,12 @@ impl MemoryBus {
             hdma_cycles_remaining: 0,
         }
     }
+    #[inline]
+    fn palette_registers_accessible(&self) -> bool {
+        self.mode.color_features_enabled()
+            || (self.mode.uses_compatibility_palette_ram() && self.boot_rom_mapped)
+    }
+
     /// Install a DMG (256-byte) or CGB (2304-byte) boot ROM and reset boot-time IO state.
     pub fn set_boot_rom(&mut self,bytes:Vec<u8>)->Result<(),crate::CartridgeError> {
         let expected=if self.mode.has_cgb_hardware(){0x900}else{0x100};
@@ -180,10 +205,10 @@ impl MemoryBus {
             0xFF04..=0xFF07 => self.timer.read(address),
             0xFF0F => self.io[0x0F] | 0xE0,
             0xFF50 => if self.boot_rom_mapped {0xFE}else{0xFF},
-            0xFF68 if self.mode.color_features_enabled() => 0x40 | self.bg_palette_index,
-            0xFF69 if self.mode.color_features_enabled() => self.bg_palette_ram[usize::from(self.bg_palette_index & 0x3F)],
-            0xFF6A if self.mode.color_features_enabled() => 0x40 | self.obj_palette_index,
-            0xFF6B if self.mode.color_features_enabled() => self.obj_palette_ram[usize::from(self.obj_palette_index & 0x3F)],
+            0xFF68 if self.palette_registers_accessible() => 0x40 | self.bg_palette_index,
+            0xFF69 if self.palette_registers_accessible() => self.bg_palette_ram[usize::from(self.bg_palette_index & 0x3F)],
+            0xFF6A if self.palette_registers_accessible() => 0x40 | self.obj_palette_index,
+            0xFF6B if self.palette_registers_accessible() => self.obj_palette_ram[usize::from(self.obj_palette_index & 0x3F)],
             0xFF4D if self.mode.supports_cgb_speed_switch() => 0x7E | (u8::from(self.double_speed) << 7) | u8::from(self.speed_switch_prepared),
             0xFF4D => 0xFF,
             0xFF4F | 0xFF51..=0xFF56 | 0xFF68..=0xFF6B | 0xFF70..=0xFF75 if !self.mode.color_features_enabled() => 0xFF,
@@ -216,10 +241,10 @@ impl MemoryBus {
             0xFF04..=0xFF07 => self.timer.write(address, value),
             0xFF0F => self.io[0x0F] = value & 0x1F,
             0xFF50 => { if self.boot_rom_mapped && value & 1 != 0 { self.boot_rom_mapped = false; } },
-            0xFF68 if self.mode.color_features_enabled() => self.bg_palette_index = value & 0xBF,
-            0xFF69 if self.mode.color_features_enabled() => { let index=usize::from(self.bg_palette_index&0x3F); self.bg_palette_ram[index]=value; if self.bg_palette_index&0x80!=0 { self.bg_palette_index=0x80|((self.bg_palette_index.wrapping_add(1))&0x3F); } },
-            0xFF6A if self.mode.color_features_enabled() => self.obj_palette_index = value & 0xBF,
-            0xFF6B if self.mode.color_features_enabled() => { let index=usize::from(self.obj_palette_index&0x3F); self.obj_palette_ram[index]=value; if self.obj_palette_index&0x80!=0 { self.obj_palette_index=0x80|((self.obj_palette_index.wrapping_add(1))&0x3F); } },
+            0xFF68 if self.palette_registers_accessible() => self.bg_palette_index = value & 0xBF,
+            0xFF69 if self.palette_registers_accessible() => { let index=usize::from(self.bg_palette_index&0x3F); self.bg_palette_ram[index]=value; if self.bg_palette_index&0x80!=0 { self.bg_palette_index=0x80|((self.bg_palette_index.wrapping_add(1))&0x3F); } },
+            0xFF6A if self.palette_registers_accessible() => self.obj_palette_index = value & 0xBF,
+            0xFF6B if self.palette_registers_accessible() => { let index=usize::from(self.obj_palette_index&0x3F); self.obj_palette_ram[index]=value; if self.obj_palette_index&0x80!=0 { self.obj_palette_index=0x80|((self.obj_palette_index.wrapping_add(1))&0x3F); } },
             0xFF46 => {
                 self.io[0x46] = value;
                 let source = u16::from(value) << 8;
@@ -518,6 +543,22 @@ mod tests {
         assert_eq!(bus.read(0xFF55),0xFE);
         assert!(bus.cpu_stalled());bus.tick(32);assert!(!bus.cpu_stalled());
     }
+    #[test]
+    fn cgb_compatibility_palette_ram_is_writable_only_during_boot_and_remains_visible_to_ppu() {
+        let mut bus = MemoryBus::new(HardwareMode::CgbCompatibility, test_cart());
+        assert_eq!(bus.read(0xFF68), 0xFF);
+        bus.set_boot_rom(vec![0; 0x900]).unwrap();
+        bus.write(0xFF68, 0x80);
+        bus.write(0xFF69, 0x1F);
+        bus.write(0xFF69, 0x00);
+        assert_eq!(bus.ppu_palette_color(false, 0, 0), 0xFFFF0000);
+        bus.write(0xFF50, 1);
+        assert_eq!(bus.read(0xFF68), 0xFF);
+        bus.write(0xFF68, 0x80);
+        bus.write(0xFF69, 0x00);
+        assert_eq!(bus.ppu_palette_color(false, 0, 0), 0xFFFF0000);
+    }
+
     #[test] fn boot_rom_mapping_resets_post_boot_interrupt_flags() {
         let mut bus=MemoryBus::new(HardwareMode::Dmg,test_cart());
         assert_eq!(bus.read(0xFF0F),0xE1);
