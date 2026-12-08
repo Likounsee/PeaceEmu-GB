@@ -211,8 +211,8 @@ fn boot_gb_cartridge_through_gba_bios(
             // out of the GBA bus and attach them as the CGB WRAM/VRAM backing stores.
             // No RAM snapshot or copy is performed at this boundary.
             let (ewram, iwram) = gba
-                .into_legacy_ram()
-                .map_err(|_| "GBA legacy request became invalid before RAM transfer".to_owned())?;
+                .into_legacy_ram(request)
+                .map_err(|_| "GBA legacy request became stale before RAM transfer".to_owned())?;
             return match cgb_boot_rom {
                 Some(boot_rom) => GameBoy::from_cartridge_with_gba_legacy_ram_and_boot_rom(
                     gb_cartridge,
