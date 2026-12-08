@@ -415,7 +415,8 @@ mod tests {
         bus.write(0xFF47, 0xE4);
         bus.write(0xFF48, 0xE4);
         bus.write(0xFF40, 0x93);
-        bus.write(0x8000, 0xFF); // Tile 0, first row: color index 1.
+        bus.write(0x9800, 1); // Background uses blank tile 1 (color index 0).
+        bus.write(0x8000, 0xFF); // Sprite tile 0, first row: color index 1.
         bus.write(0xFE00, 16);
         bus.write(0xFE01, 8);
         bus.write(0xFE02, 0);
