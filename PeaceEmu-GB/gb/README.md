@@ -19,7 +19,7 @@ cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceem
 ```
 
 - `--model auto|dmg|cgb|cgb-compat|gba` selects automatic detection, original DMG, native CGB, explicit CGB monochrome compatibility, or the GBA's legacy GB-compatibility hardware profile. Auto mode detects DMG/CGB capability from the cartridge header. `cgb` automatically uses monochrome compatibility for DMG-only carts; `cgb-compat` forces that mode even for dual-mode CGB-capable carts and rejects CGB-only carts.
-- `--boot-rom <path>` supplies a legally obtained 256-byte DMG or 2304-byte CGB boot ROM. It is not accepted with `--model gba`; the GBA BIOS boot path is not yet implemented. No firmware is bundled.
+- `--boot-rom <path>` supplies a legally obtained 256-byte DMG or 2304-byte CGB boot ROM. In `cgb-compat` mode, the CGB boot ROM can initialize the title-specific palette RAM and use CGB PPU/register features during startup; those CPU-visible registers lock after FF50, while the PPU retains the loaded colors. Without a boot ROM, compatibility mode uses a neutral grayscale fallback. This option is not accepted with `--model gba`; the GBA BIOS boot path is not yet implemented. No firmware is bundled.
 - Default keys: arrows = D-pad, Z = A, X = B, Space = Select, Enter = Start.
 - `--keys` accepts eight comma-separated Windows virtual-key codes in D-pad, A, B, Select, Start order.
 - Host commands on stdin: `PAUSE`, `RESUME`, `RESET`, `SAVE_STATE`, `LOAD_STATE`, `TOGGLE_TURBO`, `TURBO_SPEED <factor>`, `TURBO_MUTE_AUDIO 0|1`, `FULLSCREEN`, `QUIT`.
