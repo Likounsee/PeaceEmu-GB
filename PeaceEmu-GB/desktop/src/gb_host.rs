@@ -207,18 +207,28 @@ fn boot_gb_cartridge_through_gba_bios(
                 request.arm7_next_pc,
                 request.stop_keyinput,
             );
-            // Transfer the already-parsed physical GB cartridge, including its
-            // mapper/RAM state, to the SM83-owned bus only after the AGB BIOS
-            // has relinquished the ARM7TDMI.
+            // The ARM7 has stopped. Move the physical EWRAM/IWRAM allocations
+            // out of the GBA bus and attach them as the CGB WRAM/VRAM backing stores.
+            // No RAM snapshot or copy is performed at this boundary.
+            let (ewram, iwram) = gba
+                .take_legacy_ram()
+                .ok_or_else(|| "GBA legacy request became invalid before RAM transfer".to_owned())?;
             return match cgb_boot_rom {
-                Some(boot_rom) => GameBoy::from_cartridge_with_boot_rom(
+                Some(boot_rom) => GameBoy::from_cartridge_with_gba_legacy_ram_and_boot_rom(
                     gb_cartridge,
                     ModelSelection::GbaCompatibility,
+                    ewram,
+                    iwram,
                     boot_rom.to_vec(),
                 ),
-                None => GameBoy::from_cartridge(gb_cartridge, ModelSelection::GbaCompatibility),
+                None => GameBoy::from_cartridge_with_gba_legacy_ram(
+                    gb_cartridge,
+                    ModelSelection::GbaCompatibility,
+                    ewram,
+                    iwram,
+                ),
             }
-            .map_err(|error| format!("Could not attach GB cartridge after GBA handoff: {error}"));
+            .map_err(|error| format!("Could not attach GB cartridge and GBA RAM after handoff: {error}"));
         }
     }
     Err(format!(
