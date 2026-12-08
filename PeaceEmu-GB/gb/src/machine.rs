@@ -1449,7 +1449,7 @@ mod tests {
         assert_eq!(other.load_state(&state),Err(SaveStateError::WrongRom));
         assert_eq!(source.load_state(&state[..state.len()-1]),Err(SaveStateError::InvalidHeader));
         let mut bad=state.clone();bad[8]=7;
-        assert_eq!(source.load_state(&bad),Err(SaveStateError::UnsupportedVersion(6)));
+        assert_eq!(source.load_state(&bad),Err(SaveStateError::UnsupportedVersion(7)));
     }
 
     #[test]

@@ -353,14 +353,14 @@ impl MemoryBus {
         {
             let elapsed_old_t_cycles = 1280 - oam_remaining;
             let copied_bytes = elapsed_old_t_cycles / 8;
-            let phase_t_cycles = (elapsed_old_t_cycles % 8) / 2;
+            let phase_t_cycles = (elapsed_old_t_cycles % 8).min(3);
             let elapsed_new_t_cycles = copied_bytes * 4 + phase_t_cycles;
             self.dma_cycles_remaining = Self::OAM_DMA_TOTAL_T_CYCLES - elapsed_new_t_cycles;
         } else if save_state_version == 5 && self.double_speed && oam_remaining != 0 {
             let elapsed_dots = 640 - oam_remaining;
             let copied_bytes = elapsed_dots / 4;
             let phase_t_cycles = ((elapsed_dots % 4) * 2
-                + u16::from(self.oam_dma_t_phase())) % 4;
+                + u16::from(self.oam_dma_t_phase())).min(3);
             let elapsed_t_cycles = copied_bytes * 4 + phase_t_cycles;
             self.dma_cycles_remaining = (Self::OAM_DMA_TOTAL_T_CYCLES - elapsed_t_cycles)
                 | (self.dma_cycles_remaining & Self::OAM_DMA_PHASE_BIT);
@@ -924,6 +924,23 @@ mod tests {
         bus.tick(1);
         assert_eq!(bus.read(0xFE01),0xA5);
         assert_eq!(bus.dma_cycles_remaining(),632);
+    }
+
+    #[test]
+    fn version_five_double_speed_oam_dma_migration_keeps_partial_byte_phase() {
+        let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cart());
+        bus.write(0xFF4D,1);
+        assert!(bus.handle_stop());
+        bus.write(0xC000,0x5A);
+        bus.write(0xFF46,0xC0);
+        // v5 had advanced two LCD dots but had not committed the first byte.
+        bus.dma_cycles_remaining=638;
+        bus.migrate_legacy_dma_counters(5);
+        assert_eq!(bus.dma_cycles_remaining(),637);
+        assert_eq!(bus.read(0xFE00),0);
+        bus.tick(1);
+        assert_eq!(bus.read(0xFE00),0x5A);
+        assert_eq!(bus.dma_cycles_remaining(),636);
     }
 
     #[test] fn cpu_vram_and_oam_access_follow_ppu_modes() {
