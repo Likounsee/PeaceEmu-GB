@@ -101,10 +101,10 @@ The runner searches subdirectories recursively without following directory symli
 For Blargg-style test ROMs that print `Passed` or `Failed` over the Game Boy serial port, use:
 
 ```sh
-cargo run --release --manifest-path PeaceEmu-GB/gb/Cargo.toml --example blargg_suite -- <rom-directory> [instruction-budget]
+cargo run --release --manifest-path PeaceEmu-GB/gb/Cargo.toml --example blargg_suite -- <rom-directory> [instruction-budget] [--model auto|dmg|cgb|cgb-compat|gba] [--boot-rom <path>]
 ```
 
-The runner recursively scans the supplied directory, captures transmitted serial bytes, and reports PASS, FAIL or TIMEOUT per ROM. Its default budget is 10 million CPU instructions. It does not download or redistribute test ROMs; provide a legally obtained test set. This runner complements, rather than replaces, the Mooneye register-signature runner.
+The runner recursively scans the supplied directory without following directory symlinks, captures transmitted serial bytes, and reports PASS, FAIL or TIMEOUT per ROM. Its default budget is 10 million CPU instructions. Use `--model` for model-specific validation and `--boot-rom` with a legally obtained DMG/CGB boot ROM when the test requires startup execution; GBA legacy mode rejects this option until its BIOS handoff exists. It does not download or redistribute test ROMs; provide a legally obtained test set. This runner complements, rather than replaces, the Mooneye register-signature runner.
 
 ## Current limitations
 
