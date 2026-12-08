@@ -79,11 +79,11 @@ pub enum CpuBusOperation {
     Stop { speed_switched: bool },
 }
 
-/// Fixed-capacity, allocation-free bus trace for one CPU step.
+/// Fixed-capacity, allocation-free bus trace.
 ///
-/// Operations are ordered exactly as the CPU issued them. This records logical
-/// ordering only: cycle offsets are intentionally absent until the CPU exposes
-/// individual machine-cycle micro-operations.
+/// `GameBoy::step_micro_op` returns the operations from one machine-cycle
+/// slice; `GameBoy::step` merges those slices into one instruction trace.
+/// Operations retain issue order, but carry no individual T-cycle offsets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CpuBusTrace {
     pub operations: [Option<CpuBusOperation>; 16],
