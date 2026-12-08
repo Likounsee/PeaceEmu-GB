@@ -408,6 +408,7 @@ impl MemoryBus {
         self.oam_dma_dots_remaining()
     }
     pub(crate) fn is_valid(&self)->bool {
+        let hdma_mid_block = self.hdma_dots_remaining() != 0 && !self.hdma_legacy_stall();
         (match &self.gba_legacy_ram {
             Some(ram) => self.mode.is_gba_compatibility()
                 && self.vram.is_empty() && self.wram.is_empty()
@@ -416,7 +417,7 @@ impl MemoryBus {
         }) && self.oam.len()==0xA0&&self.hram.len()==0x7F&&self.io.len()==0x80
         &&self.bg_palette_ram.len()==64&&self.obj_palette_ram.len()==64&&self.vram_bank<=1&&(1..=7).contains(&self.wram_bank)
         &&self.ppu_mode<=3&&self.ppu_mode==(self.io[0x41]&3)&&self.oam_dma_dots_remaining()<=640&&self.hdma_remaining_blocks<=128&&(self.hdma_cycles_remaining & Self::HDMA_DOT_DOMAIN_BIT)!=0&&self.hdma_dots_remaining()<=4096
-        &&self.hdma_source&0x0F==0&&(0x8000..=0x9FFF).contains(&self.hdma_destination)&&self.hdma_destination&0x0F==0
+        &&(hdma_mid_block||self.hdma_source&0x0F==0)&&(0x8000..=0x9FFF).contains(&self.hdma_destination)&&(hdma_mid_block||self.hdma_destination&0x0F==0)
         &&self.bg_palette_index&0x40==0&&self.obj_palette_index&0x40==0
         &&self.boot_rom.as_ref().is_none_or(|rom|rom.len()==if self.mode.has_cgb_hardware(){0x900}else{0x100})
         &&(!self.boot_rom_mapped||self.boot_rom.is_some())&&self.cartridge.is_valid()&&self.apu.is_valid()
