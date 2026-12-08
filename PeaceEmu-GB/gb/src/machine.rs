@@ -379,6 +379,34 @@ mod tests {
     }
 
     #[test]
+    fn gba_compatibility_boot_rom_save_state_preserves_the_mapped_firmware() {
+        let mut boot = vec![0; 0x900];
+        boot[0] = 0x3E;
+        boot[1] = 0x37;
+        boot[0x200] = 0x22;
+
+        let source = GameBoy::from_rom_with_boot_rom(
+            rom(true),
+            ModelSelection::GbaCompatibility,
+            boot,
+        ).unwrap();
+        let state = source.save_state().unwrap();
+
+        let mut restored = GameBoy::from_rom_with_boot_rom(
+            rom(true),
+            ModelSelection::GbaCompatibility,
+            vec![0xFF; 0x900],
+        ).unwrap();
+        restored.load_state(&state).unwrap();
+
+        assert_eq!(restored.mode(), HardwareMode::GbaCompatibilityCgb);
+        assert_eq!(restored.cpu().pc, 0);
+        assert_eq!(restored.bus().read(0), 0x3E);
+        assert_eq!(restored.bus().read(1), 0x37);
+        assert_eq!(restored.bus().read(0x200), 0x22);
+    }
+
+    #[test]
     fn gba_compatibility_boot_rom_requires_cgb_image_size() {
         let error = GameBoy::from_rom_with_boot_rom(
             rom(false),
