@@ -428,29 +428,30 @@ impl GameBoy {
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
             ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
             if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
-            Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu, gba_legacy_handoff:None, gba_legacy_elapsed_dots:0,
-                timeline:MachineTimeline { frames_completed:old.ppu.frame_count(), ..MachineTimeline::default() } }
+            let timeline=MachineTimeline { frames_completed:old.ppu.frame_count(), ..MachineTimeline::default() };
+            Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu,
+                gba_legacy_handoff:None,gba_legacy_elapsed_dots:0,timeline }
         } else if version==2 {
             let (old,consumed)=bincode::serde::decode_from_slice::<GameBoySaveStateV2,_>(
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
             ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
             if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
+            let timeline=MachineTimeline { frames_completed:old.ppu.frame_count(), ..MachineTimeline::default() };
             Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu,
-                gba_legacy_handoff:old.gba_legacy_handoff,gba_legacy_elapsed_dots:0,
-                timeline:MachineTimeline { frames_completed:old.ppu.frame_count(), ..MachineTimeline::default() } }
+                gba_legacy_handoff:old.gba_legacy_handoff,gba_legacy_elapsed_dots:0,timeline }
         } else if version==3 {
             let (old,consumed)=bincode::serde::decode_from_slice::<GameBoySaveStateV3,_>(
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
             ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
             if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
+            let timeline=MachineTimeline {
+                cgb_dots: if old.gba_legacy_handoff.is_some() { old.gba_legacy_elapsed_dots } else { 0 },
+                frames_completed: old.ppu.frame_count(),
+                ..MachineTimeline::default()
+            };
             Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu,
                 gba_legacy_handoff:old.gba_legacy_handoff,
-                gba_legacy_elapsed_dots:old.gba_legacy_elapsed_dots,
-                timeline:MachineTimeline {
-                    cgb_dots: if old.gba_legacy_handoff.is_some() { old.gba_legacy_elapsed_dots } else { 0 },
-                    frames_completed: old.ppu.frame_count(),
-                    ..MachineTimeline::default()
-                } }
+                gba_legacy_elapsed_dots:old.gba_legacy_elapsed_dots,timeline }
         } else {
             let (current,consumed)=bincode::serde::decode_from_slice::<Self,_>(
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
