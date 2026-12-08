@@ -46,6 +46,8 @@ pub struct LegacyModeSwitchRequest {
     pub cgb_mode_requested: bool,
     /// KEYINPUT sample latched by HALTCNT when STOP was entered.
     pub stop_keyinput: u16,
+    /// AGB master-clock timestamp at the exact STOP boundary (16.78 MHz domain).
+    pub gba_master_cycles_at_handoff: u64,
 }
 
 /// Ownership token for the physical RAM after a validated AGB BIOS request.
@@ -1126,6 +1128,9 @@ impl GameBoyAdvance {
         let cgb_mode_requested = self.io_devs.gpu.dispcnt.cgb_mode;
         let arm7_pc = self.cpu.pc;
         let arm7_next_pc = self.cpu.get_next_pc();
+        // STOP freezes the AGB scheduler. Capture its timestamp with the BIOS
+        // request so later machine domains can establish a deterministic epoch.
+        let gba_master_cycles_at_handoff = self.scheduler.timestamp() as u64;
 
         (cartridge_detected && cgb_mode_requested && arm7_pc >= 8 && arm7_next_pc < 0x4000)
             .then_some(LegacyModeSwitchRequest {
@@ -1134,6 +1139,7 @@ impl GameBoyAdvance {
                 cartridge_detected,
                 cgb_mode_requested,
                 stop_keyinput,
+                gba_master_cycles_at_handoff,
             })
     }
 
@@ -1685,6 +1691,7 @@ mod dma_execution_tests {
             cartridge_detected: false,
             cgb_mode_requested: false,
             stop_keyinput: 0,
+            gba_master_cycles_at_handoff: 0,
         }) {
             Ok(_) => panic!("an unrequested transition must not transfer physical RAM"),
             Err(gba) => gba,
