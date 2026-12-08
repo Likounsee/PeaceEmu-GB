@@ -281,7 +281,8 @@ impl MemoryBus {
     #[inline] pub(crate) fn cpu_stalled(&self)->bool {self.hdma_cycles_remaining!=0}
     pub(crate) fn is_valid(&self)->bool {
         (match &self.gba_legacy_ram {
-            Some(ram) => self.vram.is_empty() && self.wram.is_empty()
+            Some(ram) => self.mode.is_gba_compatibility()
+                && self.vram.is_empty() && self.wram.is_empty()
                 && ram.ewram.len() == 0x40000 && ram.iwram.len() == 0x8000,
             None => self.vram.len() == 0x4000 && self.wram.len() == 0x8000,
         }) && self.oam.len()==0xA0&&self.hram.len()==0x7F&&self.io.len()==0x80
