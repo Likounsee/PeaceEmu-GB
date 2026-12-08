@@ -25,7 +25,7 @@ pub use cartridge::{
     Cartridge, CartridgeError, CartridgeHeader, CartridgeType, MapperKind, RamSize, RomSize,
 };
 pub use model::{HardwareMode, ModelSelection};
-pub use machine::{GameBoy, SaveStateError, StepOutcome};
+pub use machine::{GameBoy, GbaLegacyHandoffMetadata, SaveStateError, StepOutcome};
 pub use joypad::{Joypad, JoypadButton};
 pub use serial::SerialPort;
 pub use ppu::{Ppu, PpuMode};
