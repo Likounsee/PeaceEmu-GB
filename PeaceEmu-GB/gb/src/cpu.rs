@@ -101,6 +101,10 @@ enum CpuMicroPhase {
     InterruptPushHigh { vector: u16, return_address: u16 },
     InterruptPushLow { vector: u16, return_address: u16 },
     InterruptVector { vector: u16 },
+    CbOpcode,
+    CbReadHl { opcode: u8 },
+    CbWriteHl { value: u8 },
+    StopPadding,
 }
 
 /// Result of advancing the CPU by one micro-operation.
@@ -230,11 +234,11 @@ impl Sm83 {
     /// Migrated instruction families expose one resumable machine cycle per call:
     /// register operations, immediate/register and indirect loads/stores, ALU
     /// operations on (HL), INC/DEC (HL), 16-bit pair loads, absolute and relative
-    /// jumps, CALL/RET/RETI, PUSH/POP, RST, and absolute accumulator transfers.
-    /// Interrupt entry, CB-prefixed instructions, STOP/HALT edge handling and
-    /// the remaining unmigrated opcodes still use the explicitly reported
-    /// atomic fallback path. This API models machine-cycle boundaries, not
-    /// individual T-cycle bus phases.
+    /// jumps, CALL/RET/RETI, PUSH/POP, RST, absolute accumulator transfers,
+    /// all CB-prefixed operations, and STOP/HALT state transitions.
+    /// Remaining unmigrated opcodes still use the explicitly reported atomic
+    /// fallback path. This API models machine-cycle boundaries, not individual
+    /// T-cycle bus phases.
     pub fn step_micro_op<B: CpuBus>(
         &mut self,
         bus: &mut B,
@@ -252,6 +256,7 @@ impl Sm83 {
 
         if matches!(state.phase, CpuMicroPhase::Fetch) {
             let pending = bus.pending_interrupts();
+            if pending != 0 { self.halted = false; }
             if self.ime && pending != 0 {
                 let bit = pending.trailing_zeros() as u8;
                 let vector = 0x40 + u16::from(bit) * 8;
@@ -265,8 +270,10 @@ impl Sm83 {
                 return Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 });
             }
             if self.halted {
-                let cycles = self.step(bus)?;
-                return Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::AtomicFallback, machine_cycles: cycles });
+                // HALT idles one machine cycle at a time. A newly pending
+                // interrupt above wakes the CPU before this branch is reached.
+                bus.tick(4);
+                return Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 });
             }
 
             let instruction_pc = self.pc;
@@ -279,7 +286,7 @@ impl Sm83 {
                 || ((0x80..=0xBF).contains(&opcode) && opcode & 7 != 6)
                 || (opcode & 0xC7 == 0x04 && (opcode >> 3) & 7 != 6)
                 || (opcode & 0xC7 == 0x05 && (opcode >> 3) & 7 != 6)
-                || matches!(opcode, 0x07 | 0x0F | 0x17 | 0x1F | 0x27 | 0x2F | 0x37 | 0x3F)
+                || matches!(opcode, 0x07 | 0x0F | 0x17 | 0x1F | 0x27 | 0x2F | 0x37 | 0x3F | 0x76)
             {
                 let cycles = self.exec(bus, opcode, instruction_pc)?;
                 debug_assert_eq!(cycles, 1, "single-cycle micro-op classification drifted");
@@ -431,11 +438,14 @@ impl Sm83 {
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
                 }
                 0xCB => {
-                    let cb_opcode = self.fetch8(bus);
-                    let cycles = self.exec_cb(bus, cb_opcode);
-                    self.retire_micro_instruction();
-                    if !self.stopped { bus.tick(u32::from(cycles) * 4); }
-                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::AtomicFallback, machine_cycles: cycles })
+                    state.phase = CpuMicroPhase::CbOpcode;
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                0x10 => {
+                    state.phase = CpuMicroPhase::StopPadding;
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
                 }
                 _ => {
                     let cycles = self.exec(bus, opcode, instruction_pc)?;
@@ -641,6 +651,48 @@ impl Sm83 {
                     self.pc = vector;
                     self.retire_micro_instruction();
                     bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::CbOpcode => {
+                    let opcode = self.fetch8(bus);
+                    let target = opcode & 7;
+                    if target == 6 {
+                        state.phase = CpuMicroPhase::CbReadHl { opcode };
+                        bus.tick(4);
+                        Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                    } else {
+                        let value = self.read_r(bus, target);
+                        if let Some(result) = self.apply_cb(opcode, value) {
+                            self.write_r(bus, target, result);
+                        }
+                        self.retire_micro_instruction();
+                        bus.tick(4);
+                        Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                    }
+                }
+                CpuMicroPhase::CbReadHl { opcode } => {
+                    let value = bus.read8(self.hl());
+                    if let Some(result) = self.apply_cb(opcode, value) {
+                        state.phase = CpuMicroPhase::CbWriteHl { value: result };
+                        bus.tick(4);
+                        Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                    } else {
+                        self.retire_micro_instruction();
+                        bus.tick(4);
+                        Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                    }
+                }
+                CpuMicroPhase::CbWriteHl { value } => {
+                    bus.write8(self.hl(), value);
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::StopPadding => {
+                    let _padding = self.fetch8(bus);
+                    if !bus.stop() { self.stopped = true; }
+                    self.retire_micro_instruction();
+                    if !self.stopped { bus.tick(4); }
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
                 }
                 CpuMicroPhase::RelativeOffset { condition } => {
@@ -868,22 +920,48 @@ impl Sm83 {
         }
     }
 
-    fn exec_cb<B:CpuBus>(&mut self,b:&mut B,op:u8)->u8 {
-        let x=op>>6;let y=(op>>3)&7;let z=op&7;let v=self.read_r(b,z);
-        let result=match x {
-            0=>{let (r,c)=match y {
-                0=>(v.rotate_left(1),v>>7),1=>(v.rotate_right(1),v&1),
-                2=>((v<<1)|u8::from(self.f&C!=0),v>>7),
-                3=>((v>>1)|(u8::from(self.f&C!=0)<<7),v&1),
-                4=>(v<<1,v>>7),5=>((v>>1)|(v&0x80),v&1),
-                6=>(v<<4|v>>4,0),_=>(v>>1,v&1)};
-                self.f=(if r==0 {Z} else {0})|(if c!=0 {C} else {0});r
-            },
-            1=>{self.f=(self.f&C)|H|(if v&(1<<y)==0 {Z} else {0});return if z==6{3}else{2}},
-            2=>v&!(1<<y),
-            _=>v|(1<<y)
-        };
-        self.write_r(b,z,result);if z==6{4}else{2}
+    /// Apply the operation encoded by a CB opcode to an already-read value.
+    /// BIT returns None because it never writes the target; all other groups
+    /// return the transformed byte. Keeping this helper shared prevents the
+    /// atomic and resumable paths from drifting in flag behavior.
+    fn apply_cb(&mut self, op: u8, value: u8) -> Option<u8> {
+        let group = op >> 6;
+        let bit = (op >> 3) & 7;
+        match group {
+            0 => {
+                let (result, carry) = match bit {
+                    0 => (value.rotate_left(1), value >> 7),
+                    1 => (value.rotate_right(1), value & 1),
+                    2 => ((value << 1) | u8::from(self.f & C != 0), value >> 7),
+                    3 => ((value >> 1) | (u8::from(self.f & C != 0) << 7), value & 1),
+                    4 => (value << 1, value >> 7),
+                    5 => ((value >> 1) | (value & 0x80), value & 1),
+                    6 => (value.rotate_left(4), 0),
+                    _ => (value >> 1, value & 1),
+                };
+                self.f = (if result == 0 { Z } else { 0 }) | (if carry != 0 { C } else { 0 });
+                Some(result)
+            }
+            1 => {
+                self.f = (self.f & C) | H | (if value & (1 << bit) == 0 { Z } else { 0 });
+                None
+            }
+            2 => Some(value & !(1 << bit)),
+            _ => Some(value | (1 << bit)),
+        }
+    }
+
+    fn exec_cb<B: CpuBus>(&mut self, bus: &mut B, opcode: u8) -> u8 {
+        let target = opcode & 7;
+        let value = self.read_r(bus, target);
+        if let Some(result) = self.apply_cb(opcode, value) {
+            self.write_r(bus, target, result);
+            if target == 6 { 4 } else { 2 }
+        } else if target == 6 {
+            3
+        } else {
+            2
+        }
     }
     fn alu(&mut self,op:u8,v:u8) {
         let a=self.a;let carry=u8::from(self.f&C!=0);
@@ -1336,6 +1414,166 @@ mod tests {
         bus.stalled=true;
         assert_eq!(cpu.step(&mut bus).unwrap(),0);
         assert_eq!(bus.ticks,0,"a stopped CPU must remain frozen even if DMA was pending");
+    }
+
+    #[test]
+    fn micro_step_cb_register_operation_uses_two_machine_cycles() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0102].copy_from_slice(&[0xCB, 0x00]); // RLC B
+        let mut cpu = Sm83::new();
+        cpu.b = 0x81;
+        let mut state = CpuMicroState::default();
+
+        let prefix = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+        assert_eq!(prefix.kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(cpu.pc, 0x0101);
+        assert_eq!(cpu.b, 0x81);
+        let operation = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+        assert_eq!(operation.kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(cpu.pc, 0x0102);
+        assert_eq!(cpu.b, 0x03);
+        assert_eq!(cpu.f, C);
+        assert_eq!(bus.ticks, 8);
+        assert!(state.is_instruction_boundary());
+    }
+
+    #[test]
+    fn micro_step_cb_bit_hl_reads_without_writing_in_three_cycles() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0102].copy_from_slice(&[0xCB, 0x46]); // BIT 0,(HL)
+        bus.mem[0xC000] = 0x01;
+        let mut cpu = Sm83::new();
+        cpu.set_hl(0xC000);
+        cpu.f = C;
+        let mut state = CpuMicroState::default();
+
+        for cycle in 0..3 {
+            let outcome = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+            assert_eq!(outcome.kind, if cycle == 2 {
+                CpuMicroStepKind::InstructionRetired
+            } else {
+                CpuMicroStepKind::MicroOperation
+            });
+            assert_eq!(outcome.machine_cycles, 1);
+            if cycle < 2 { assert_eq!(bus.mem[0xC000], 0x01); }
+        }
+        assert_eq!(cpu.f, C | H);
+        assert_eq!(bus.mem[0xC000], 0x01, "BIT must never write the target");
+        assert_eq!(bus.ticks, 12);
+    }
+
+    #[test]
+    fn micro_step_cb_modify_hl_separates_read_and_write() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0102].copy_from_slice(&[0xCB, 0x06]); // RLC (HL)
+        bus.mem[0xC000] = 0x80;
+        let mut cpu = Sm83::new();
+        cpu.set_hl(0xC000);
+        let mut state = CpuMicroState::default();
+
+        for cycle in 0..4 {
+            let outcome = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+            assert_eq!(outcome.kind, if cycle == 3 {
+                CpuMicroStepKind::InstructionRetired
+            } else {
+                CpuMicroStepKind::MicroOperation
+            });
+            assert_eq!(outcome.machine_cycles, 1);
+            if cycle < 3 { assert_eq!(bus.mem[0xC000], 0x80); }
+        }
+        assert_eq!(bus.mem[0xC000], 0x01);
+        assert_eq!(cpu.f, C);
+        assert_eq!(bus.ticks, 16);
+    }
+
+    #[test]
+    fn micro_step_cb_set_and_reset_preserve_flags_and_update_memory() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0104].copy_from_slice(&[
+            0xCB, 0xC6, // SET 0,(HL)
+            0xCB, 0x86, // RES 0,(HL)
+        ]);
+        bus.mem[0xC000] = 0x20;
+        let mut cpu = Sm83::new();
+        cpu.set_hl(0xC000);
+        cpu.f = Z | C;
+        let mut state = CpuMicroState::default();
+
+        for _ in 0..4 { cpu.step_micro_op(&mut bus, &mut state).unwrap(); }
+        assert_eq!(bus.mem[0xC000], 0x21);
+        assert_eq!(cpu.f, Z | C);
+        for _ in 0..4 { cpu.step_micro_op(&mut bus, &mut state).unwrap(); }
+        assert_eq!(bus.mem[0xC000], 0x20);
+        assert_eq!(cpu.f, Z | C);
+        assert_eq!(bus.ticks, 32);
+    }
+
+    #[test]
+    fn micro_step_stop_is_split_and_freezes_after_padding_byte() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0102].copy_from_slice(&[0x10, 0x00]);
+        let mut cpu = Sm83::new();
+        let mut state = CpuMicroState::default();
+
+        let opcode = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+        assert_eq!(opcode.kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(cpu.pc, 0x0101);
+        assert_eq!(bus.ticks, 4);
+        let padding = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+        assert_eq!(padding.kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(cpu.pc, 0x0102);
+        assert!(cpu.is_stopped());
+        assert_eq!(bus.ticks, 4, "STOP must not clock the oscillator after padding");
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::Stopped);
+        assert_eq!(bus.ticks, 4);
+    }
+
+    #[test]
+    fn micro_step_halt_idles_and_wakes_on_pending_interrupt() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100] = 0x76; // HALT
+        bus.mem[0x0101] = 0x00; // NOP
+        let mut cpu = Sm83::new();
+        let mut state = CpuMicroState::default();
+
+        let halt = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+        assert_eq!(halt.kind, CpuMicroStepKind::InstructionRetired);
+        assert!(cpu.is_halted());
+        let idle = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+        assert_eq!(idle.kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(idle.machine_cycles, 1);
+        assert_eq!(cpu.pc, 0x0101);
+
+        bus.mem[0xFFFF] = 1;
+        bus.mem[0xFF0F] = 1;
+        let wake = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+        assert_eq!(wake.kind, CpuMicroStepKind::InstructionRetired);
+        assert!(!cpu.is_halted());
+        assert_eq!(cpu.pc, 0x0102);
+        assert_eq!(bus.ticks, 12);
+    }
+
+    #[test]
+    fn micro_step_halt_bug_suppresses_only_the_next_opcode_pc_increment() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0103].copy_from_slice(&[
+            0x76, // HALT while an interrupt is pending with IME clear
+            0x06, 0x99, // LD B,$99; halt bug causes the opcode byte to be read as its immediate
+        ]);
+        bus.mem[0xFFFF] = 1;
+        bus.mem[0xFF0F] = 1;
+        let mut cpu = Sm83::new();
+        let mut state = CpuMicroState::default();
+
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::InstructionRetired);
+        assert!(!cpu.is_halted());
+        assert_eq!(cpu.pc, 0x0101);
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::MicroOperation);
+        assert_eq!(cpu.pc, 0x0101, "halt bug suppresses the opcode fetch increment");
+        assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(cpu.b, 0x06);
+        assert_eq!(cpu.pc, 0x0102);
+        assert!(state.is_instruction_boundary());
     }
 
     #[test] fn loads_arithmetic_and_cb_bit_operations() {
