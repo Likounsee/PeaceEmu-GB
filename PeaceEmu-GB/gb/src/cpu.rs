@@ -502,12 +502,11 @@ impl Sm83 {
                     // STOP is a two-byte, single-machine-cycle instruction: the
                     // padding byte is fetched in the opcode-fetch slice.
                     let _padding = self.fetch8(bus);
+                    // Finish the one-machine-cycle STOP fetch at the old speed
+                    // before resetting DIV or changing the CGB speed domain.
+                    bus.tick(4);
                     if !bus.stop() { self.stopped = true; }
                     self.retire_micro_instruction();
-                    // Complete the current fetch cycle before STOP freezes
-                    // the oscillator. A speed switch uses the pre-switch
-                    // clock domain for this final part of the cycle.
-                    bus.tick(4);
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
                 }
                 _ => {
