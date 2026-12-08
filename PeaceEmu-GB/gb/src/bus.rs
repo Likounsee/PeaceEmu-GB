@@ -275,7 +275,7 @@ impl MemoryBus {
     const HDMA_DOT_DOMAIN_BIT: u16 = 0x8000;
     const HDMA_CANCEL_AFTER_BLOCK_BIT: u16 = 0x4000;
     const HDMA_LEGACY_STALL_BIT: u16 = 0x2000;
-    const HDMA_TRANSFER_MASK: u16 = !(HDMA_DOT_DOMAIN_BIT | HDMA_CANCEL_AFTER_BLOCK_BIT | HDMA_LEGACY_STALL_BIT);
+    const HDMA_TRANSFER_MASK: u16 = !(Self::HDMA_DOT_DOMAIN_BIT | Self::HDMA_CANCEL_AFTER_BLOCK_BIT | Self::HDMA_LEGACY_STALL_BIT);
 
     #[inline]
     fn oam_dma_dots_remaining(&self) -> u16 {
@@ -324,22 +324,6 @@ impl MemoryBus {
     pub(crate) fn tick_dma_dot(&mut self) {
         self.tick_hdma_dot();
         self.tick_oam_dma_dot();
-    }
-
-    fn tick_oam_dma_t_cycles(&mut self, t_cycles: u32) {
-        let dots = if self.double_speed {
-            let accumulated = t_cycles + u32::from(self.oam_dma_t_phase());
-            self.set_oam_dma_t_phase(accumulated & 1 != 0);
-            accumulated / 2
-        } else {
-            self.set_oam_dma_t_phase(false);
-            t_cycles
-        };
-        // Do not iterate over idle CPU time once DMA has released the bus.
-        let active_dots = dots.min(u32::from(self.oam_dma_dots_remaining()));
-        for _ in 0..active_dots {
-            self.tick_oam_dma_dot();
-        }
     }
 
     /// Convert legacy save-state counters, which measured CPU T-cycles, to
@@ -431,7 +415,7 @@ impl MemoryBus {
             None => self.vram.len() == 0x4000 && self.wram.len() == 0x8000,
         }) && self.oam.len()==0xA0&&self.hram.len()==0x7F&&self.io.len()==0x80
         &&self.bg_palette_ram.len()==64&&self.obj_palette_ram.len()==64&&self.vram_bank<=1&&(1..=7).contains(&self.wram_bank)
-        &&self.ppu_mode<=3&&self.ppu_mode==(self.io[0x41]&3)&&self.oam_dma_dots_remaining()<=640&&self.hdma_remaining_blocks<=128&&self.hdma_cycles_remaining&Self::HDMA_DOT_DOMAIN_BIT!=0&&self.hdma_dots_remaining()<=4096
+        &&self.ppu_mode<=3&&self.ppu_mode==(self.io[0x41]&3)&&self.oam_dma_dots_remaining()<=640&&self.hdma_remaining_blocks<=128&&(self.hdma_cycles_remaining & Self::HDMA_DOT_DOMAIN_BIT)!=0&&self.hdma_dots_remaining()<=4096
         &&self.hdma_source&0x0F==0&&(0x8000..=0x9FFF).contains(&self.hdma_destination)&&self.hdma_destination&0x0F==0
         &&self.bg_palette_index&0x40==0&&self.obj_palette_index&0x40==0
         &&self.boot_rom.as_ref().is_none_or(|rom|rom.len()==if self.mode.has_cgb_hardware(){0x900}else{0x100})
@@ -842,7 +826,7 @@ mod tests {
         bus.write(0xFF4D,1);
         assert!(bus.handle_stop());
         bus.dma_cycles_remaining=1272; // Eight old-domain T-cycles = four LCD dots.
-        bus.migrate_legacy_oam_dma_counter();
+        bus.migrate_legacy_dma_counters();
         assert_eq!(bus.dma_cycles_remaining(),636);
     }
     #[test] fn cpu_vram_and_oam_access_follow_ppu_modes() {
