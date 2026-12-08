@@ -243,10 +243,13 @@ impl MachineScheduler {
         // one mask. IF is updated once, after every device on this edge ran.
         let mut interrupt_requests = bus.tick_devices(1);
         let frame_ready = if advance_dot {
+            // An HDMA block already in progress consumes this dot before the
+            // PPU can announce the next HBlank. A newly scheduled HBlank block
+            // therefore starts on the following LCD dot.
+            bus.tick_hdma_dot();
             let frame_ready = ppu.tick_with_interrupts(bus, 1, &mut interrupt_requests);
-            // The PPU samples the current dot before the DMA write is committed
-            // at its trailing edge. This ordering is deterministic; exact
-            // electrical contention remains a separate hardware-accuracy task.
+            // The PPU samples the current dot before the OAM DMA write is
+            // committed at its trailing edge.
             bus.tick_oam_dma_dot();
             bus.tick_apu(1);
             bus.cartridge_mut().advance_cycles(1);
@@ -815,7 +818,7 @@ impl GameBoy {
             if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
             current
         };
-        restored.bus.migrate_legacy_oam_dma_counter();
+        restored.bus.migrate_legacy_dma_counters();
         if restored.mode!=self.mode{return Err(SaveStateError::WrongHardwareMode);}
         if !restored.is_valid(){return Err(SaveStateError::InvalidHeader);}
         if restored.bus.cartridge().rom_fingerprint()!=self.bus.cartridge().rom_fingerprint(){return Err(SaveStateError::WrongRom);}
@@ -973,6 +976,36 @@ mod tests {
         assert_eq!(outcome.clock.cgb_dots,4);
         assert_eq!(outcome.clock.agb_master_cycles_elapsed,Some(16));
         assert_eq!(outcome.clock.agb_master_cycles,Some(50_016));
+    }
+
+    #[test]
+    fn hdma_progress_survives_machine_save_state_round_trip() {
+        let mut game = GameBoy::from_rom(rom(true), ModelSelection::Auto).unwrap();
+        for index in 0..16u16 {
+            game.bus_mut().write(0xC000 + index, (index as u8).wrapping_mul(7));
+        }
+        game.bus_mut().write(0xFF40, 0); // General DMA.
+        game.bus_mut().write(0xFF51, 0xC0);
+        game.bus_mut().write(0xFF52, 0);
+        game.bus_mut().write(0xFF53, 0);
+        game.bus_mut().write(0xFF54, 0);
+        game.bus_mut().write(0xFF55, 0);
+        game.bus_mut().tick(8); // Four dots: two bytes have committed.
+        assert_eq!(game.bus().hdma_cycles_remaining(), 28);
+        assert_eq!(game.bus().read(0x8000), 0);
+        assert_eq!(game.bus().read(0x8001), 7);
+        assert_eq!(game.bus().read(0x8002), 0);
+
+        let state = game.save_state().unwrap();
+        let mut restored = GameBoy::from_rom(rom(true), ModelSelection::Auto).unwrap();
+        restored.load_state(&state).unwrap();
+        assert_eq!(restored.bus().hdma_cycles_remaining(), 28);
+        restored.bus_mut().tick(28);
+        for index in 0..16u16 {
+            assert_eq!(restored.bus().read(0x8000 + index), (index as u8).wrapping_mul(7));
+        }
+        assert_eq!(restored.bus().read(0xFF55), 0xFF);
+        assert!(!restored.bus().cpu_stalled());
     }
 
     #[test]

@@ -272,6 +272,9 @@ impl MemoryBus {
     // the half-dot phase for standalone T-cycle ticking in CGB double speed.
     const OAM_DMA_PHASE_BIT: u16 = 0x8000;
     const OAM_DMA_TOTAL_DOTS: u16 = 640;
+    const HDMA_LEGACY_STALL_BIT: u16 = 0x8000;
+    const HDMA_CANCEL_AFTER_BLOCK_BIT: u16 = 0x4000;
+    const HDMA_TRANSFER_MASK: u16 = !(HDMA_LEGACY_STALL_BIT | HDMA_CANCEL_AFTER_BLOCK_BIT);
 
     #[inline]
     fn oam_dma_dots_remaining(&self) -> u16 {
@@ -317,6 +320,11 @@ impl MemoryBus {
         self.set_oam_dma_dots_remaining(remaining - 1);
     }
 
+    pub(crate) fn tick_dma_dot(&mut self) {
+        self.tick_hdma_dot();
+        self.tick_oam_dma_dot();
+    }
+
     fn tick_oam_dma_t_cycles(&mut self, t_cycles: u32) {
         let dots = if self.double_speed {
             let accumulated = t_cycles + u32::from(self.oam_dma_t_phase());
@@ -335,11 +343,61 @@ impl MemoryBus {
 
     /// Convert legacy save-state counters, which measured CPU T-cycles, to
     /// the current LCD-dot counter without changing the serialized layout.
-    pub(crate) fn migrate_legacy_oam_dma_counter(&mut self) {
-        let remaining = self.oam_dma_dots_remaining();
-        if !self.oam_dma_t_phase() && remaining > Self::OAM_DMA_TOTAL_DOTS && remaining <= 1280 {
-            let elapsed_dots = (1280 - remaining) / 2;
+    fn hdma_dots_remaining(&self) -> u16 {
+        self.hdma_cycles_remaining & Self::HDMA_TRANSFER_MASK
+    }
+
+    #[inline]
+    fn hdma_legacy_stall(&self) -> bool {
+        self.hdma_cycles_remaining & Self::HDMA_LEGACY_STALL_BIT != 0
+    }
+
+    #[inline]
+    fn hdma_cancel_after_block(&self) -> bool {
+        self.hdma_cycles_remaining & Self::HDMA_CANCEL_AFTER_BLOCK_BIT != 0
+    }
+
+    #[inline]
+    fn set_hdma_dots_remaining(&mut self, dots: u16) {
+        self.hdma_cycles_remaining = dots
+            | (self.hdma_cycles_remaining & !Self::HDMA_TRANSFER_MASK);
+    }
+
+    pub(crate) fn migrate_legacy_dma_counters(&mut self) {
+        let oam_remaining = self.oam_dma_dots_remaining();
+        if !self.oam_dma_t_phase()
+            && oam_remaining > Self::OAM_DMA_TOTAL_DOTS
+            && oam_remaining <= 1280
+        {
+            let elapsed_dots = (1280 - oam_remaining) / 2;
             self.dma_cycles_remaining = Self::OAM_DMA_TOTAL_DOTS - elapsed_dots;
+        }
+
+        // Old HDMA counters were measured in CPU T-cycles. General DMA had
+        // already copied its data; an HBlank block had also been copied at
+        // HBlank entry. Preserve only the old in-flight stall on load.
+        let old_hdma_remaining = self.hdma_dots_remaining();
+        if self.hdma_cycles_remaining & (Self::HDMA_LEGACY_STALL_BIT | Self::HDMA_CANCEL_AFTER_BLOCK_BIT) == 0
+            && old_hdma_remaining > 4096
+            && old_hdma_remaining <= 8192
+        {
+            let dots = if self.double_speed {
+                old_hdma_remaining.div_ceil(2)
+            } else {
+                old_hdma_remaining
+            };
+            let legacy_stall = if self.hdma_active && self.hdma_hblank && dots != 0 {
+                Self::HDMA_LEGACY_STALL_BIT
+            } else {
+                0
+            };
+            self.hdma_cycles_remaining = dots | legacy_stall;
+        } else if self.hdma_active && self.hdma_hblank && old_hdma_remaining != 0
+            && self.hdma_cycles_remaining & Self::HDMA_LEGACY_STALL_BIT == 0
+        {
+            // Normal-speed legacy HBlank DMA also copied the current block
+            // immediately; its remaining counter represented only the stall.
+            self.hdma_cycles_remaining |= Self::HDMA_LEGACY_STALL_BIT;
         }
     }
 
@@ -358,11 +416,11 @@ impl MemoryBus {
     }
     /// CGB General DMA halts the CPU; OAM DMA only blocks non-HRAM bus accesses.
     /// The CPU must keep executing HRAM-resident code while OAM DMA owns the bus.
-    #[inline] pub(crate) fn cpu_stalled(&self)->bool {self.hdma_cycles_remaining!=0}
+    #[inline] pub(crate) fn cpu_stalled(&self)->bool {self.hdma_dots_remaining()!=0}
 
     #[cfg(test)]
     pub(crate) fn hdma_cycles_remaining(&self) -> u16 {
-        self.hdma_cycles_remaining
+        self.hdma_dots_remaining()
     }
 
     #[cfg(test)]
@@ -377,7 +435,7 @@ impl MemoryBus {
             None => self.vram.len() == 0x4000 && self.wram.len() == 0x8000,
         }) && self.oam.len()==0xA0&&self.hram.len()==0x7F&&self.io.len()==0x80
         &&self.bg_palette_ram.len()==64&&self.obj_palette_ram.len()==64&&self.vram_bank<=1&&(1..=7).contains(&self.wram_bank)
-        &&self.ppu_mode<=3&&self.ppu_mode==(self.io[0x41]&3)&&self.oam_dma_dots_remaining()<=640&&self.hdma_remaining_blocks<=128&&self.hdma_cycles_remaining<=8192
+        &&self.ppu_mode<=3&&self.ppu_mode==(self.io[0x41]&3)&&self.oam_dma_dots_remaining()<=640&&self.hdma_remaining_blocks<=128&&self.hdma_dots_remaining()<=4096
         &&self.hdma_source&0x0F==0&&(0x8000..=0x9FFF).contains(&self.hdma_destination)&&self.hdma_destination&0x0F==0
         &&self.bg_palette_index&0x40==0&&self.obj_palette_index&0x40==0
         &&self.boot_rom.as_ref().is_none_or(|rom|rom.len()==if self.mode.has_cgb_hardware(){0x900}else{0x100})
@@ -513,39 +571,85 @@ impl MemoryBus {
     }
     fn start_hdma(&mut self,value:u8) {
         if self.hdma_active {
-            if self.hdma_hblank&&value&0x80==0 {self.hdma_active=false;self.hdma_hblank=false;}
+            if self.hdma_hblank && value & 0x80 == 0 {
+                if self.hdma_dots_remaining() == 0 {
+                    self.hdma_active = false;
+                    self.hdma_hblank = false;
+                } else {
+                    // Finish the block already in flight, then stop before
+                    // the next HBlank block is scheduled.
+                    self.hdma_cycles_remaining |= Self::HDMA_CANCEL_AFTER_BLOCK_BIT;
+                }
+            }
             return;
         }
         self.hdma_remaining_blocks=u16::from(value&0x7F)+1;
         self.hdma_hblank=value&0x80!=0&&self.io[0x40]&0x80!=0;
         self.hdma_active=true;
+        self.hdma_cycles_remaining=0;
         if !self.hdma_hblank {
-            let blocks=self.hdma_remaining_blocks;
-            for _ in 0..blocks {self.copy_hdma_block();}
-            let dots=blocks*32;
-            self.hdma_cycles_remaining=dots*if self.double_speed{2}else{1};
+            self.set_hdma_dots_remaining(self.hdma_remaining_blocks * 32);
         }
     }
-    fn copy_hdma_block(&mut self) {
-        if !self.hdma_active||self.hdma_remaining_blocks==0{return;}
+
+    fn copy_hdma_byte(&mut self, block_complete: bool) {
         let bank=if self.cgb_registers_accessible(){self.vram_bank&1}else{0};
-        for offset in 0..16u16 {
-            let value=self.read(self.hdma_source.wrapping_add(offset));
-            let index=usize::from(bank)*0x2000+usize::from(self.hdma_destination.wrapping_add(offset).wrapping_sub(0x8000)&0x1FFF);
-            self.write_vram_index(index, value);
+        let value=self.read(self.hdma_source);
+        let index=usize::from(bank)*0x2000
+            +usize::from(self.hdma_destination.wrapping_sub(0x8000)&0x1FFF);
+        self.write_vram_index(index, value);
+        self.hdma_source=self.hdma_source.wrapping_add(1);
+        self.hdma_destination=0x8000
+            |(self.hdma_destination.wrapping_add(1).wrapping_sub(0x8000)&0x1FFF);
+
+        if block_complete {
+            self.hdma_remaining_blocks=self.hdma_remaining_blocks.saturating_sub(1);
+            self.io[0x51]=(self.hdma_source>>8) as u8;
+            self.io[0x52]=self.hdma_source as u8&0xF0;
+            self.io[0x53]=((self.hdma_destination>>8) as u8)&0x1F;
+            self.io[0x54]=self.hdma_destination as u8&0xF0;
+            if self.hdma_remaining_blocks==0 {
+                self.hdma_active=false;
+                self.hdma_hblank=false;
+            } else if self.hdma_cancel_after_block() {
+                self.hdma_active=false;
+                self.hdma_hblank=false;
+            }
         }
-        self.hdma_source=self.hdma_source.wrapping_add(16);
-        self.hdma_destination=0x8000|((self.hdma_destination.wrapping_add(16).wrapping_sub(0x8000))&0x1FFF);
-        self.hdma_remaining_blocks-=1;
-        self.io[0x51]=(self.hdma_source>>8) as u8;self.io[0x52]=self.hdma_source as u8&0xF0;
-        self.io[0x53]=((self.hdma_destination>>8) as u8)&0x1F;self.io[0x54]=self.hdma_destination as u8&0xF0;
-        if self.hdma_remaining_blocks==0 {self.hdma_active=false;self.hdma_hblank=false;}
     }
+
+    /// Advance the CGB DMA engine by one LCD dot. Each byte occupies two dots;
+    /// one 16-byte block therefore occupies 32 dots.
+    pub(crate) fn tick_hdma_dot(&mut self) {
+        let remaining=self.hdma_dots_remaining();
+        if remaining==0 {return;}
+        let next=remaining-1;
+        if !self.hdma_legacy_stall() && self.hdma_active && self.hdma_remaining_blocks!=0 {
+            let elapsed_in_block=if next%32==0 {32}else{32-next%32};
+            if elapsed_in_block%2==0 {
+                self.copy_hdma_byte(elapsed_in_block==32);
+            }
+        }
+        let flags=self.hdma_cycles_remaining & !Self::HDMA_TRANSFER_MASK;
+        if next==0 {
+            self.hdma_cycles_remaining=0;
+            if self.hdma_legacy_stall() || self.hdma_cancel_after_block()
+                || self.hdma_remaining_blocks==0
+            {
+                self.hdma_active=false;
+                self.hdma_hblank=false;
+            }
+        } else {
+            self.hdma_cycles_remaining=next|flags;
+        }
+    }
+
     /// Called by the PPU on each visible-line HBlank entry for CGB HBlank DMA.
     pub(crate) fn hblank_dma_transfer(&mut self) {
-        if self.hdma_active&&self.hdma_hblank&&self.hdma_cycles_remaining==0 {
-            self.copy_hdma_block();
-            self.hdma_cycles_remaining=32*if self.double_speed{2}else{1};
+        if self.hdma_active && self.hdma_hblank && self.hdma_dots_remaining()==0
+            && self.hdma_remaining_blocks!=0
+        {
+            self.set_hdma_dots_remaining(32);
         }
     }
     /// Advance audio hardware in master-clock dots.
@@ -561,7 +665,6 @@ impl MemoryBus {
     pub(crate) fn tick_devices(&mut self, t_cycles: u32) -> u8 {
         let mut requests = 0;
         if self.timer.tick(t_cycles) { requests |= 1 << 2; }
-        self.hdma_cycles_remaining = self.hdma_cycles_remaining.saturating_sub(t_cycles.min(u32::from(u16::MAX)) as u16);
         if self.serial.tick(t_cycles,self.cgb_registers_accessible()) { requests |= 1 << 3; }
         requests
     }
@@ -574,7 +677,17 @@ impl MemoryBus {
     /// Standalone device tests and external callers retain the original API.
     pub fn tick(&mut self, t_cycles: u32) {
         let requests = self.tick_devices(t_cycles);
-        self.tick_oam_dma_t_cycles(t_cycles);
+        let dots = if self.double_speed {
+            let accumulated = t_cycles + u32::from(self.oam_dma_t_phase());
+            self.set_oam_dma_t_phase(accumulated & 1 != 0);
+            accumulated / 2
+        } else {
+            self.set_oam_dma_t_phase(false);
+            t_cycles
+        };
+        for _ in 0..dots {
+            self.tick_dma_dot();
+        }
         self.commit_interrupt_requests(requests);
     }
     /// Clock an externally-driven serial transfer edge (for a linked second console).
@@ -777,38 +890,61 @@ mod tests {
         assert_eq!(bus.read(0xFF68),0xFF);
         bus.write(0x8000,0x12);assert_eq!(bus.read(0x8000),0x12);
     }
-    #[test] fn cgb_general_dma_copies_blocks_and_stalls_cpu() {
+    #[test] fn cgb_general_dma_copies_one_byte_every_two_dots_and_stalls_cpu() {
         let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cart());
         for i in 0..16u16 {bus.write(0xC000+i,(i as u8)^0x5A);}
+        bus.write(0xFF40,0); // LCD off selects general DMA.
         bus.write(0xFF51,0xC0);bus.write(0xFF52,0);bus.write(0xFF53,0);bus.write(0xFF54,0);
         bus.write(0xFF55,0);
+        assert_eq!(bus.read(0x8000),0,"GDMA must not copy a block at FF55 write");
+        assert!(bus.cpu_stalled());
+        bus.tick(1);
+        assert_eq!(bus.read(0x8000),0,"first byte needs two LCD dots");
+        bus.tick(1);
+        assert_eq!(bus.read(0x8000),0x5A);
+        assert_eq!(bus.read(0x8001),0);
+        bus.tick(30);
         for i in 0..16u16 {assert_eq!(bus.read(0x8000+i),(i as u8)^0x5A);}
-        assert!(bus.cpu_stalled());bus.tick(31);assert!(bus.cpu_stalled());bus.tick(1);assert!(!bus.cpu_stalled());
+        assert!(!bus.cpu_stalled());
         assert_eq!(bus.read(0xFF55),0xFF);assert_eq!(bus.read(0xFF54),0x10);
     }
-    #[test] fn cgb_hblank_dma_waits_for_ppu_hblank_and_transfers_one_block() {
+    #[test] fn cgb_hblank_dma_waits_for_hblank_and_copies_progressively() {
         let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cart());
         for i in 0..16u16 {bus.write(0xC100+i,i as u8);}
         bus.write(0xFF51,0xC1);bus.write(0xFF52,0);bus.write(0xFF53,0);bus.write(0xFF54,0x20);
         bus.write(0xFF55,0x80);
         assert_eq!(bus.read(0x8020),0);assert!(!bus.cpu_stalled());
         bus.hblank_dma_transfer();
+        assert_eq!(bus.read(0x8020),0,"HBlank entry schedules, but does not instantly copy, the block");
+        assert!(bus.cpu_stalled());
+        bus.tick(1);
+        assert_eq!(bus.read(0x8020),0);
+        bus.tick(1);
+        assert_eq!(bus.read(0x8020),0);
+        assert_eq!(bus.read(0x8021),0);
+        bus.tick(30);
         for i in 0..16u16 {assert_eq!(bus.read(0x8020+i),i as u8);}
-        assert!(bus.cpu_stalled());bus.tick(32);assert!(!bus.cpu_stalled());
+        assert!(!bus.cpu_stalled());
         assert_eq!(bus.read(0xFF55),0xFF);
     }
-    #[test] fn cgb_general_dma_accepts_the_maximum_128_blocks() {
+    #[test] fn cgb_hblank_dma_supports_128_blocks_and_cancels_after_the_active_block() {
         let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cart());
         for i in 0..0x800u16 {bus.write(0xC000+i,(i as u8).wrapping_mul(3));}
         bus.write(0xFF51,0xC0);bus.write(0xFF52,0);bus.write(0xFF53,0);bus.write(0xFF54,0);
         bus.write(0xFF55,0xFF);
         assert_eq!(bus.read(0xFF55),0x7F);
+        assert_eq!(bus.read(0x8000),0);
         bus.hblank_dma_transfer();
+        bus.tick(2);
+        assert_eq!(bus.read(0x8000),0);
+        assert_eq!(bus.read(0x8001),3);
+        assert!(bus.cpu_stalled());
+        bus.write(0xFF55,0); // Cancel only after the current 16-byte block completes.
+        assert!(bus.cpu_stalled());
+        bus.tick(30);
         for i in 0..16u16 {assert_eq!(bus.read(0x8000+i),(i as u8).wrapping_mul(3));}
-        assert_eq!(bus.read(0xFF55),0x7E);
-        bus.write(0xFF55,0);
         assert_eq!(bus.read(0xFF55),0xFE);
-        assert!(bus.cpu_stalled());bus.tick(32);assert!(!bus.cpu_stalled());
+        assert!(!bus.cpu_stalled());
     }
     #[test]
     fn cgb_compatibility_palette_ram_is_writable_only_during_boot_and_remains_visible_to_ppu() {
