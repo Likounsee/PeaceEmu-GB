@@ -1166,6 +1166,9 @@ pub struct IoDevices {
     pub keycnt: u16,
     pub post_boot_flag: bool,
     pub waitcnt: WaitControl,
+    /// Physical cartridge-slot detect line sampled by the GBA BIOS (WAITCNT bit 15).
+    #[serde(skip, default)]
+    pub gb_cart_detected: bool,
     #[serde(skip, default = "default_extended_waitcnt")]
     pub extended_waitcnt: u32,
     #[serde(skip)]
@@ -1181,6 +1184,8 @@ pub struct IoDevices {
     #[serde(skip)]
     #[serde(default = "SysBusPtr::default")]
     sysbus_ptr: SysBusPtr,
+    #[serde(skip)]
+    sysbus_connected: bool,
 }
 
 impl IoDevices {
@@ -1203,11 +1208,13 @@ impl IoDevices {
             keyinput: keypad::KEYINPUT_ALL_RELEASED,
             keycnt: 0,
             waitcnt: WaitControl(0),
+            gb_cart_detected: false,
             extended_waitcnt: DEFAULT_EXTENDED_WAITCNT,
             serial: SerialController::default(),
             debug: DebugPort::new(),
             scheduler,
             sysbus_ptr: Default::default(),
+            sysbus_connected: false,
         }
     }
 
@@ -1238,6 +1245,7 @@ impl IoDevices {
 
     pub fn set_sysbus_ptr(&mut self, ptr: SysBusPtr) {
         self.sysbus_ptr = ptr;
+        self.sysbus_connected = true;
     }
 }
 
@@ -1321,7 +1329,10 @@ impl BusIO for IoDevices {
                 io.dmac.read_16(channel_id, ofs % 12)
             }
 
-            REG_WAITCNT => io.waitcnt.0 & WAITCNT_WRITABLE_MASK,
+            REG_WAITCNT => {
+                (io.waitcnt.0 & WAITCNT_WRITABLE_MASK)
+                    | (u16::from(io.gb_cart_detected) << 15)
+            },
             REG_EXTWAITCNT_LO => io.extended_waitcnt as u16,
             REG_EXTWAITCNT_HI => (io.extended_waitcnt >> 16) as u16,
 
@@ -1426,7 +1437,17 @@ impl BusIO for IoDevices {
         }
 
         match io_addr {
-            REG_DISPCNT => io.gpu.write_dispcnt(value),
+            REG_DISPCNT => {
+                // The AGB-to-CGB mode request is protected: only BIOS code may set it.
+                let value = if value & (1 << 3) == 0
+                    || (io.sysbus_connected && (*io.sysbus_ptr).cpu_is_executing_bios())
+                {
+                    value
+                } else {
+                    value & !(1 << 3)
+                };
+                io.gpu.write_dispcnt(value);
+            },
             REG_GREENSWAP => io.gpu.green_swap = value & 1 != 0,
             REG_DISPSTAT => io.gpu.dispstat.write(value),
             REG_BG0CNT => io.gpu.bgcnt[0].write(value),

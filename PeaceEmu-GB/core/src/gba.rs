@@ -1059,6 +1059,32 @@ impl GameBoyAdvance {
         Some(response[..len].to_vec())
     }
 
+    /// Set the physical GB/CGB cartridge detect line sampled by the GBA BIOS.
+    /// When true, WAITCNT bit 15 reads high; writes to WAITCNT cannot change it.
+    /// The desktop bridge must set this before the first BIOS instruction.
+    pub fn set_game_boy_cartridge_detected(&mut self, detected: bool) {
+        self.io_devs.gb_cart_detected = detected;
+    }
+
+    /// Current level of the physical GB/CGB cartridge detect line.
+    pub fn game_boy_cartridge_detected(&self) -> bool {
+        self.io_devs.gb_cart_detected
+    }
+
+    /// Report the hardware request to hand control from the ARM7TDMI to the
+    /// integrated SM83 compatibility CPU. The request is valid only when
+    /// DISPCNT bit 3 was prepared while execution is still in the GBA BIOS,
+    /// and HALTCNT has subsequently stopped the ARM core.
+    ///
+    /// This is a handoff signal for the host integration; it does not itself
+    /// switch the cartridge, memory map, PPU, or CPU implementation.
+    pub fn is_legacy_mode_switch_pending(&self) -> bool {
+        self.io_devs.gpu.dispcnt.cgb_mode
+            && matches!(self.io_devs.haltcnt, HaltState::Stop(_))
+            && self.cpu.pc >= 8
+            && self.cpu.get_next_pc() < 0x4000
+    }
+
     pub fn get_game_title(&self) -> String {
         self.sysbus.cartridge.header.game_title.clone()
     }
@@ -1510,6 +1536,58 @@ mod dma_execution_tests {
             test_cartridge(),
             NullAudio::new(),
         )
+    }
+
+    #[test]
+    fn dispcnt_legacy_switch_bit_is_ignored_before_arm_pipeline_start() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0000, 1 << 3, MemoryAccess::NonSeq);
+        assert!(!gba.io_devs.gpu.dispcnt.cgb_mode);
+        assert!(!gba.is_legacy_mode_switch_pending());
+    }
+
+    #[test]
+    fn dispcnt_legacy_switch_bit_is_ignored_outside_the_bios() {
+        let mut gba = test_gba();
+        gba.cpu.pc = 0x0800_0000;
+        gba.sysbus.store_16(0x0400_0000, 1 << 3, MemoryAccess::NonSeq);
+        gba.sysbus.store_8(0x0400_0301, 0x80, MemoryAccess::NonSeq);
+        assert!(!gba.is_legacy_mode_switch_pending());
+        assert!(!gba.io_devs.gpu.dispcnt.cgb_mode);
+    }
+
+    #[test]
+    fn game_boy_cartridge_detect_is_read_only_waitcnt_bit_15() {
+        let mut gba = test_gba();
+        let waitcnt = 0x0400_0204;
+        assert_eq!(gba.sysbus.load_16(waitcnt, MemoryAccess::NonSeq) & (1 << 15), 0);
+
+        gba.set_game_boy_cartridge_detected(true);
+        assert!(gba.game_boy_cartridge_detected());
+        assert_ne!(gba.sysbus.load_16(waitcnt, MemoryAccess::NonSeq) & (1 << 15), 0);
+
+        // The detect pin is physical input, not a writable WAITCNT bit.
+        gba.sysbus.store_16(waitcnt, 0, MemoryAccess::NonSeq);
+        assert_ne!(gba.sysbus.load_16(waitcnt, MemoryAccess::NonSeq) & (1 << 15), 0);
+
+        gba.set_game_boy_cartridge_detected(false);
+        assert_eq!(gba.sysbus.load_16(waitcnt, MemoryAccess::NonSeq) & (1 << 15), 0);
+    }
+
+    #[test]
+    fn legacy_mode_switch_requires_bios_request_and_halt() {
+        let mut gba = test_gba();
+        gba.cpu.pc = 0x100;
+        assert!(!gba.is_legacy_mode_switch_pending());
+
+        gba.sysbus.store_16(0x0400_0000, 1 << 3, MemoryAccess::NonSeq);
+        assert!(!gba.is_legacy_mode_switch_pending(), "DISPCNT alone only prepares the handoff");
+
+        gba.sysbus.store_8(0x0400_0301, 0x80, MemoryAccess::NonSeq);
+        assert!(gba.is_legacy_mode_switch_pending(), "HALTCNT applies a prepared BIOS handoff");
+
+        gba.cpu.pc = 0x0800_0000;
+        assert!(!gba.is_legacy_mode_switch_pending(), "cartridge code cannot request the BIOS-only switch");
     }
 
     #[test]

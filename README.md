@@ -55,7 +55,7 @@ See [UPSTREAM.md](UPSTREAM.md) for the import details. No commercial ROMs or pro
 
 ## Game Boy / Game Boy Color
 
-The shared DMG/CGB implementation is an independent core. The installable `peaceemu-gba-desktop` executable now dispatches `.gba` ROMs to the ARM7TDMI core and `.gb` / `.gbc` ROMs to the GB-family core. GB/GBC games launched through the GBA module default to GBA legacy compatibility mode: the cartridge header selects DMG-compatible or CGB-capable behavior and the 160 × 144 image is centered in the 240 × 160 GBA LCD viewport. The GBA BIOS startup/handoff and BIOS splash are not executed yet; GB/GBC games start directly at the cartridge entry point.
+The shared DMG/CGB implementation is an independent core. The installable `peaceemu-gba-desktop` executable now dispatches `.gba` ROMs to the ARM7TDMI core and `.gb` / `.gbc` ROMs to the GB-family core. GB/GBC games launched through the GBA module default to GBA legacy compatibility mode: the cartridge header selects DMG-compatible or CGB-capable behavior and the 160 × 144 image is centered in the 240 × 160 GBA LCD viewport. Supplying `--bios <path>` runs a user-provided 16 KiB GBA BIOS until its CGB-mode switch request; the internal CGB system-ROM phase and exact bus/CPU handoff are still approximated. Without `--bios`, GB/GBC games start directly at the cartridge entry point.
 
 Launch a GB or GBC ROM in the GhostEngine desktop host:
 
@@ -83,7 +83,7 @@ GitHub Actions runs these checks automatically.
 
 ## GhostEngine integration
 
-GhostEngine is the intended production frontend. The GBA backend and the separate GB/GBC core both expose machine execution, input, video, audio and persistence APIs. The installable `peaceemu-gba-desktop` executable dispatches by ROM extension, so the existing PeaceEmu module manager can launch GBA, GB and GBC games through one installation. GB/GBC launches default to the GBA legacy hardware profile and start directly at the cartridge entry point; executing the GBA BIOS startup/handoff and reproducing its title-specific palette selection remain follow-up accuracy work. The standalone `peaceemu-gb-desktop` binary remains available for development and direct DMG/CGB selection.
+GhostEngine is the intended production frontend. The GBA backend and the separate GB/GBC core both expose machine execution, input, video, audio and persistence APIs. The installable `peaceemu-gba-desktop` executable dispatches by ROM extension, so the existing PeaceEmu module manager can launch GBA, GB and GBC games through one installation. GB/GBC launches default to the GBA legacy hardware profile. An optional user-supplied GBA BIOS can execute through its CGB-mode switch request, but the internal CGB system-ROM phase, exact bus/CPU handoff and title-specific palette selection remain follow-up accuracy work. The standalone `peaceemu-gb-desktop` binary remains available for development and direct DMG/CGB selection.
 
 ## Licensing
 

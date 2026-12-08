@@ -1,7 +1,7 @@
 use ghostengine::prelude::{Color, DesktopHost, Framebuffer, HostEvent, HostRunControl};
 use rustboyadvance_core::prelude::{
     DynAudioInterface, GameBoyAdvance, GamepakBuilder, NullAudio, SimpleAudioInterface,
-    DISPLAY_HEIGHT, DISPLAY_WIDTH,
+    DISPLAY_HEIGHT, DISPLAY_WIDTH, GBA_BIOS_SIZE,
 };
 use rustboyadvance_core::keypad::KEYINPUT_ALL_RELEASED;
 use rustboyadvance_utils::Consumer;
@@ -217,7 +217,7 @@ fn is_game_boy_rom_path(path: &Path) -> bool {
 fn main() {
     let first_argument = std::env::args_os().nth(1);
     if first_argument.as_deref().and_then(|arg| arg.to_str()).is_some_and(|arg| matches!(arg, "--help" | "-h")) {
-        println!("PeaceEmu console module {}\n\nUsage:\n  peaceemu-gba-desktop <game.gba|game.agb> --bios <bios.bin> [--keys <10 key codes>]\n  peaceemu-gba-desktop <game.gb|game.gbc> [--model auto|dmg|cgb|gba] [--boot-rom <path>] [--keys <8 or 10 key codes>]\n\nGB/GBC ROMs launched through the installed GBA module default to GBA legacy-compatibility mode. The GB BIOS boot path is optional; the GBA BIOS is required only for .gba/.agb games.", env!("CARGO_PKG_VERSION"));
+        println!("PeaceEmu console module {}\n\nUsage:\n  peaceemu-gba-desktop <game.gba|game.agb> --bios <bios.bin> [--keys <10 key codes>]\n  peaceemu-gba-desktop <game.gb|game.gbc> [--model auto|dmg|cgb|cgb-compat|gba] [--boot-rom <path>] [--bios <user-supplied 16 KiB GBA BIOS>] [--keys <8 or 10 key codes>]\n\nGB/GBC ROMs launched through the installed GBA module default to GBA legacy-compatibility mode. The GB BIOS boot path is optional; the GBA BIOS is required only for .gba/.agb games.", env!("CARGO_PKG_VERSION"));
         return;
     }
     if first_argument.as_deref().and_then(|arg| arg.to_str()).is_some_and(|arg| matches!(arg, "--version" | "-V")) {
@@ -258,13 +258,13 @@ fn run() -> Result<(), String> {
         .ok_or_else(|| "--bios requires a file path".to_owned())?;
     let bios_metadata = std::fs::metadata(&bios_path)
         .map_err(|error| format!("Could not inspect GBA BIOS: {error}"))?;
-    if !bios_metadata.is_file() || bios_metadata.len() != 16 * 1024 {
+    if !bios_metadata.is_file() || bios_metadata.len() != GBA_BIOS_SIZE as u64 {
         return Err("Invalid GBA BIOS: expected a regular 16 KiB file.".to_owned());
     }
     let bios = std::fs::read(&bios_path)
         .map_err(|error| format!("Could not read GBA BIOS: {error}"))?;
-    if bios.len() != 16 * 1024 {
-        return Err("Invalid GBA BIOS: expected exactly 16384 bytes.".to_owned());
+    if bios.len() != GBA_BIOS_SIZE {
+        return Err(format!("Invalid GBA BIOS: expected exactly {GBA_BIOS_SIZE} bytes."));
     }
 
     let mut key_codes = DEFAULT_KEYS;
@@ -291,7 +291,8 @@ fn run() -> Result<(), String> {
             (silent_audio(), None)
         }
     };
-    let mut gba = GameBoyAdvance::new(bios.into_boxed_slice(), cartridge, audio);
+    let mut gba = GameBoyAdvance::try_new(bios.into_boxed_slice(), cartridge, audio)
+        .map_err(|error| format!("Could not initialize GBA: {error}"))?;
 
     let (sender, receiver) = mpsc::channel::<String>();
     thread::spawn(move || {

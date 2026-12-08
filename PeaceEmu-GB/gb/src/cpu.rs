@@ -74,15 +74,17 @@ impl Sm83 {
                 sp:0xFFFE, pc:0x0100, ime:false, ime_delay:0, halted:false,
                 stopped:false, halt_bug:false, instructions:0
             },
-            // AGB post-BIOS register signatures differ from both DMG and CGB.
-            // These values are visible to games immediately at cartridge entry.
+            // The AGB CGB system-ROM handoff has a distinct register signature.
+            // In DMG compatibility mode, the boot-ROM analysis leaves B/F/H/L
+            // undocumented; use deterministic zeroes for the unknown registers.
             crate::HardwareMode::GbaCompatibilityDmg => Self {
-                a:0x11, f:0x00, b:0x01, c:0x00, d:0x00, e:0x08, h:0x00, l:0x7C,
+                a:0x11, f:0x00, b:0x00, c:0x00, d:0x00, e:0x08, h:0x00, l:0x00,
                 sp:0xFFFE, pc:0x0100, ime:false, ime_delay:0, halted:false,
                 stopped:false, halt_bug:false, instructions:0
             },
+            // AGB CGB mode: A=11, F=0, BC=0100, DE=0056, HL=000D.
             crate::HardwareMode::GbaCompatibilityCgb => Self {
-                a:0x11, f:0x00, b:0x01, c:0x00, d:0xFF, e:0x56, h:0x00, l:0x0D,
+                a:0x11, f:0x00, b:0x01, c:0x00, d:0x00, e:0x56, h:0x00, l:0x0D,
                 sp:0xFFFE, pc:0x0100, ime:false, ime_delay:0, halted:false,
                 stopped:false, halt_bug:false, instructions:0
             },
@@ -385,13 +387,14 @@ mod tests {
     }
 
     #[test]
-    fn gba_compatibility_profiles_use_agb_post_bios_register_signatures() {
+    fn gba_compatibility_profiles_use_documented_agb_post_bios_registers() {
         let dmg = Sm83::new_for_mode(crate::HardwareMode::GbaCompatibilityDmg);
-        assert_eq!((dmg.af(), dmg.bc(), dmg.de(), dmg.hl()), (0x1100, 0x0100, 0x0008, 0x007C));
+        // B/F/H/L are not specified for the AGB DMG-compatibility handoff.
+        assert_eq!((dmg.a, dmg.c, dmg.d, dmg.e), (0x11, 0x00, 0x00, 0x08));
         assert_eq!((dmg.sp, dmg.pc), (0xFFFE, 0x0100));
 
         let cgb = Sm83::new_for_mode(crate::HardwareMode::GbaCompatibilityCgb);
-        assert_eq!((cgb.af(), cgb.bc(), cgb.de(), cgb.hl()), (0x1100, 0x0100, 0xFF56, 0x000D));
+        assert_eq!((cgb.af(), cgb.bc(), cgb.de(), cgb.hl()), (0x1100, 0x0100, 0x0056, 0x000D));
         assert_eq!((cgb.sp, cgb.pc), (0xFFFE, 0x0100));
     }
 

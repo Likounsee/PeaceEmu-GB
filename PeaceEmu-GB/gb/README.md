@@ -16,10 +16,12 @@ Optional startup arguments:
 
 ```sh
 cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gb-desktop -- path/to/game.gbc --model cgb --boot-rom path/to/cgb_boot.bin
+cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceemu-gb-desktop -- path/to/game.gb --model gba --bios path/to/gba_bios.bin
 ```
 
 - `--model auto|dmg|cgb|cgb-compat|gba` selects automatic detection, original DMG, native CGB, explicit CGB monochrome compatibility, or the GBA's legacy GB-compatibility hardware profile. Auto mode detects DMG/CGB capability from the cartridge header. `cgb` automatically uses monochrome compatibility for DMG-only carts; `cgb-compat` forces that mode even for dual-mode CGB-capable carts and rejects CGB-only carts.
-- `--boot-rom <path>` supplies a legally obtained 256-byte DMG or 2304-byte CGB boot ROM. In `cgb-compat` mode, the CGB boot ROM can initialize the title-specific palette RAM and use CGB PPU/register features during startup; those CPU-visible registers lock after FF50, while the PPU retains the loaded colors. Without a boot ROM, compatibility mode uses a neutral grayscale fallback. This option is not accepted with `--model gba`; the GBA BIOS boot path is not yet implemented. No firmware is bundled.
+- `--boot-rom <path>` supplies a legally obtained 256-byte DMG or 2304-byte CGB boot ROM. In `cgb-compat` mode, the CGB boot ROM can initialize the title-specific palette RAM and use CGB PPU/register features during startup; those CPU-visible registers lock after FF50, while the PPU retains the loaded colors. Without a boot ROM, compatibility mode uses a neutral grayscale fallback. This option is not accepted with `--model gba`.
+- `--bios <path>` is accepted with `--model gba` and supplies a legally obtained 16 KiB GBA BIOS. The host parses the GB/GBC cartridge before BIOS execution, retains its mapper/RAM state while the ARM7TDMI runs, then moves that same cartridge object into the SM83-owned memory bus after the BIOS requests the legacy switch. This is an explicit software ownership transfer; the internal AGB CGB system-ROM phase and electrical bus timing are still approximated by model-specific post-BIOS initialization. No firmware is bundled.
 - Default keys: arrows = D-pad, Z = A, X = B, Space = Select, Enter = Start.
 - `--keys` accepts eight comma-separated Windows virtual-key codes in D-pad, A, B, Select, Start order.
 - Host commands on stdin: `PAUSE`, `RESUME`, `RESET`, `SAVE_STATE`, `LOAD_STATE`, `TOGGLE_TURBO`, `TURBO_SPEED <factor>`, `TURBO_MUTE_AUDIO 0|1`, `FULLSCREEN`, `QUIT`.
@@ -27,7 +29,7 @@ cargo run --release --manifest-path PeaceEmu-GB/desktop/Cargo.toml --bin peaceem
 - MBC5 rumble state changes are forwarded as `EVENT|RUMBLE|ON` / `EVENT|RUMBLE|OFF` host events.
 - `--help` and `--version` are supported.
 
-The `gba` model presents the 160 × 144 GB image centered in the GBA's 240 × 160 LCD area, with the DMG/CGB hardware feature set selected from the cartridge header. GBA-only BIOS execution and BIOS splash/logo handling are not yet emulated; this mode starts directly at the cartridge entry point. The GBA's ARM7TDMI application mode remains a separate core.
+The `gba` model presents the 160 × 144 GB image centered in the GBA's 240 × 160 LCD area, with the DMG/CGB hardware feature set selected from the cartridge header. In GBA DMG compatibility mode, the HLE startup seeds a neutral CGB compatibility palette in palette RAM while keeping the CGB palette registers inaccessible to the game; this is a fallback, not the title-specific palette table produced by Nintendo's internal boot ROM. Supplying `--bios <path>` executes a user-provided 16 KiB GBA BIOS until its CGB-mode handoff request; the host transfers the already-parsed GB cartridge and its mapper/RAM state into the SM83-owned bus. The internal AGB CGB system-ROM phase and electrical bus timing are still approximated by model-specific post-BIOS initialization. Without `--bios`, the host retains the skip-BIOS path. The GBA's ARM7TDMI application mode remains a separate core.
 
 This is a playable integration layer, not a claim of full game compatibility. Timing and compatibility acceptance still depends on the external hardware test ROM suites listed in the roadmap.
 
@@ -94,7 +96,7 @@ The repository does not redistribute third-party test ROMs. Clone/build the Moon
 cargo run --release --manifest-path PeaceEmu-GB/gb/Cargo.toml --example mooneye_suite -- <rom-directory> [instruction-budget] [--model auto|dmg|cgb|cgb-compat|gba] [--boot-rom <path>]
 ```
 
-The runner searches subdirectories recursively without following directory symlinks, and uses the Mooneye success signature in CPU registers B/C/D/E/H/L (3/5/8/13/21/34). The default budget is 10 million instructions per ROM. Use `--model` to run a model-specific subset against a forced hardware profile; `--boot-rom` supplies a legally obtained 256-byte DMG or 2304-byte CGB boot ROM for tests that exercise the real startup path. GBA legacy mode rejects this option because the GBA BIOS-to-SM83 handoff is not implemented. Timeouts report the final PC, CPU registers and captured serial diagnostics; a timeout is always a failure, never a pass.
+The runner searches subdirectories recursively without following directory symlinks, and uses the Mooneye success signature in CPU registers B/C/D/E/H/L (3/5/8/13/21/34). The default budget is 10 million instructions per ROM. Use `--model` to run a model-specific subset against a forced hardware profile; `--boot-rom` supplies a legally obtained 256-byte DMG or 2304-byte CGB boot ROM for tests that exercise the real startup path. GBA legacy mode rejects this option because its startup path uses the AGB BIOS/internal CGB system-ROM sequence instead. Timeouts report the final PC, CPU registers and captured serial diagnostics; a timeout is always a failure, never a pass.
 
 ## Blargg serial-output test runner
 
@@ -104,7 +106,7 @@ For Blargg-style test ROMs that print `Passed` or `Failed` over the Game Boy ser
 cargo run --release --manifest-path PeaceEmu-GB/gb/Cargo.toml --example blargg_suite -- <rom-directory> [instruction-budget] [--model auto|dmg|cgb|cgb-compat|gba] [--boot-rom <path>]
 ```
 
-The runner recursively scans the supplied directory without following directory symlinks, captures transmitted serial bytes, and reports PASS, FAIL or TIMEOUT per ROM. Its default budget is 10 million CPU instructions. Use `--model` for model-specific validation and `--boot-rom` with a legally obtained DMG/CGB boot ROM when the test requires startup execution; GBA legacy mode rejects this option until its BIOS handoff exists. It does not download or redistribute test ROMs; provide a legally obtained test set. This runner complements, rather than replaces, the Mooneye register-signature runner.
+The runner recursively scans the supplied directory without following directory symlinks, captures transmitted serial bytes, and reports PASS, FAIL or TIMEOUT per ROM. Its default budget is 10 million CPU instructions. Use `--model` for model-specific validation and `--boot-rom` with a legally obtained DMG/CGB boot ROM when the test requires startup execution; GBA legacy mode rejects this option because it uses the AGB BIOS/internal CGB system-ROM startup sequence. It does not download or redistribute test ROMs; provide a legally obtained test set. This runner complements, rather than replaces, the Mooneye register-signature runner.
 
 ## Current limitations
 
