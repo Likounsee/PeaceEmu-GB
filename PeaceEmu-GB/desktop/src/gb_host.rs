@@ -1,10 +1,10 @@
 use ghostengine::prelude::{Color, DesktopHost, Framebuffer, HostEvent, HostRunControl};
 use peaceemu_gb_core::{
-    Cartridge as GbCartridge, GameBoy, JoypadButton, ModelSelection, DOTS_PER_FRAME, GBA_SCREEN_WIDTH,
+    Cartridge as GbCartridge, GameBoy, GbaLegacyHandoffMetadata, JoypadButton, ModelSelection, DOTS_PER_FRAME, GBA_SCREEN_WIDTH,
     GBA_SCREEN_HEIGHT, GBA_LEGACY_VIEWPORT_X, GBA_LEGACY_VIEWPORT_Y,
 };
 use rustboyadvance_core::prelude::{
-    GameBoyAdvance, GamepakBuilder, LegacyModeSwitchRequest, NullAudio, GBA_BIOS_SIZE,
+    GameBoyAdvance, GamepakBuilder, NullAudio, GBA_BIOS_SIZE,
 };
 use sdl2::audio::{AudioQueue, AudioSpecDesired};
 use std::collections::HashSet;
