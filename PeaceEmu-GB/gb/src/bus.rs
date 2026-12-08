@@ -381,16 +381,39 @@ impl MemoryBus {
         }
     }
 
+    /// CGB has independent cartridge and WRAM buses. During OAM DMA the CPU
+    /// may use the opposite bus; DMG and unclassified source pages remain
+    /// restricted to HRAM until the transfer releases the bus.
+    #[inline]
+    fn oam_dma_cpu_accessible(&self,address:u16)->bool {
+        if self.oam_dma_dots_remaining()==0 || (0xFF80..=0xFFFE).contains(&address) {
+            return true;
+        }
+        if !self.mode.has_cgb_hardware() {
+            return false;
+        }
+        match self.io[0x46] {
+            0x00..=0x7F | 0xA0..=0xBF => {
+                matches!(Self::region(address),MemoryRegion::WorkRam|MemoryRegion::EchoRam)
+            }
+            0xC0..=0xDF => {
+                matches!(Self::region(address),MemoryRegion::CartridgeRom|MemoryRegion::CartridgeRam)
+            }
+            _ => false,
+        }
+    }
+
+    /// CPU-visible read path, including model-specific OAM DMA bus ownership.
     #[inline] pub(crate) fn cpu_read(&self,address:u16)->u8 {
-        if self.oam_dma_dots_remaining()!=0 && !(0xFF80..=0xFFFE).contains(&address) { return 0xFF; }
+        if !self.oam_dma_cpu_accessible(address) { return 0xFF; }
         if self.io[0x40]&0x80!=0 && ((0x8000..=0x9FFF).contains(&address)&&self.ppu_mode==3 || (0xFE00..=0xFE9F).contains(&address)&&(self.ppu_mode==2||self.ppu_mode==3)) { return 0xFF; }
         if self.cgb_registers_accessible() && self.ppu_mode==3 && matches!(address,0xFF69|0xFF6B) { return 0xFF; }
         self.read(address)
     }
-    /// CPU-visible write path, including OAM DMA bus ownership.
+    /// CPU-visible write path, including model-specific OAM DMA bus ownership.
     #[inline] pub(crate) fn cpu_write(&mut self,address:u16,value:u8) {
-        if self.oam_dma_dots_remaining()!=0 && !(0xFF80..=0xFFFE).contains(&address) && address!=0xFF46 { return; }
-        if self.io[0x40]&0x80!=0 && ((0x8000..=0x9FFF).contains(&address)&&self.ppu_mode==3 || (0xFE00..=0xFE9F).contains(&address)&&(self.ppu_mode==2||self.ppu_mode==3)) { return; }
+        if address!=0xFF46 && !self.oam_dma_cpu_accessible(address) { return; }
+        if self.io[0x40]&0x80!=0 && ((0x8000..=0x9FFF).contains(&address)&&self.ppu_mode==3 || (0xFE00..=0x9FFF).contains(&address)&&(self.ppu_mode==2||self.ppu_mode==3)) { return; }
         if self.cgb_registers_accessible() && self.ppu_mode==3 && matches!(address,0xFF69|0xFF6B) { return; }
         self.write(address,value);
     }
@@ -774,6 +797,43 @@ mod tests {
         assert_eq!(bus.dma_cycles_remaining(),0);
         assert_eq!(bus.cpu_read(0xC000),0x5A);
     }
+    #[test]
+    fn cgb_oam_dma_from_wram_leaves_the_cartridge_bus_accessible() {
+        let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cart());
+        bus.write(0xC000,0x5A);
+        bus.write(0xFF46,0xC0);
+        assert_eq!(bus.cpu_read(0x0000),bus.read(0x0000));
+        assert_eq!(bus.cpu_read(0xA000),bus.read(0xA000));
+        assert_eq!(bus.cpu_read(0xC000),0xFF);
+        bus.cpu_write(0xC000,0xA5);
+        assert_eq!(bus.read(0xC000),0x5A);
+        assert_eq!(bus.cpu_read(0xFF80),0);
+    }
+
+    #[test]
+    fn cgb_oam_dma_from_cartridge_leaves_wram_and_echo_accessible() {
+        let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cart());
+        bus.write(0xC000,0x5A);
+        bus.write(0xFF46,0x00);
+        assert_eq!(bus.cpu_read(0x0000),0xFF);
+        assert_eq!(bus.cpu_read(0xC000),0x5A);
+        bus.cpu_write(0xC000,0xA5);
+        assert_eq!(bus.read(0xC000),0xA5);
+        assert_eq!(bus.cpu_read(0xE000),0xA5);
+        bus.cpu_write(0xE001,0x3C);
+        assert_eq!(bus.read(0xC001),0x3C);
+    }
+
+    #[test]
+    fn dmg_oam_dma_keeps_the_full_non_hram_bus_lock() {
+        let mut bus=MemoryBus::new(HardwareMode::Dmg,test_cart());
+        bus.write(0xC000,0x5A);
+        bus.write(0xFF46,0xC0);
+        assert_eq!(bus.cpu_read(0x0000),0xFF);
+        assert_eq!(bus.cpu_read(0xC000),0xFF);
+        assert_eq!(bus.cpu_read(0xFF80),0);
+    }
+
     #[test] fn oam_dma_defers_interrupt_service_until_external_bus_is_released() {
         use crate::Sm83;
         let mut bus=MemoryBus::new(HardwareMode::Dmg,test_cart());
