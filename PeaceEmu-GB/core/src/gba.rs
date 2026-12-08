@@ -1538,6 +1538,14 @@ mod dma_execution_tests {
     }
 
     #[test]
+    fn dispcnt_legacy_switch_bit_is_ignored_before_arm_pipeline_start() {
+        let mut gba = test_gba();
+        gba.sysbus.store_16(0x0400_0000, 1 << 3, MemoryAccess::NonSeq);
+        assert!(!gba.io_devs.gpu.dispcnt.cgb_mode);
+        assert!(!gba.is_legacy_mode_switch_pending());
+    }
+
+    #[test]
     fn dispcnt_legacy_switch_bit_is_ignored_outside_the_bios() {
         let mut gba = test_gba();
         gba.cpu.pc = 0x0800_0000;
