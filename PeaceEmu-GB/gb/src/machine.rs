@@ -62,12 +62,45 @@ impl GameBoy {
         boot_rom:Vec<u8>,
     )->Result<Self,CartridgeError> {
         let mut machine=Self::from_cartridge(cartridge,selection)?;
-        machine.bus.set_boot_rom(boot_rom)?;
-        machine.ppu.reset_for_boot();
-        machine.cpu=Sm83::with_boot_rom();
+        machine.start_boot_rom(boot_rom)?;
         Ok(machine)
     }
+    /// Attach the physical GBA RAM allocations after the AGB BIOS has stopped.
+    /// The GB memory decoder then aliases CGB WRAM/VRAM directly onto these boxes.
+    pub fn from_cartridge_with_gba_legacy_ram(
+        cartridge:Cartridge,
+        selection:ModelSelection,
+        ewram:Box<[u8]>,
+        iwram:Box<[u8]>,
+    )->Result<Self,CartridgeError> {
+        Self::from_cartridge_inner(cartridge,selection,Some((ewram,iwram)))
+    }
+    /// Same as the legacy RAM constructor, but starts a caller-supplied CGB boot image.
+    pub fn from_cartridge_with_gba_legacy_ram_and_boot_rom(
+        cartridge:Cartridge,
+        selection:ModelSelection,
+        ewram:Box<[u8]>,
+        iwram:Box<[u8]>,
+        boot_rom:Vec<u8>,
+    )->Result<Self,CartridgeError> {
+        let mut machine=Self::from_cartridge_with_gba_legacy_ram(cartridge,selection,ewram,iwram)?;
+        machine.start_boot_rom(boot_rom)?;
+        Ok(machine)
+    }
+    fn start_boot_rom(&mut self,boot_rom:Vec<u8>)->Result<(),CartridgeError>{
+        self.bus.set_boot_rom(boot_rom)?;
+        self.ppu.reset_for_boot();
+        self.cpu=Sm83::with_boot_rom();
+        Ok(())
+    }
     pub fn from_cartridge(cartridge:Cartridge,selection:ModelSelection)->Result<Self,CartridgeError> {
+        Self::from_cartridge_inner(cartridge,selection,None)
+    }
+    fn from_cartridge_inner(
+        cartridge:Cartridge,
+        selection:ModelSelection,
+        legacy_ram:Option<(Box<[u8]>,Box<[u8]>)>,
+    )->Result<Self,CartridgeError>{
         if selection==ModelSelection::Dmg && cartridge.header.cgb_flag==0xC0 {
             return Err(CartridgeError::CgbHardwareRequired);
         }
@@ -75,7 +108,10 @@ impl GameBoy {
             return Err(CartridgeError::CgbCompatibilityUnsupported);
         }
         let mode=selection.resolve(cartridge.header.cgb_flag);
-        let mut bus=MemoryBus::new(mode,cartridge);
+        let mut bus=match legacy_ram {
+            Some((ewram,iwram))=>MemoryBus::new_with_gba_legacy_ram(mode,cartridge,ewram,iwram)?,
+            None=>MemoryBus::new(mode,cartridge),
+        };
         let ppu=Ppu::post_boot(mode,&mut bus);
         Ok(Self { mode,cpu:Sm83::new_for_mode(mode),bus,ppu })
     }
