@@ -887,7 +887,7 @@ impl SysBus {
     /// the protected GBA BIOS address range. DISPCNT.3 is only writable there.
     #[inline]
     pub(crate) fn cpu_is_executing_bios(&self) -> bool {
-        self.arm_core.get_next_pc() < 0x4000
+        self.arm_core.pc >= 8 && self.arm_core.get_next_pc() < 0x4000
     }
 
     pub fn on_waitcnt_written(&mut self, waitcnt: WaitControl) {
