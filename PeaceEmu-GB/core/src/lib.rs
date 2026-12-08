@@ -40,7 +40,7 @@ pub mod iodev;
 pub use interrupt::Interrupt;
 pub use interrupt::SharedInterruptFlags;
 pub mod gba;
-pub use gba::{GameBoyAdvance, LegacyModeSwitchRequest};
+pub use gba::{GameBoyAdvance, LegacyModeSwitchHandoff, LegacyModeSwitchRequest};
 pub mod dma;
 pub mod gdb_support;
 pub mod keypad;
@@ -122,7 +122,7 @@ pub mod prelude {
     pub use super::sound::interface::{
         AudioInterface, DynAudioInterface, NullAudio, SimpleAudioInterface,
     };
-    pub use super::{GBAError, GBAResult, GBA_BIOS_SIZE, GameBoyAdvance, LegacyModeSwitchRequest};
+    pub use super::{GBAError, GBAResult, GBA_BIOS_SIZE, GameBoyAdvance, LegacyModeSwitchHandoff, LegacyModeSwitchRequest};
     pub use super::iodev::{GBA_CPU_CLOCK_HZ, UartBitClock, UartFrame, UartFrameError};
     pub use arm7tdmi;
     pub use arm7tdmi::memory::{Addr, BusIO, MemoryAccess, MemoryAccessWidth, MemoryInterface};
