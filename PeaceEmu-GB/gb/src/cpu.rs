@@ -335,6 +335,16 @@ impl Sm83 {
             }
 
             match opcode {
+                0x18 => {
+                    state.phase = CpuMicroPhase::RelativeOffset { condition: None };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                0x20 | 0x28 | 0x30 | 0x38 => {
+                    state.phase = CpuMicroPhase::RelativeOffset { condition: Some((opcode >> 3) & 3) };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
                 0xEA | 0xFA => {
                     state.phase = CpuMicroPhase::AbsoluteAddressLow { is_read: opcode == 0xFA };
                     bus.tick(4);
@@ -536,6 +546,55 @@ impl Sm83 {
                 CpuMicroPhase::RstPushLow { target, return_address } => {
                     self.sp = self.sp.wrapping_sub(1);
                     bus.write8(self.sp, return_address as u8);
+                    self.pc = target;
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::AbsoluteAddressLow { is_read } => {
+                    let low = self.fetch8(bus);
+                    state.phase = CpuMicroPhase::AbsoluteAddressHigh { low, is_read };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::AbsoluteAddressHigh { low, is_read } => {
+                    let high = self.fetch8(bus);
+                    let address = u16::from_le_bytes([low, high]);
+                    state.phase = if is_read {
+                        CpuMicroPhase::AbsoluteReadA { address }
+                    } else {
+                        CpuMicroPhase::AbsoluteWriteA { address, value: self.a }
+                    };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::AbsoluteReadA { address } => {
+                    self.a = bus.read8(address);
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::AbsoluteWriteA { address, value } => {
+                    bus.write8(address, value);
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::RelativeOffset { condition } => {
+                    let offset = self.fetch8(bus) as i8;
+                    if condition.is_some_and(|code| !self.condition(code)) {
+                        self.retire_micro_instruction();
+                        bus.tick(4);
+                        Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                    } else {
+                        state.phase = CpuMicroPhase::RelativeJumpInternal {
+                            target: self.pc.wrapping_add_signed(i16::from(offset)),
+                        };
+                        bus.tick(4);
+                        Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                    }
+                }
+                CpuMicroPhase::RelativeJumpInternal { target } => {
                     self.pc = target;
                     self.retire_micro_instruction();
                     bus.tick(4);
