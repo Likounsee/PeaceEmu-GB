@@ -6,6 +6,7 @@ use bincode;
 use serde::{Deserialize, Serialize};
 
 use crate::gdb_support::{DebuggerRequestHandler, gdb_thread::start_gdb_server_thread};
+use crate::{GBAError, GBAResult};
 
 use super::cartridge::Cartridge;
 use super::dma::DmaController;
@@ -636,7 +637,33 @@ fn check_real_bios(bios: &[u8]) -> bool {
 }
 
 impl GameBoyAdvance {
+    /// Construct a GBA instance after validating the external BIOS image size.
+    /// The copyrighted BIOS is intentionally not bundled; callers supply their own.
+    pub fn try_new(
+        bios_rom: Box<[u8]>,
+        gamepak: Cartridge,
+        audio_interface: DynAudioInterface,
+    ) -> GBAResult<GameBoyAdvance> {
+        if bios_rom.len() != crate::GBA_BIOS_SIZE {
+            return Err(GBAError::InvalidBiosSize {
+                actual: bios_rom.len(),
+                expected: crate::GBA_BIOS_SIZE,
+            });
+        }
+        Ok(Self::new_unchecked_bios(bios_rom, gamepak, audio_interface))
+    }
+
+    /// Legacy infallible constructor. New integrations should prefer try_new.
     pub fn new(
+        bios_rom: Box<[u8]>,
+        gamepak: Cartridge,
+        audio_interface: DynAudioInterface,
+    ) -> GameBoyAdvance {
+        Self::try_new(bios_rom, gamepak, audio_interface)
+            .expect("Game Boy Advance BIOS must be exactly 16 KiB")
+    }
+
+    fn new_unchecked_bios(
         bios_rom: Box<[u8]>,
         gamepak: Cartridge,
         audio_interface: DynAudioInterface,
@@ -1464,19 +1491,54 @@ mod dma_execution_tests {
         ))
     }
 
-    fn test_gba() -> GameBoyAdvance {
+    fn test_cartridge() -> Cartridge {
         let mut rom = vec![0; 0x200];
         rom[0xa0..0xac].copy_from_slice(b"DMA TEST    ");
         rom[0xac..0xb0].copy_from_slice(b"DMAT");
         rom[0xb0..0xb2].copy_from_slice(b"01");
         rom[0xb2] = 0x96;
-        let cartridge = GamepakBuilder::new()
+        GamepakBuilder::new()
             .buffer(&rom)
             .without_backup_to_file()
             .build()
-            .expect("minimal test ROM should load");
+            .expect("minimal test ROM should load")
+    }
 
-        GameBoyAdvance::new(vec![0; 0x4000].into_boxed_slice(), cartridge, NullAudio::new())
+    fn test_gba() -> GameBoyAdvance {
+        GameBoyAdvance::new(
+            vec![0; crate::GBA_BIOS_SIZE].into_boxed_slice(),
+            test_cartridge(),
+            NullAudio::new(),
+        )
+    }
+
+    #[test]
+    fn fallible_constructor_rejects_truncated_and_oversized_bios_images() {
+        for actual in [0, crate::GBA_BIOS_SIZE - 1, crate::GBA_BIOS_SIZE + 1] {
+            let error = GameBoyAdvance::try_new(
+                vec![0; actual].into_boxed_slice(),
+                test_cartridge(),
+                NullAudio::new(),
+            )
+            .err()
+            .expect("invalid BIOS size must be rejected before bus construction");
+            assert!(matches!(
+                error,
+                GBAError::InvalidBiosSize { actual: size, expected }
+                    if size == actual && expected == crate::GBA_BIOS_SIZE
+            ));
+        }
+    }
+
+    #[test]
+    fn fallible_constructor_accepts_exactly_sized_external_bios() {
+        let gba = GameBoyAdvance::try_new(
+            vec![0; crate::GBA_BIOS_SIZE].into_boxed_slice(),
+            test_cartridge(),
+            NullAudio::new(),
+        )
+        .expect("16 KiB BIOS should initialize the ARM7TDMI machine");
+        assert_eq!(gba.cpu.pc, 0);
     }
 
     #[test]

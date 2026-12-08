@@ -56,6 +56,7 @@ pub mod debugger;
 #[derive(Debug)]
 pub enum GBAError {
     IO(::std::io::Error),
+    InvalidBiosSize { actual: usize, expected: usize },
     CartridgeLoadError(String),
     #[cfg(feature = "debugger")]
     DebuggerError(debugger::DebuggerError),
@@ -64,7 +65,12 @@ pub enum GBAError {
 
 impl fmt::Display for GBAError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "error: {:?}", self)
+        match self {
+            GBAError::InvalidBiosSize { actual, expected } => {
+                write!(f, "invalid GBA BIOS size: expected {expected} bytes, got {actual}")
+            }
+            other => write!(f, "error: {:?}", other),
+        }
     }
 }
 
@@ -73,6 +79,9 @@ impl Error for GBAError {
         "emulator error"
     }
 }
+
+/// Size of the official Game Boy Advance BIOS image (16 KiB).
+pub const GBA_BIOS_SIZE: usize = 0x4000;
 
 pub type GBAResult<T> = Result<T, GBAError>;
 
