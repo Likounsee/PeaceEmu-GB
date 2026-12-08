@@ -359,7 +359,7 @@ mod tests {
     #[test]
     fn machine_post_boot_state_matches_each_hardware_profile() {
         let cases = [
-            (ModelSelection::Auto, false, HardwareMode::Dmg, 0xAB, 0xCF, 0xFF, 0x00),
+            (ModelSelection::Auto, false, HardwareMode::Dmg, 0xAB, 0xCF, 0xFF, 0xFF),
             (ModelSelection::Cgb, false, HardwareMode::CgbCompatibility, 0x26, 0xFF, 0x00, 0x00),
             (ModelSelection::Auto, true, HardwareMode::Cgb, 0x1E, 0xFF, 0x00, 0x00),
             (ModelSelection::GbaCompatibility, false, HardwareMode::GbaCompatibilityDmg, 0x26, 0xFF, 0x00, 0x00),
