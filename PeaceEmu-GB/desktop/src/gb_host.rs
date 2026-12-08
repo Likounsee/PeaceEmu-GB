@@ -454,7 +454,7 @@ mod tests {
             0xE59F_0024u32, // LDR r0, [pc, #36] -> WAITCNT (0x04000204)
             0xE1D0_10B0,    // LDRH r1, [r0]
             0xE311_0C80,    // TST r1, #0x8000
-            0x0AFF_FFFE,    // BEQ . (do not hand off without cartridge detect)
+            0x0AFF_FFFB,    // BEQ back to WAITCNT read while cartridge detect is low
             0xE59F_0018,    // LDR r0, [pc, #24] -> DISPCNT (0x04000000)
             0xE3A0_1008,    // MOV r1, #8
             0xE1C0_10B0,    // STRH r1, [r0]
