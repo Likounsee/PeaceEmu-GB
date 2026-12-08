@@ -544,6 +544,18 @@ mod tests {
     }
 
     #[test]
+    fn dispcnt_cgb_mode_request_bit_round_trips() {
+        let mut dispcnt = DisplayControl::default();
+        dispcnt.write(1 << 3);
+        assert!(dispcnt.cgb_mode);
+        assert_eq!(dispcnt.read() & (1 << 3), 1 << 3);
+
+        dispcnt.write(0);
+        assert!(!dispcnt.cgb_mode);
+        assert_eq!(dispcnt.read() & (1 << 3), 0);
+    }
+
+    #[test]
     fn reserved_display_modes_do_not_panic_or_leave_stale_scanlines() {
         let mut sched = Scheduler::new();
         let mut gpu = Gpu::new(&mut sched, Rc::new(Cell::new(Default::default())));
