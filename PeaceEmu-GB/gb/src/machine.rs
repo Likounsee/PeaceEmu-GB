@@ -730,6 +730,30 @@ mod tests {
         bytes
     }
     #[test]
+    fn public_step_runs_multi_cycle_instructions_through_the_micro_op_scheduler() {
+        let mut bytes = rom(false);
+        bytes[0x0100..0x0102].copy_from_slice(&[0x36, 0x42]); // LD (HL),$42
+        let mut game = GameBoy::from_rom(bytes, ModelSelection::Auto).unwrap();
+        game.cpu_mut().set_hl(0xC000);
+
+        let outcome = game.step().unwrap();
+
+        assert_eq!(outcome.machine_cycles, 3);
+        assert_eq!(outcome.clock.cpu_t_cycles, 12);
+        assert_eq!(outcome.clock.cgb_dots, 12);
+        assert_eq!(game.bus().read(0xC000), 0x42);
+        assert_eq!(outcome.timeline.steps, 3, "the scheduler advances after each machine cycle");
+        assert_eq!(
+            outcome.bus.iter().collect::<Vec<_>>(),
+            vec![
+                CpuBusOperation::Read { address: 0x0100, value: 0x36 },
+                CpuBusOperation::Read { address: 0x0101, value: 0x42 },
+                CpuBusOperation::Write { address: 0xC000, value: 0x42 },
+            ],
+        );
+    }
+
+    #[test]
     fn step_outcome_reports_cgb_and_agb_clock_domains_across_speed_switch() {
         let mut bytes=rom(true);
         bytes[0x100..0x104].copy_from_slice(&[0x10,0x00,0x00,0x00]); // STOP speed switch, NOP
