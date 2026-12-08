@@ -508,6 +508,43 @@ mod tests {
     }
 
     #[test]
+    fn gba_bios_cannot_request_legacy_handoff_without_cartridge_detect() {
+        let bios = synthetic_bios_that_checks_gb_cartridge_detect();
+        let gba_gamepak = build_gba_bootstrap_cartridge().unwrap();
+        let mut gba = GameBoyAdvance::try_new(
+            bios.into_boxed_slice(),
+            gba_gamepak,
+            NullAudio::new(),
+        )
+        .expect("synthetic BIOS should initialize");
+        // Deliberately leave the physical cartridge-detect line low.
+        gba.frame();
+        assert!(!gba.is_legacy_mode_switch_pending());
+    }
+
+    #[test]
+    fn gba_bios_handoff_selects_the_cgb_legacy_register_profile() {
+        let mut rom = test_rom();
+        rom[0x143] = 0xC0; // CGB-only cartridge.
+        let cartridge = GbCartridge::from_bytes(rom).expect("CGB-only cartridge should parse");
+        let game = boot_gb_cartridge_through_gba_bios(
+            cartridge,
+            &synthetic_bios_that_checks_gb_cartridge_detect(),
+        )
+        .expect("GBA BIOS should hand off to CGB legacy mode");
+
+        assert!(game.is_gba_compatibility());
+        assert!(game.mode().color_features_enabled());
+        assert_eq!(game.cpu().af(), 0x1100);
+        assert_eq!(game.cpu().bc(), 0x0100);
+        assert_eq!(game.cpu().de(), 0x0056);
+        assert_eq!(game.cpu().hl(), 0x000D);
+        assert_eq!(game.cpu().sp, 0xFFFE);
+        assert_eq!(game.cpu().pc, 0x0100);
+        assert_eq!(game.bus().read(0xFF4F), 0xFE);
+    }
+
+    #[test]
     fn selected_machine_uses_the_gba_bios_only_when_supplied() {
         let mut rom=vec![0;0x8000];
         rom[0x100..0x104].copy_from_slice(&[0x00,0xC3,0x00,0x01]);
