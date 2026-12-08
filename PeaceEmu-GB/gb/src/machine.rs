@@ -457,15 +457,17 @@ mod tests {
         gb.bus_mut().write(0xFF05,0xFF);
         gb.bus_mut().write(0xFF07,0x05); // timer enabled, divider bit 3
 
-        let overflow=gb.step().unwrap();
-        assert_eq!(overflow.interrupts.raised&0x04,0);
+        for _ in 0..4 {
+            let overflow=gb.step().unwrap();
+            assert_eq!(overflow.interrupts.raised&0x04,0);
+        }
         let reload=gb.step().unwrap();
         assert_ne!(reload.interrupts.raised&0x04,0);
         assert_ne!(reload.interrupts.requested&0x04,0);
         assert_ne!(reload.interrupts.enabled&0x04,0);
         assert_ne!(reload.interrupts.pending&0x04,0);
-        assert_eq!(reload.clock.cpu_t_cycles,16);
-        assert_eq!(reload.clock.cgb_dots,16);
+        assert_eq!(reload.clock.cpu_t_cycles,4);
+        assert_eq!(reload.clock.cgb_dots,4);
         assert_eq!(reload.clock.agb_master_cycles_elapsed,None);
         assert_eq!(reload.clock.agb_master_cycles,None);
     }
