@@ -225,8 +225,8 @@ impl Sm83 {
             if opcode == 0x00
                 || (opcode >= 0x40 && opcode <= 0x7F && opcode != 0x76 && ((opcode >> 3) & 7) != 6 && (opcode & 7) != 6)
                 || ((0x80..=0xBF).contains(&opcode) && opcode & 7 != 6)
-                || (opcode & 0xC7 == 0x04 && opcode & 7 != 6)
-                || (opcode & 0xC7 == 0x05 && opcode & 7 != 6)
+                || (opcode & 0xC7 == 0x04 && (opcode >> 3) & 7 != 6)
+                || (opcode & 0xC7 == 0x05 && (opcode >> 3) & 7 != 6)
                 || matches!(opcode, 0x07 | 0x0F | 0x17 | 0x1F | 0x27 | 0x2F | 0x37 | 0x3F)
             {
                 let cycles = self.exec(bus, opcode, instruction_pc)?;
