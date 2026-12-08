@@ -1656,7 +1656,6 @@ mod dma_execution_tests {
         assert!(!gba.is_legacy_mode_switch_pending());
 
         gba.set_game_boy_cartridge_detected(true);
-        gba.set_game_boy_cartridge_detected(true);
         gba.cpu.pc = 0x100;
         gba.sysbus.store_16(0x0400_0000, 1 << 3, MemoryAccess::NonSeq);
         gba.sysbus.store_8(0x0400_0301, 0x80, MemoryAccess::NonSeq);
