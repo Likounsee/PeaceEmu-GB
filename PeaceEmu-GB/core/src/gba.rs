@@ -1079,7 +1079,8 @@ impl GameBoyAdvance {
     /// This is a handoff signal for the host integration; it does not itself
     /// switch the cartridge, memory map, PPU, or CPU implementation.
     pub fn is_legacy_mode_switch_pending(&self) -> bool {
-        self.io_devs.gpu.dispcnt.cgb_mode
+        self.io_devs.gb_cart_detected
+            && self.io_devs.gpu.dispcnt.cgb_mode
             && matches!(self.io_devs.haltcnt, HaltState::Stop(_))
             && self.cpu.pc >= 8
             && self.cpu.get_next_pc() < 0x4000
@@ -1577,6 +1578,7 @@ mod dma_execution_tests {
     #[test]
     fn legacy_mode_switch_requires_bios_request_and_halt() {
         let mut gba = test_gba();
+        gba.set_game_boy_cartridge_detected(true);
         gba.cpu.pc = 0x100;
         assert!(!gba.is_legacy_mode_switch_pending());
 

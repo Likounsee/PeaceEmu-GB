@@ -44,12 +44,23 @@ impl GameBoy {
         let cartridge=Cartridge::from_bytes(rom)?;
         Self::from_cartridge(cartridge,selection)
     }
-    /// Construct a machine with a user-supplied DMG/CGB boot ROM.
+    /// Construct a machine with a user-supplied boot ROM.
+    ///
+    /// DMG mode requires a 256-byte boot image. CGB hardware modes, including
+    /// GBA legacy compatibility, require the 2304-byte CGB boot image. In GBA
+    /// compatibility mode this executes a supplied CGB-compatible image; it
+    /// is not a dump or a cycle-accurate substitute for the GBA's internal BIOS.
     pub fn from_rom_with_boot_rom(rom:Vec<u8>,selection:ModelSelection,boot_rom:Vec<u8>)->Result<Self,CartridgeError> {
         let cartridge=Cartridge::from_bytes(rom)?;
-        if selection == ModelSelection::GbaCompatibility {
-            return Err(CartridgeError::GbaCompatibilityBootRomUnsupported);
-        }
+        Self::from_cartridge_with_boot_rom(cartridge,selection,boot_rom)
+    }
+    /// Attach an already-parsed cartridge and start its supplied boot ROM.
+    /// This preserves the parsed mapper and battery-RAM state across host handoff.
+    pub fn from_cartridge_with_boot_rom(
+        cartridge:Cartridge,
+        selection:ModelSelection,
+        boot_rom:Vec<u8>,
+    )->Result<Self,CartridgeError> {
         let mut machine=Self::from_cartridge(cartridge,selection)?;
         machine.bus.set_boot_rom(boot_rom)?;
         machine.ppu.reset_for_boot();
@@ -328,13 +339,84 @@ mod tests {
     }
 
     #[test]
-    fn gba_compatibility_mode_rejects_a_game_boy_boot_rom() {
+    fn gba_compatibility_mode_accepts_cgb_sized_boot_rom_for_dmg_cartridge() {
+        let mut boot = vec![0; 0x900];
+        boot[0] = 0x3E; // LD A, d8
+        boot[1] = 0x42;
+        boot[0x200] = 0x22;
+
+        let mut machine = GameBoy::from_rom_with_boot_rom(
+            rom(false),
+            ModelSelection::GbaCompatibility,
+            boot,
+        ).unwrap();
+
+        assert_eq!(machine.mode(), HardwareMode::GbaCompatibilityDmg);
+        assert_eq!(machine.cpu().pc, 0);
+        assert_eq!(machine.bus().read(0), 0x3E);
+        assert_eq!(machine.bus().read(0x200), 0x22);
+        machine.step().unwrap();
+        assert_eq!(machine.cpu().a, 0x42);
+    }
+
+    #[test]
+    fn gba_compatibility_mode_accepts_cgb_boot_rom_for_cgb_cartridge() {
+        let mut boot = vec![0; 0x900];
+        boot[0] = 0x3E;
+        boot[1] = 0x5A;
+
+        let mut machine = GameBoy::from_rom_with_boot_rom(
+            rom(true),
+            ModelSelection::GbaCompatibility,
+            boot,
+        ).unwrap();
+
+        assert_eq!(machine.mode(), HardwareMode::GbaCompatibilityCgb);
+        assert_eq!(machine.cpu().pc, 0);
+        machine.step().unwrap();
+        assert_eq!(machine.cpu().a, 0x5A);
+        assert!(machine.mode().color_features_enabled());
+    }
+
+    #[test]
+    fn gba_compatibility_boot_rom_save_state_preserves_the_mapped_firmware() {
+        let mut boot = vec![0; 0x900];
+        boot[0] = 0x3E;
+        boot[1] = 0x37;
+        boot[0x200] = 0x22;
+
+        let source = GameBoy::from_rom_with_boot_rom(
+            rom(true),
+            ModelSelection::GbaCompatibility,
+            boot,
+        ).unwrap();
+        let state = source.save_state().unwrap();
+
+        let mut restored = GameBoy::from_rom_with_boot_rom(
+            rom(true),
+            ModelSelection::GbaCompatibility,
+            vec![0xFF; 0x900],
+        ).unwrap();
+        restored.load_state(&state).unwrap();
+
+        assert_eq!(restored.mode(), HardwareMode::GbaCompatibilityCgb);
+        assert_eq!(restored.cpu().pc, 0);
+        assert_eq!(restored.bus().read(0), 0x3E);
+        assert_eq!(restored.bus().read(1), 0x37);
+        assert_eq!(restored.bus().read(0x200), 0x22);
+    }
+
+    #[test]
+    fn gba_compatibility_boot_rom_requires_cgb_image_size() {
         let error = GameBoy::from_rom_with_boot_rom(
             rom(false),
             ModelSelection::GbaCompatibility,
             vec![0; 0x100],
         ).unwrap_err();
-        assert_eq!(error, CartridgeError::GbaCompatibilityBootRomUnsupported);
+        assert_eq!(error, CartridgeError::InvalidBootRomSize {
+            expected: 0x900,
+            actual: 0x100,
+        });
     }
 
     #[test]
