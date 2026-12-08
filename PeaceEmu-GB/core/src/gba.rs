@@ -29,6 +29,25 @@ pub const CONFIG: bincode::config::Configuration<
     bincode::config::Fixint,
 > = bincode::config::legacy();
 
+/// Immutable evidence that the AGB BIOS has requested the CGB compatibility handoff.
+///
+/// This is deliberately a request snapshot, not a claim that the physical bus,
+/// LCD, or CPU ownership has already changed. The host must still perform the
+/// platform-specific transition after receiving it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LegacyModeSwitchRequest {
+    /// ARM7TDMI pipeline PC when the request was observed.
+    pub arm7_pc: u32,
+    /// ARM7TDMI next instruction address, which must still be in the BIOS.
+    pub arm7_next_pc: u32,
+    /// Physical GB/CGB cartridge-detect input sampled by the BIOS.
+    pub cartridge_detected: bool,
+    /// DISPCNT bit 3, the AGB compatibility-mode request.
+    pub cgb_mode_requested: bool,
+    /// KEYINPUT sample latched by HALTCNT when STOP was entered.
+    pub stop_keyinput: u16,
+}
+
 pub struct GameBoyAdvance {
     pub cpu: Box<Arm7tdmiCore<SysBus>>,
     pub(crate) sysbus: Shared<SysBus>,
@@ -1071,19 +1090,33 @@ impl GameBoyAdvance {
         self.io_devs.gb_cart_detected
     }
 
-    /// Report the hardware request to hand control from the ARM7TDMI to the
-    /// integrated SM83 compatibility CPU. The request is valid only when
-    /// DISPCNT bit 3 was prepared while execution is still in the GBA BIOS,
-    /// and HALTCNT has subsequently stopped the ARM core.
-    ///
-    /// This is a handoff signal for the host integration; it does not itself
-    /// switch the cartridge, memory map, PPU, or CPU implementation.
+    /// Return a typed snapshot when the AGB BIOS has completed its legacy-mode
+    /// request. This does not itself switch the cartridge bus, memory map, PPU,
+    /// or CPU implementation; it is the validated boundary for the host bridge.
+    pub fn legacy_mode_switch_request(&self) -> Option<LegacyModeSwitchRequest> {
+        let stop_keyinput = match self.io_devs.haltcnt {
+            HaltState::Stop(sample) => sample,
+            HaltState::Running | HaltState::Halt => return None,
+        };
+        let cartridge_detected = self.io_devs.gb_cart_detected;
+        let cgb_mode_requested = self.io_devs.gpu.dispcnt.cgb_mode;
+        let arm7_pc = self.cpu.pc;
+        let arm7_next_pc = self.cpu.get_next_pc();
+
+        (cartridge_detected && cgb_mode_requested && arm7_pc >= 8 && arm7_next_pc < 0x4000)
+            .then_some(LegacyModeSwitchRequest {
+                arm7_pc,
+                arm7_next_pc,
+                cartridge_detected,
+                cgb_mode_requested,
+                stop_keyinput,
+            })
+    }
+
+    /// Compatibility predicate for callers that only need to poll the request.
+    #[inline]
     pub fn is_legacy_mode_switch_pending(&self) -> bool {
-        self.io_devs.gb_cart_detected
-            && self.io_devs.gpu.dispcnt.cgb_mode
-            && matches!(self.io_devs.haltcnt, HaltState::Stop(_))
-            && self.cpu.pc >= 8
-            && self.cpu.get_next_pc() < 0x4000
+        self.legacy_mode_switch_request().is_some()
     }
 
     pub fn get_game_title(&self) -> String {
@@ -1586,7 +1619,15 @@ mod dma_execution_tests {
         assert!(!gba.is_legacy_mode_switch_pending(), "DISPCNT alone only prepares the handoff");
 
         gba.sysbus.store_8(0x0400_0301, 0x80, MemoryAccess::NonSeq);
-        assert!(gba.is_legacy_mode_switch_pending(), "HALTCNT applies a prepared BIOS handoff");
+        let request = gba
+            .legacy_mode_switch_request()
+            .expect("HALTCNT applies a prepared BIOS handoff");
+        assert!(gba.is_legacy_mode_switch_pending());
+        assert_eq!(request.arm7_pc, 0x100);
+        assert_eq!(request.arm7_next_pc, 0x104);
+        assert!(request.cartridge_detected);
+        assert!(request.cgb_mode_requested);
+        assert_eq!(request.stop_keyinput, gba.get_key_state().to_owned());
 
         gba.cpu.pc = 0x0800_0000;
         assert!(!gba.is_legacy_mode_switch_pending(), "cartridge code cannot request the BIOS-only switch");

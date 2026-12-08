@@ -4,7 +4,7 @@ use peaceemu_gb_core::{
     GBA_SCREEN_HEIGHT, GBA_LEGACY_VIEWPORT_X, GBA_LEGACY_VIEWPORT_Y,
 };
 use rustboyadvance_core::prelude::{
-    GameBoyAdvance, GamepakBuilder, NullAudio, GBA_BIOS_SIZE,
+    GameBoyAdvance, GamepakBuilder, LegacyModeSwitchRequest, NullAudio, GBA_BIOS_SIZE,
 };
 use sdl2::audio::{AudioQueue, AudioSpecDesired};
 use std::collections::HashSet;
@@ -199,8 +199,14 @@ fn boot_gb_cartridge_through_gba_bios(
     const MAX_BOOT_FRAMES: usize = 120;
     for frame in 0..MAX_BOOT_FRAMES {
         gba.frame();
-        if gba.is_legacy_mode_switch_pending() {
-            eprintln!("GBA BIOS requested legacy mode after {} frame(s)", frame + 1);
+        if let Some(request) = gba.legacy_mode_switch_request() {
+            eprintln!(
+                "GBA BIOS requested legacy mode after {} frame(s) (ARM7 PC={:#010x}, next={:#010x}, STOP KEYINPUT={:#06x})",
+                frame + 1,
+                request.arm7_pc,
+                request.arm7_next_pc,
+                request.stop_keyinput,
+            );
             // Transfer the already-parsed physical GB cartridge, including its
             // mapper/RAM state, to the SM83-owned bus only after the AGB BIOS
             // has relinquished the ARM7TDMI.
