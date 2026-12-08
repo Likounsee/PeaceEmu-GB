@@ -22,7 +22,7 @@ enum RomResult {
     Passed,
     TimedOut {
         pc: u16,
-        registers: [u8; 6],
+        registers: [u8; 7],
         serial_output: Vec<u8>,
     },
 }
@@ -138,7 +138,7 @@ fn run_rom(
     let cpu = game.cpu();
     Ok(RomResult::TimedOut {
         pc: cpu.pc,
-        registers: [cpu.a, cpu.b, cpu.c, cpu.d, cpu.e, cpu.h],
+        registers: [cpu.a, cpu.b, cpu.c, cpu.d, cpu.e, cpu.h, cpu.l],
         serial_output,
     })
 }
@@ -167,9 +167,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(RomResult::TimedOut { pc, registers, serial_output }) => {
                 failed += 1;
                 println!(
-                    "TIMEOUT {} (PC={pc:04X}, A={:02X} B={:02X} C={:02X} D={:02X} E={:02X} H={:02X})",
+                    "TIMEOUT {} (PC={pc:04X}, A={:02X} B={:02X} C={:02X} D={:02X} E={:02X} H={:02X} L={:02X})",
                     path.display(), registers[0], registers[1], registers[2],
-                    registers[3], registers[4], registers[5]
+                    registers[3], registers[4], registers[5], registers[6]
                 );
                 if !serial_output.is_empty() {
                     println!("        serial: {}", String::from_utf8_lossy(&serial_output));
