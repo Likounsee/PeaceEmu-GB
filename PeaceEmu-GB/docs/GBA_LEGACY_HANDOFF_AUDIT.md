@@ -182,3 +182,11 @@ This audit is a source-level architecture review. It does not claim cycle-accura
 - Timeline counters are serialized in save-state format v4. Explicit v1/v2/v3 payload decoders migrate older states with zero cumulative timeline history rather than inventing elapsed time. Existing GBA handoff elapsed-dot provenance remains preserved when migrating v3.
 - Save-state validation checks the scheduler frame count against the PPU frame counter and, for GBA handoff machines, checks that cumulative CGB dots agree with the post-handoff elapsed-dot counter.
 - This is a persistent monotonic timeline and an accounting boundary, not yet a shared priority event queue. Timer/serial/DMA still advance through their existing bus/CPU paths; sub-instruction event ordering remains future work.
+
+
+## Instruction-boundary device scheduler
+
+- The SM83 now runs against a DeferredClockBus: memory reads/writes, interrupt sampling, STOP and DMA stall checks remain connected to the same MemoryBus, while CPU T-cycle requests are accumulated rather than advancing peripherals from inside the CPU call.
+- MachineScheduler::advance_devices is the single dispatch boundary after each CPU step. It advances CPU-clocked timer/serial/DMA first, then PPU (including HBlank DMA triggers), APU, and cartridge/RTC using the same clock deltas.
+- StepOutcome.scheduler exposes a fixed-size, allocation-free phase trace (CpuExecution, CpuClockDevices, Video, Audio, Cartridge). A regression test locks down the order.
+- This is a real centralization of the existing instruction-boundary scheduling contract. It does not make memory accesses cycle-timed: the CPU still performs an instruction atomically, and device events within an instruction are not interleaved at individual T-cycles. A future micro-operation CPU interface is still required for sub-instruction bus timing and a priority event queue.
