@@ -1119,6 +1119,15 @@ impl GameBoyAdvance {
         self.legacy_mode_switch_request().is_some()
     }
 
+    /// Move the physical GBA RAM allocations to the CGB compatibility machine.
+    ///
+    /// This is only available after the BIOS has completed a valid legacy-mode
+    /// request. The stopped ARM core must not be resumed after this operation.
+    pub fn take_legacy_ram(&mut self) -> Option<(Box<[u8]>, Box<[u8]>)> {
+        self.legacy_mode_switch_request()?;
+        Some((self.sysbus.take_ewram(), self.sysbus.take_iwram()))
+    }
+
     pub fn get_game_title(&self) -> String {
         self.sysbus.cartridge.header.game_title.clone()
     }
