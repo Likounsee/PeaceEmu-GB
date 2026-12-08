@@ -473,6 +473,25 @@ mod tests {
     }
 
     #[test]
+    fn step_outcome_reports_interrupt_acknowledgement_edges() {
+        let mut bytes=rom(false);
+        bytes[0x100..0x102].copy_from_slice(&[0xFB,0x00]); // EI; NOP
+        let mut gb=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
+        gb.bus_mut().write(0xFFFF,0x01);
+        gb.request_interrupt(0);
+
+        gb.step().unwrap(); // EI: delayed enable
+        gb.step().unwrap(); // NOP: IME becomes active
+        let service=gb.step().unwrap();
+        assert_eq!(service.machine_cycles,5);
+        assert_ne!(service.interrupts.cleared&0x01,0);
+        assert_eq!(service.interrupts.requested&0x01,0);
+        assert_eq!(service.interrupts.pending&0x01,0);
+        assert_eq!(service.clock.cpu_t_cycles,20);
+        assert_eq!(service.clock.cgb_dots,20);
+    }
+
+    #[test]
     fn step_outcome_exposes_agb_clock_delta_and_absolute_position() {
         let metadata=GbaLegacyHandoffMetadata {
             arm7_pc:0x100,arm7_next_pc:0xF8,cartridge_detected:true,
