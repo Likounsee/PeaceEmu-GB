@@ -1079,7 +1079,8 @@ impl GameBoyAdvance {
     /// This is a handoff signal for the host integration; it does not itself
     /// switch the cartridge, memory map, PPU, or CPU implementation.
     pub fn is_legacy_mode_switch_pending(&self) -> bool {
-        self.io_devs.gpu.dispcnt.cgb_mode
+        self.io_devs.gb_cart_detected
+            && self.io_devs.gpu.dispcnt.cgb_mode
             && matches!(self.io_devs.haltcnt, HaltState::Stop(_))
             && self.cpu.pc >= 8
             && self.cpu.get_next_pc() < 0x4000
