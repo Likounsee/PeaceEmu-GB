@@ -249,6 +249,7 @@ impl MachineScheduler {
 
     /// Bulk helper retained for deterministic scheduler tests. Production CPU
     /// execution uses LiveClockBus and calls advance_t_cycle at each T-cycle.
+    #[cfg(test)]
     fn advance_devices(
         bus: &mut MemoryBus,
         ppu: &mut Ppu,
