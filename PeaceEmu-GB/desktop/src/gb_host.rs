@@ -38,9 +38,13 @@ fn parse_keys(value:&str)->Option<[i32;8]>{
         .collect::<Result<Vec<_>,_>>().ok()?;
     match values.len(){
         8=>values.try_into().ok(),
-        // PeaceEmu's shared GBA-family profile sends A, B, Select, Start,
-        // directions, R and L. GB hardware consumes the first eight controls.
-        10=>values[..8].try_into().ok(),
+        // PeaceEmu's shared GBA-family profile order is A, B, Select, Start,
+        // Right, Left, Up, Down, R, L. Reorder it to the GB host's
+        // D-pad, A, B, Select, Start order and ignore the GBA-only buttons.
+        10=>Some([
+            values[4],values[5],values[6],values[7],
+            values[0],values[1],values[2],values[3],
+        ]),
         _=>None,
     }
 }
@@ -371,4 +375,30 @@ pub(crate) fn run_gba_compatibility_entry(){
 
 fn run_entry_with_default_model(default_model:ModelSelection){
     if let Err(error)=run(default_model){eprintln!("PeaceEmu GB/GBC module: {error}");send_event(&format!("ERROR {error}"));std::process::exit(1);}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eight_key_profile_uses_game_boy_host_order_unchanged() {
+        assert_eq!(parse_keys("1,2,3,4,5,6,7,8"), Some([1,2,3,4,5,6,7,8]));
+    }
+
+    #[test]
+    fn shared_ten_key_profile_is_reordered_to_game_boy_button_order() {
+        // Input order: A, B, Select, Start, Right, Left, Up, Down, R, L.
+        assert_eq!(
+            parse_keys("10,11,12,13,14,15,16,17,18,19"),
+            Some([14,15,16,17,10,11,12,13]),
+        );
+    }
+
+    #[test]
+    fn invalid_key_profile_lengths_are_rejected() {
+        assert_eq!(parse_keys("1,2,3,4,5,6,7"), None);
+        assert_eq!(parse_keys("1,2,3,4,5,6,7,8,9"), None);
+        assert_eq!(parse_keys("1,2,3,4,5,6,7,8,9,10,11"), None);
+    }
 }
