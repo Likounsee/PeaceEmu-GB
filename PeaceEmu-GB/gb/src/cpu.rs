@@ -74,15 +74,17 @@ impl Sm83 {
                 sp:0xFFFE, pc:0x0100, ime:false, ime_delay:0, halted:false,
                 stopped:false, halt_bug:false, instructions:0
             },
-            // AGB post-BIOS register signatures differ from both DMG and CGB.
-            // These values are visible to games immediately at cartridge entry.
+            // The AGB CGB system-ROM handoff has a distinct register signature.
+            // In DMG compatibility mode, the boot-ROM analysis leaves B/F/H/L
+            // undocumented; use deterministic zeroes for the unknown registers.
             crate::HardwareMode::GbaCompatibilityDmg => Self {
-                a:0x11, f:0x00, b:0x01, c:0x00, d:0x00, e:0x08, h:0x00, l:0x7C,
+                a:0x11, f:0x00, b:0x00, c:0x00, d:0x00, e:0x08, h:0x00, l:0x00,
                 sp:0xFFFE, pc:0x0100, ime:false, ime_delay:0, halted:false,
                 stopped:false, halt_bug:false, instructions:0
             },
+            // AGB CGB mode: A=11, F=0, BC=0100, DE=0056, HL=000D.
             crate::HardwareMode::GbaCompatibilityCgb => Self {
-                a:0x11, f:0x00, b:0x01, c:0x00, d:0xFF, e:0x56, h:0x00, l:0x0D,
+                a:0x11, f:0x00, b:0x01, c:0x00, d:0x00, e:0x56, h:0x00, l:0x0D,
                 sp:0xFFFE, pc:0x0100, ime:false, ime_delay:0, halted:false,
                 stopped:false, halt_bug:false, instructions:0
             },
