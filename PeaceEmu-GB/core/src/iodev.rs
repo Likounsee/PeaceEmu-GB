@@ -1439,7 +1439,9 @@ impl BusIO for IoDevices {
         match io_addr {
             REG_DISPCNT => {
                 // The AGB-to-CGB mode request is protected: only BIOS code may set it.
-                let value = if io.sysbus_connected && (*io.sysbus_ptr).cpu_is_executing_bios() {
+                let value = if value & (1 << 3) == 0
+                    || (io.sysbus_connected && (*io.sysbus_ptr).cpu_is_executing_bios())
+                {
                     value
                 } else {
                     value & !(1 << 3)
