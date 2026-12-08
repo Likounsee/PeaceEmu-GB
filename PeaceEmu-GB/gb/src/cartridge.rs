@@ -36,6 +36,7 @@ pub enum CartridgeError {
     CgbCompatibilityUnsupported,
     InvalidGbaLegacyRamSize { ewram_actual: usize, iwram_actual: usize },
     GbaLegacyRamRequiresCompatibilityMode,
+    InvalidGbaLegacyHandoffMetadata,
 }
 
 impl fmt::Display for CartridgeError {
@@ -53,6 +54,7 @@ impl fmt::Display for CartridgeError {
             Self::CgbCompatibilityUnsupported => write!(f, "CGB monochrome compatibility cannot run a CGB-only cartridge"),
             Self::InvalidGbaLegacyRamSize { ewram_actual, iwram_actual } => write!(f, "invalid GBA legacy RAM sizes: EWRAM is {ewram_actual:#x} bytes (expected 0x40000), IWRAM is {iwram_actual:#x} bytes (expected 0x8000)"),
             Self::GbaLegacyRamRequiresCompatibilityMode => write!(f, "GBA legacy RAM can only be attached to GBA compatibility hardware mode"),
+            Self::InvalidGbaLegacyHandoffMetadata => write!(f, "invalid GBA legacy handoff request metadata"),
         }
     }
 }
