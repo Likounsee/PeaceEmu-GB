@@ -137,7 +137,7 @@ impl Ppu {
         }
         let wx=bus.read(0xFF4B);let wy=bus.read(0xFF4A);
         let window_enabled=lcdc&0x20!=0
-            &&(bus.mode().color_features_enabled()||lcdc&1!=0)
+            &&(bus.ppu_color_features_enabled()||lcdc&1!=0)
             &&self.line>=wy&&wx<=166;
         if window_enabled {end+=6;}
         end.min(455)
@@ -172,7 +172,7 @@ impl Ppu {
     }
 
     fn background_pixel(&self,bus:&MemoryBus,lcdc:u8,x:usize,y:usize)->(u8,u32,bool,bool) {
-        if lcdc&1==0 && !bus.mode().color_features_enabled() {
+        if lcdc&1==0 && !bus.ppu_color_features_enabled() {
             let bgp = bus.read(0xFF47);
             let color = if bus.mode().uses_compatibility_palette_ram() {
                 bus.ppu_palette_color(false, 0, bgp & 3)
@@ -192,7 +192,7 @@ impl Ppu {
         };
         let map_addr=map_base+((py/8)&31)*32+((px/8)&31);
         let tile=bus.ppu_read_vram(0,map_addr as u16);
-        let attr=if bus.mode().color_features_enabled() {bus.ppu_read_vram(1,map_addr as u16)} else {0};
+        let attr=if bus.ppu_color_features_enabled() {bus.ppu_read_vram(1,map_addr as u16)} else {0};
         let tile_y=if attr&0x40!=0 {7-(py&7)} else {py&7};
         let tile_x=if attr&0x20!=0 {7-(px&7)} else {px&7};
         let row=if lcdc&0x10!=0 {0x8000u16+u16::from(tile)*16}
@@ -202,7 +202,7 @@ impl Ppu {
         let high=bus.ppu_read_vram(bank,row+(tile_y as u16)*2+1);
         let bit=7-tile_x;
         let color=((high>>bit)&1)*2+((low>>bit)&1);
-        let pixel_color = if bus.mode().color_features_enabled() {
+        let pixel_color = if bus.ppu_color_features_enabled() {
             bus.ppu_palette_color(false, attr & 7, color)
         } else if bus.mode().uses_compatibility_palette_ram() {
             let bgp = bus.read(0xFF47);
@@ -240,18 +240,18 @@ impl Ppu {
                 let mut tile=sprite.tile;
                 if height==16 {tile&=0xFE;if row>=8 {tile=tile.wrapping_add(1);row-=8;}}
                 let address=0x8000u16+u16::from(tile)*16+(row as u16)*2;
-                let bank=if bus.mode().color_features_enabled() {(sprite.attr>>3)&1}else{0};
+                let bank=if bus.ppu_color_features_enabled() {(sprite.attr>>3)&1}else{0};
                 let low=bus.ppu_read_vram(bank,address);
                 let high=bus.ppu_read_vram(bank,address+1);
                 let bit=7-col as u8;
                 let color=((high>>bit)&1)*2+((low>>bit)&1);
                 if color==0 {continue;}
-                let priority=if bus.mode().color_features_enabled() {i16::from(sprite.index)} else {sprite.x};
+                let priority=if bus.ppu_color_features_enabled() {i16::from(sprite.index)} else {sprite.x};
                 let candidate=(priority,sprite.index,color,sprite.attr);
                 if winner.is_none_or(|current| (candidate.0,candidate.1)<(current.0,current.1)) {winner=Some(candidate);}
             }
             if let Some((_,_,color,attr))=winner {
-                let cgb=bus.mode().color_features_enabled();
+                let cgb=bus.ppu_color_features_enabled();
                 let bg_nonzero=self.bg_ids[x]!=0;
                 let show=if cgb {
                     !bg_nonzero || lcdc&1==0 || !(self.bg_priority[x] || attr&0x80!=0)
