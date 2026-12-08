@@ -402,6 +402,35 @@ mod tests {
     }
 
     #[test]
+    fn synthetic_gba_bios_executes_until_the_legacy_switch_and_starts_sm83() {
+        let mut bios=vec![0;GBA_BIOS_SIZE];
+        // ARM7TDMI program: load DISPCNT, set bit 3, then write 0x80 to
+        // HALTCNT. The literal addresses are stored at BIOS offsets 0x1c/0x24.
+        let instructions=[
+            0xE59F_0014u32, // LDR r0, [pc, #20] -> 0x04000000
+            0xE3A0_1008,    // MOV r1, #8
+            0xE1C0_10B0,    // STRH r1, [r0]
+            0xE59F_0010,    // LDR r0, [pc, #16] -> 0x04000301
+            0xE3A0_1080,    // MOV r1, #0x80
+            0xE5C0_1000,    // STRB r1, [r0]
+            0xEAFF_FFFE,    // B . (must remain unused after HALTCNT)
+            0x0400_0000,
+            0x0000_0000,
+            0x0400_0301,
+        ];
+        for (index,instruction) in instructions.into_iter().enumerate(){
+            let offset=index*4;
+            bios[offset..offset+4].copy_from_slice(&instruction.to_le_bytes());
+        }
+
+        let mut rom=vec![0;0x8000];
+        rom[0x100..0x104].copy_from_slice(&[0x00,0xC3,0x00,0x01]);
+        let game=boot_gb_cartridge_through_gba_bios(&rom,&bios)
+            .expect("synthetic GBA BIOS should request the legacy-mode handoff");
+        assert!(game.is_gba_compatibility());
+    }
+
+    #[test]
     fn selected_machine_uses_the_gba_bios_only_when_supplied() {
         let mut rom=vec![0;0x8000];
         rom[0x100..0x104].copy_from_slice(&[0x00,0xC3,0x00,0x01]);
