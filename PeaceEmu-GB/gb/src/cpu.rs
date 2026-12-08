@@ -1225,7 +1225,8 @@ mod tests {
             let expected_pc = match cycle {
                 0 => 0x0101,
                 1 => 0x0102,
-                _ => 0x0103,
+                2..=4 => 0x0103,
+                _ => 0x0108,
             };
             assert_eq!(cpu.pc, expected_pc);
         }
