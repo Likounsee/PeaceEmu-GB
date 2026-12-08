@@ -507,7 +507,7 @@ mod tests {
         cartridge.write(0x2000,2);
 
         let bios = synthetic_bios_that_checks_gb_cartridge_detect();
-        let game=boot_gb_cartridge_through_gba_bios(cartridge,&bios)
+        let game=boot_gb_cartridge_through_gba_bios(cartridge,&bios,None)
             .expect("GBA BIOS should hand off to the SM83");
         assert_eq!(game.bus().read(0x4000),2,"MBC1 bank selection must survive the ownership transfer");
     }
