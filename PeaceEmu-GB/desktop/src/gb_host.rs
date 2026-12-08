@@ -221,7 +221,7 @@ fn run(default_model:ModelSelection)->Result<(),String>{
     let mut args=std::env::args().skip(1);
     let first=args.next().ok_or("Usage: peaceemu-gb-desktop <game.gb|game.gbc> [--model auto|dmg|cgb|cgb-compat|gba] [--boot-rom <path>] [--bios <gba-bios.bin>] [--keys <8 or 10 virtual-key-codes>]")?;
     if first=="--help"||first=="-h"{
-        println!("PeaceEmu GB/GBC {}\n\nUsage: peaceemu-gb-desktop <game.gb|game.gbc> [OPTIONS]\n\nOptions:\n  --model auto|dmg|cgb|cgb-compat|gba\n  --boot-rom <path>\n  --keys <8 or 10 virtual-key-codes>\n  -h, --help\n  -V, --version",env!("CARGO_PKG_VERSION"));
+        println!("PeaceEmu GB/GBC {}\n\nUsage: peaceemu-gb-desktop <game.gb|game.gbc> [OPTIONS]\n\nOptions:\n  --model auto|dmg|cgb|cgb-compat|gba\n  --boot-rom <path>\n  --bios <user-supplied 16 KiB GBA BIOS; requires --model gba>\n  --keys <8 or 10 virtual-key-codes>\n  -h, --help\n  -V, --version",env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     if first=="--version"||first=="-V"{println!("PeaceEmu GB/GBC {}",env!("CARGO_PKG_VERSION"));return Ok(());}
