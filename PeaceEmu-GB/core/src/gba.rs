@@ -1674,9 +1674,21 @@ mod dma_execution_tests {
         gba.sysbus.ewram[0x10000] = 0xA5;
         gba.sysbus.iwram[0x0000] = 0x5A;
 
-        let request = gba
+        let stale_request = gba
             .legacy_mode_switch_request()
             .expect("BIOS handoff prerequisites must produce a typed request");
+        gba.set_game_boy_cartridge_detected(false);
+        let mut gba = match gba.into_legacy_ram(stale_request) {
+            Ok(_) => panic!("a stale request must not transfer physical RAM"),
+            Err(gba) => gba,
+        };
+        assert_eq!(gba.sysbus.ewram[0x10000], 0xA5);
+        assert_eq!(gba.sysbus.iwram[0], 0x5A);
+
+        gba.set_game_boy_cartridge_detected(true);
+        let request = gba
+            .legacy_mode_switch_request()
+            .expect("restored hardware prerequisites must produce a fresh request");
         let (ewram, iwram) = gba
             .into_legacy_ram(request)
             .unwrap_or_else(|_| panic!("validated BIOS handoff must consume the stopped GBA machine"));
