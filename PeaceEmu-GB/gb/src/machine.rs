@@ -428,14 +428,16 @@ impl GameBoy {
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
             ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
             if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
-            Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu, gba_legacy_handoff:None, gba_legacy_elapsed_dots:0, timeline:MachineTimeline::default() }
+            Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu, gba_legacy_handoff:None, gba_legacy_elapsed_dots:0,
+                timeline:MachineTimeline { frames_completed:old.ppu.frame_count(), ..MachineTimeline::default() } }
         } else if version==2 {
             let (old,consumed)=bincode::serde::decode_from_slice::<GameBoySaveStateV2,_>(
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
             ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
             if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
             Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu,
-                gba_legacy_handoff:old.gba_legacy_handoff,gba_legacy_elapsed_dots:0,timeline:MachineTimeline::default() }
+                gba_legacy_handoff:old.gba_legacy_handoff,gba_legacy_elapsed_dots:0,
+                timeline:MachineTimeline { frames_completed:old.ppu.frame_count(), ..MachineTimeline::default() } }
         } else if version==3 {
             let (old,consumed)=bincode::serde::decode_from_slice::<GameBoySaveStateV3,_>(
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
@@ -444,7 +446,11 @@ impl GameBoy {
             Self { mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu,
                 gba_legacy_handoff:old.gba_legacy_handoff,
                 gba_legacy_elapsed_dots:old.gba_legacy_elapsed_dots,
-                timeline:MachineTimeline::default() }
+                timeline:MachineTimeline {
+                    cgb_dots: if old.gba_legacy_handoff.is_some() { old.gba_legacy_elapsed_dots } else { 0 },
+                    frames_completed: old.ppu.frame_count(),
+                    ..MachineTimeline::default()
+                } }
         } else {
             let (current,consumed)=bincode::serde::decode_from_slice::<Self,_>(
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
@@ -750,6 +756,47 @@ mod tests {
         assert_eq!(game.gba_legacy_handoff(), Some(metadata));
         assert_eq!(game.gba_legacy_elapsed_dots(), 0);
         assert_eq!(game.gba_master_cycles(), Some(metadata.gba_master_cycles_at_handoff));
+    }
+
+    #[test]
+    fn version_three_save_states_migrate_elapsed_clock_and_frame_counters() {
+        let metadata = GbaLegacyHandoffMetadata {
+            arm7_pc: 0x100,
+            arm7_next_pc: 0xF8,
+            cartridge_detected: true,
+            cgb_mode_requested: true,
+            stop_keyinput: 0x03FF,
+            gba_master_cycles_at_handoff: 765_432,
+        };
+        let mut game = GameBoy::from_cartridge_with_gba_legacy_handoff(
+            Cartridge::from_bytes(rom(true)).unwrap(),
+            ModelSelection::GbaCompatibility,
+            vec![0x42; 0x40000].into_boxed_slice(),
+            vec![0xA5; 0x8000].into_boxed_slice(),
+            metadata,
+        ).unwrap();
+        assert!(!game.run_for_master_dots(80).unwrap());
+        assert!(game.timeline().cgb_dots > 0);
+        let old = GameBoySaveStateV3 {
+            mode: game.mode,
+            cpu: game.cpu.clone(),
+            bus: game.bus.clone(),
+            ppu: game.ppu.clone(),
+            gba_legacy_handoff: game.gba_legacy_handoff,
+            gba_legacy_elapsed_dots: game.gba_legacy_elapsed_dots,
+        };
+        let payload = bincode::serde::encode_to_vec(old, bincode::config::standard()).unwrap();
+        let mut legacy_state = Vec::with_capacity(18 + payload.len());
+        legacy_state.extend_from_slice(SAVE_STATE_MAGIC);
+        legacy_state.extend_from_slice(&3u16.to_le_bytes());
+        legacy_state.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        legacy_state.extend_from_slice(&payload);
+
+        game.run_for_master_dots(32).unwrap();
+        game.load_state(&legacy_state).unwrap();
+        assert_eq!(game.gba_legacy_elapsed_dots(), game.timeline().cgb_dots);
+        assert_eq!(game.timeline().frames_completed, game.ppu().frame_count());
+        assert_eq!(game.timeline().cpu_t_cycles, 0, "legacy formats did not record CPU clock history");
     }
 
     #[test]
