@@ -1252,13 +1252,13 @@ mod tests {
         assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::MicroOperation);
         assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::InstructionRetired);
         assert_eq!(cpu.sp, 0xBEEF);
-        for cycle in 0..4 {
+        for cycle in 0..5 {
             let outcome = cpu.step_micro_op(&mut bus, &mut state).unwrap();
-            assert_eq!(outcome.kind, if cycle == 3 { CpuMicroStepKind::InstructionRetired } else { CpuMicroStepKind::MicroOperation });
-            if cycle < 3 { assert_eq!(bus.mem[0xC000], 0); }
+            assert_eq!(outcome.kind, if cycle == 4 { CpuMicroStepKind::InstructionRetired } else { CpuMicroStepKind::MicroOperation });
+            if cycle < 4 { assert_eq!(bus.mem[0xC000], if cycle == 3 { 0xEF } else { 0 }); }
         }
         assert_eq!(&bus.mem[0xC000..0xC002], &[0xEF, 0xBE]);
-        assert_eq!(bus.ticks, 24);
+        assert_eq!(bus.ticks, 28);
     }
 
     #[test]
