@@ -38,6 +38,33 @@ A true transition is therefore not a small register-copy operation. It requires 
 
 The current code does not establish which exact GBA registers, VRAM/WRAM regions, palette data, interrupt flags, timer phase, sound state, LCD timing, or bus latches survive the physical compatibility-mode transition. Nor does it establish the exact initial SM83 register values and internal CGB system-ROM execution sequence for all supported cartridge classes. These require primary hardware documentation, trusted hardware traces, or validated test ROMs. The existing model-specific post-boot profiles are useful for direct-start compatibility but are not proof of the AGB transition sequence.
 
+## Hardware research update: shared physical RAM and bus ownership
+
+The first source pass above identified the two cores' separate software-owned memory arrays. A second pass against GBATEK and the GBdev special-modes research narrows the physical mapping significantly. This changes the eventual design: some CGB-visible RAM is not newly allocated RAM; it aliases GBA memory that is already present.
+
+| Physical resource | GBA-side resource | CGB-side role | Switching condition | Evidence / confidence |
+|---|---|---|---|---|
+| Cartridge-slot switch | Cartridge bus and joypad routing; cartridge voltage selection | CGB cartridge bus and joypad availability | Mechanical cartridge detect switch | Described consistently by GBATEK and Copetti; exact electrical timing still needs a trace. |
+| EWRAM | 256 KiB external work RAM | CGB WRAM banks (32 KiB logical CGB space) | Cartridge-slot switch | GBdevWiki explicitly describes EWRAM being reused as CGB WRAM. GBATEK provides a byte-lane/address map. |
+| IWRAM | 32 KiB internal work RAM | CGB VRAM (16 KiB logical CGB space, two 8 KiB banks) | DISPCNT bit 3 / compatibility-mode transition | GBdevWiki explicitly describes IWRAM being reused as CGB VRAM and provides the four-byte lane mapping. It flags the exact instant of disconnection as unresolved. |
+| GBA GPU VRAM / palette / OAM | GBA display memory | CGB display resources | Not fully established by the sources reviewed here | Do not assume these blocks are simply reused as the CGB PPU's VRAM/OAM/palette. Confirm with hardware traces and further documentation. |
+
+### Consequences for the emulator architecture
+
+1. The legacy GB memory bus must be capable of using externally owned backing stores or a bank/lane translation layer. Allocating fresh \`wram\` and \`vram\` arrays at handoff would lose the aliasing behavior.
+2. The cartridge switch and DISPCNT request are distinct events. EWRAM/WRAM and cartridge/joypad routing can change with the physical switch, while IWRAM/VRAM changes with the software mode request. A single atomic \`handoff()\` that changes everything at one timestamp would erase this distinction.
+3. The current GBA \`SysBus\` stores EWRAM and IWRAM as private byte arrays, while the GB \`MemoryBus\` owns separate \`wram\` and \`vram\` arrays. The next refactor should extract shared backing storage behind narrow interfaces, not copy buffers at transition time.
+4. The IWRAM-to-VRAM mapping is byte-lane based, not a flat identity mapping. A translation test should verify all four byte lanes and both CGB VRAM banks before connecting the SM83 to that backing store.
+5. The source notes a model exception: Game Boy Micro behavior differs because it lacks the physical cartridge switch. Keep that outside the first supported GBA/GBA SP transition path unless explicit model selection is introduced.
+
+### Source notes and limitations
+
+- [GBATEK — GBA Backwards Compatibility CGB Mode](https://mgba-emu.github.io/gbatek/#gba-backwards-compatibility-cgb-mode) documents the DISPCNT/HALTCNT/WAITCNT sequence and gives the GBA-address-to-CGB-address RAM map. GBATEK is a community technical reference, not a Nintendo-published specification.
+- [GBdevWiki — Entering GBC mode manually on GBA](https://gbdev.gg8.se/wiki/articles/Gameboy_and_Gameboy_Color_special_modes_and_features#entering-gbc-mode-manually-on-gba-gba) documents the separate resource-switch conditions, EWRAM-to-WRAM and IWRAM-to-VRAM reuse, and byte-lane mapping. The page explicitly marks some timing details as unresolved and the document as work in progress.
+- [Rodrigo Copetti — Game Boy Advance Architecture, “Becoming a Game Boy Color”](https://www.copetti.org/writings/consoles/game-boy-advance/#becoming-a-game-boy-color) corroborates the dual CPU design and physical redirection of joypad, cartridge and WRAM buses.
+
+These references are sufficient to design the memory aliasing layer, but not to claim exact cycle-level switching or every retained register value. Those still require traces or trusted test ROM results.
+
 ## Recommended implementation sequence
 
 ### Phase 1 — typed transition contract (started in this change)
