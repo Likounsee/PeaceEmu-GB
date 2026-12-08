@@ -364,7 +364,7 @@ mod tests {
     #[test] fn timer_registers_and_interrupt_flag_are_wired_to_the_bus() {
         let mut bus = MemoryBus::new(HardwareMode::Dmg, test_cart());
         assert_eq!(bus.read(0xFF0F) & 0x1F, 1);
-        bus.write(0xFF06, 0x42); bus.write(0xFF05, 0xFF); bus.write(0xFF07, 0x05);
+        bus.write(0xFF04, 0); bus.write(0xFF06, 0x42); bus.write(0xFF05, 0xFF); bus.write(0xFF07, 0x05);
         bus.tick(16); bus.tick(4);
         assert_eq!(bus.read(0xFF05), 0x42);
         assert_ne!(bus.read(0xFF0F) & 0x04, 0);
