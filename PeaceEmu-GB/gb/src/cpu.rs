@@ -104,7 +104,6 @@ enum CpuMicroPhase {
     CbOpcode,
     CbReadHl { opcode: u8 },
     CbWriteHl { value: u8 },
-    StopPadding,
     AddHlInternal { pair: u8 },
     IncDecPairInternal { pair: u8, decrement: bool },
     ImmediateAlu { operation: u8 },
@@ -500,9 +499,13 @@ impl Sm83 {
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
                 }
                 0x10 => {
-                    state.phase = CpuMicroPhase::StopPadding;
-                    bus.tick(4);
-                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                    // STOP is a two-byte, single-machine-cycle instruction: the
+                    // padding byte is fetched in the opcode-fetch slice.
+                    let _padding = self.fetch8(bus);
+                    if !bus.stop() { self.stopped = true; }
+                    self.retire_micro_instruction();
+                    if !self.stopped { bus.tick(4); }
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
                 }
                 _ => {
                     let cycles = self.exec(bus, opcode, instruction_pc)?;
@@ -743,13 +746,6 @@ impl Sm83 {
                     bus.write8(self.hl(), value);
                     self.retire_micro_instruction();
                     bus.tick(4);
-                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
-                }
-                CpuMicroPhase::StopPadding => {
-                    let _padding = self.fetch8(bus);
-                    if !bus.stop() { self.stopped = true; }
-                    self.retire_micro_instruction();
-                    if !self.stopped { bus.tick(4); }
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
                 }
                 CpuMicroPhase::AddHlInternal { pair } => {
@@ -1149,13 +1145,14 @@ impl Sm83 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[derive(Debug)] struct TestBus { mem: [u8;65536], ticks: u32, stalled: bool }
-    impl Default for TestBus { fn default()->Self {Self{mem:[0;65536],ticks:0,stalled:false}} }
+    #[derive(Debug)] struct TestBus { mem: [u8;65536], ticks: u32, stalled: bool, stop_switch: bool }
+    impl Default for TestBus { fn default()->Self {Self{mem:[0;65536],ticks:0,stalled:false,stop_switch:false}} }
     impl CpuBus for TestBus {
         fn read8(&mut self,a:u16)->u8{self.mem[a as usize]}
         fn write8(&mut self,a:u16,v:u8){self.mem[a as usize]=v;}
         fn tick(&mut self,t_cycles:u32){self.ticks=self.ticks.saturating_add(t_cycles);}
         fn stalled(&self)->bool{self.stalled}
+        fn stop(&mut self)->bool{self.stop_switch}
     }
     #[test]
     fn micro_step_covers_every_cb_opcode_with_expected_machine_cycles() {
@@ -1846,22 +1843,35 @@ mod tests {
     }
 
     #[test]
-    fn micro_step_stop_is_split_and_freezes_after_padding_byte() {
+    fn micro_step_stop_fetches_padding_in_its_single_machine_cycle() {
         let mut bus = TestBus::default();
         bus.mem[0x0100..0x0102].copy_from_slice(&[0x10, 0x00]);
         let mut cpu = Sm83::new();
         let mut state = CpuMicroState::default();
 
-        let opcode = cpu.step_micro_op(&mut bus, &mut state).unwrap();
-        assert_eq!(opcode.kind, CpuMicroStepKind::MicroOperation);
-        assert_eq!(cpu.pc, 0x0101);
-        assert_eq!(bus.ticks, 4);
-        let padding = cpu.step_micro_op(&mut bus, &mut state).unwrap();
-        assert_eq!(padding.kind, CpuMicroStepKind::InstructionRetired);
-        assert_eq!(cpu.pc, 0x0102);
+        let stop = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+        assert_eq!(stop.kind, CpuMicroStepKind::InstructionRetired);
+        assert_eq!(stop.machine_cycles, 1);
+        assert_eq!(cpu.pc, 0x0102, "STOP consumes its padding byte");
         assert!(cpu.is_stopped());
-        assert_eq!(bus.ticks, 4, "STOP must not clock the oscillator after padding");
+        assert_eq!(bus.ticks, 0, "STOP freezes the oscillator at the instruction boundary");
         assert_eq!(cpu.step_micro_op(&mut bus, &mut state).unwrap().kind, CpuMicroStepKind::Stopped);
+        assert_eq!(bus.ticks, 0);
+        assert!(state.is_instruction_boundary());
+    }
+
+    #[test]
+    fn micro_step_stop_speed_switch_keeps_the_single_cycle_clock_advance() {
+        let mut bus = TestBus::default();
+        bus.mem[0x0100..0x0102].copy_from_slice(&[0x10, 0x00]);
+        bus.stop_switch = true;
+        let mut cpu = Sm83::new();
+        let mut state = CpuMicroState::default();
+
+        let stop = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+        assert_eq!(stop.kind, CpuMicroStepKind::InstructionRetired);
+        assert!(!cpu.is_stopped(), "KEY1 speed-switch STOP does not halt the oscillator");
+        assert_eq!(cpu.pc, 0x0102);
         assert_eq!(bus.ticks, 4);
     }
 
