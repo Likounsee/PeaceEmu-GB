@@ -2,12 +2,51 @@
 use serde::{Deserialize, Serialize};
 use crate::{Cartridge, CartridgeError, CpuFault, HardwareMode, JoypadButton, MemoryBus, ModelSelection, Ppu, Sm83};
 
+/// Clock-domain work performed by one atomic SM83 instruction step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClockAdvance {
+    /// CPU T-cycles actually clocked into the timer, serial and DMA domains.
+    /// This is zero when STOP has halted the oscillator.
+    pub cpu_t_cycles:u16,
+    /// CGB PPU/APU/cartridge master-clock dots advanced by this step.
+    pub cgb_dots:u32,
+    /// AGB master-clock cycles represented by this step, when running after a
+    /// validated GBA compatibility handoff (four AGB cycles per CGB dot).
+    pub agb_master_cycles_elapsed:Option<u32>,
+    /// Absolute AGB master-clock position after this step, if this is a GBA handoff.
+    pub agb_master_cycles:Option<u64>,
+    /// Speed domain used to convert this step's CPU T-cycles into CGB dots.
+    /// A STOP speed-switch instruction reports the speed active before the switch.
+    pub double_speed_during_step:bool,
+    /// True when the SM83 oscillator is stopped at the end of the step.
+    pub oscillator_stopped:bool,
+}
+
+/// Interrupt-line state at the end of one atomic CPU/device step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InterruptSnapshot {
+    /// Interrupt requests currently latched in IF (bits 0..4).
+    pub requested:u8,
+    /// Interrupt sources enabled in IE (bits 0..4).
+    pub enabled:u8,
+    /// Requested and enabled sources visible to the CPU.
+    pub pending:u8,
+    /// IF bits that transitioned from clear to set during this step.
+    pub raised:u8,
+    /// IF bits that transitioned from set to clear during this step.
+    pub cleared:u8,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StepOutcome {
     /// SM83 machine cycles (one machine cycle is four CPU T-cycles).
     pub machine_cycles:u8,
     /// True when the PPU entered VBlank and completed a visible frame.
     pub frame_ready:bool,
+    /// Explicit clock-domain accounting for the step.
+    pub clock:ClockAdvance,
+    /// Interrupt lines observed across the CPU and device work for this step.
+    pub interrupts:InterruptSnapshot,
 }
 
 /// Errors while encoding or restoring a complete emulator save state.
@@ -215,17 +254,38 @@ impl GameBoy {
 
     /// Execute one CPU instruction and advance all currently implemented devices.
     pub fn step(&mut self)->Result<StepOutcome,CpuFault> {
-        let was_double_speed=self.bus.double_speed();
+        let double_speed_during_step=self.bus.double_speed();
+        let requested_before=self.bus.interrupt_flags()&0x1F;
         let machine_cycles=self.cpu.step(&mut self.bus)?;
-        let t_cycles=u32::from(machine_cycles)*4;
-        let dots=if self.cpu.is_stopped() {0}else if was_double_speed {t_cycles/2}else{t_cycles};
+        let oscillator_stopped=self.cpu.is_stopped();
+        let cpu_t_cycles=if oscillator_stopped {0}else{u16::from(machine_cycles)*4};
+        let dots=if oscillator_stopped {0}else if double_speed_during_step {u32::from(cpu_t_cycles)/2}else{u32::from(cpu_t_cycles)};
         let frame_ready=self.ppu.tick(&mut self.bus,dots);
         if self.gba_legacy_handoff.is_some() {
             self.gba_legacy_elapsed_dots=self.gba_legacy_elapsed_dots.saturating_add(u64::from(dots));
         }
         self.bus.tick_apu(dots);
         self.bus.cartridge_mut().advance_cycles(u64::from(dots));
-        Ok(StepOutcome {machine_cycles,frame_ready})
+
+        let requested=self.bus.interrupt_flags()&0x1F;
+        let enabled=self.bus.interrupt_enable()&0x1F;
+        let interrupts=InterruptSnapshot {
+            requested,
+            enabled,
+            pending:requested&enabled,
+            raised:requested&!requested_before,
+            cleared:requested_before&!requested,
+        };
+        let agb_master_cycles_elapsed=self.gba_legacy_handoff.map(|_|dots.saturating_mul(4));
+        let clock=ClockAdvance {
+            cpu_t_cycles,
+            cgb_dots:dots,
+            agb_master_cycles_elapsed,
+            agb_master_cycles:self.gba_master_cycles(),
+            double_speed_during_step,
+            oscillator_stopped,
+        };
+        Ok(StepOutcome {machine_cycles,frame_ready,clock,interrupts})
     }
 
     /// Advance a bounded number of LCD master-clock dots, preserving frame pacing
@@ -366,6 +426,70 @@ mod tests {
         bytes[0x100..0x104].copy_from_slice(&[0x00,0xC3,0x00,0x01]);
         bytes
     }
+    #[test]
+    fn step_outcome_reports_cgb_and_agb_clock_domains_across_speed_switch() {
+        let mut bytes=rom(true);
+        bytes[0x100..0x104].copy_from_slice(&[0x10,0x00,0x00,0x00]); // STOP speed switch, NOP
+        let mut gb=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
+        gb.bus_mut().write(0xFF4D,0x01);
+
+        let switch=gb.step().unwrap();
+        assert_eq!(switch.machine_cycles,1);
+        assert_eq!(switch.clock.cpu_t_cycles,4);
+        assert_eq!(switch.clock.cgb_dots,4);
+        assert!(!switch.clock.double_speed_during_step);
+        assert!(!switch.clock.oscillator_stopped);
+        assert!(gb.double_speed());
+
+        let fast=gb.step().unwrap();
+        assert_eq!(fast.clock.cpu_t_cycles,4);
+        assert_eq!(fast.clock.cgb_dots,2);
+        assert!(fast.clock.double_speed_during_step);
+    }
+
+    #[test]
+    fn step_outcome_reports_timer_interrupt_edge_and_pending_mask() {
+        let mut bytes=rom(false);
+        bytes[0x100..0x104].copy_from_slice(&[0x00,0x00,0x00,0x00]);
+        let mut gb=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
+        gb.bus_mut().write(0xFFFF,0x04); // timer interrupt enabled
+        gb.bus_mut().write(0xFF06,0x42);
+        gb.bus_mut().write(0xFF05,0xFF);
+        gb.bus_mut().write(0xFF07,0x05); // timer enabled, divider bit 3
+
+        let overflow=gb.step().unwrap();
+        assert_eq!(overflow.interrupts.raised&0x04,0);
+        let reload=gb.step().unwrap();
+        assert_ne!(reload.interrupts.raised&0x04,0);
+        assert_ne!(reload.interrupts.requested&0x04,0);
+        assert_ne!(reload.interrupts.enabled&0x04,0);
+        assert_ne!(reload.interrupts.pending&0x04,0);
+        assert_eq!(reload.clock.cpu_t_cycles,16);
+        assert_eq!(reload.clock.cgb_dots,16);
+        assert_eq!(reload.clock.agb_master_cycles_elapsed,None);
+        assert_eq!(reload.clock.agb_master_cycles,None);
+    }
+
+    #[test]
+    fn step_outcome_exposes_agb_clock_delta_and_absolute_position() {
+        let metadata=GbaLegacyHandoffMetadata {
+            arm7_pc:0x100,arm7_next_pc:0xF8,cartridge_detected:true,
+            cgb_mode_requested:true,stop_keyinput:0x03FF,
+            gba_master_cycles_at_handoff:50_000,
+        };
+        let mut gb=GameBoy::from_cartridge_with_gba_legacy_handoff(
+            Cartridge::from_bytes(rom(true)).unwrap(),
+            ModelSelection::GbaCompatibility,
+            vec![0;0x40000].into_boxed_slice(),
+            vec![0;0x8000].into_boxed_slice(),
+            metadata,
+        ).unwrap();
+        let outcome=gb.step().unwrap();
+        assert_eq!(outcome.clock.cgb_dots,4);
+        assert_eq!(outcome.clock.agb_master_cycles_elapsed,Some(16));
+        assert_eq!(outcome.clock.agb_master_cycles,Some(50_016));
+    }
+
     #[test]
     fn gba_legacy_physical_ram_aliases_survive_machine_save_state_round_trip() {
         let ewram = {
