@@ -6,7 +6,8 @@ use crate::{Cartridge, CartridgeError, CpuBus, CpuFault, CpuMicroState, CpuMicro
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClockAdvance {
     /// CPU T-cycles actually clocked into the timer, serial and DMA domains.
-    /// This is zero when STOP has halted the oscillator.
+    /// Zero on STOP polling steps after the instruction has entered the stopped state.
+    /// The STOP instruction's own fetch cycle is still clocked.
     pub cpu_t_cycles:u16,
     /// CGB PPU/APU/cartridge master-clock dots advanced by this step.
     pub cgb_dots:u32,
@@ -39,10 +40,8 @@ pub struct InterruptSnapshot {
 
 /// Ordered device-dispatch phases for one CPU scheduling slice.
 ///
-/// CPU-clocked devices advance once per T-cycle; dot-clocked devices advance
-/// on the corresponding LCD-dot boundaries. CPU bus accesses still occur at
-/// the beginning of each machine-cycle micro-operation, so this is not yet
-/// T-cycle bus-phase arbitration or an electrical-edge event queue.
+/// Device clocks are dispatched at each T-cycle boundary. CPU memory samples
+/// occur in the T3 bus phase; same-edge electrical priority is still simplified.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchedulerPhase {
     CpuExecution,
@@ -83,27 +82,30 @@ pub enum CpuBusOperation {
 
 /// Fixed-capacity, allocation-free bus trace.
 ///
-/// `GameBoy::step_micro_op` returns the operations from one machine-cycle
-/// slice; `GameBoy::step` merges those slices into one instruction trace.
-/// Operations retain issue order, but carry no individual T-cycle offsets.
+/// `GameBoy::step_micro_op` returns operations from one machine-cycle slice;
+/// `GameBoy::step` merges them into one instruction trace. Use `timed_iter`
+/// to retrieve each operation's 1-based T-cycle sample offset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CpuBusTrace {
     pub operations: [Option<CpuBusOperation>; 16],
+    /// 1-based T-cycle offsets paired with `operations`.
+    pub t_cycle_offsets: [u16; 16],
     pub len: u8,
     pub overflowed: bool,
 }
 
 impl Default for CpuBusTrace {
     fn default() -> Self {
-        Self { operations: [None; 16], len: 0, overflowed: false }
+        Self { operations: [None; 16], t_cycle_offsets: [0; 16], len: 0, overflowed: false }
     }
 }
 
 impl CpuBusTrace {
-    fn push(&mut self, operation: CpuBusOperation) {
+    fn push(&mut self, operation: CpuBusOperation, t_cycle: u16) {
         let index = usize::from(self.len);
         if let Some(slot) = self.operations.get_mut(index) {
             *slot = Some(operation);
+            self.t_cycle_offsets[index] = t_cycle;
             self.len += 1;
         } else {
             self.overflowed = true;
@@ -113,77 +115,150 @@ impl CpuBusTrace {
     pub fn iter(&self) -> impl Iterator<Item = CpuBusOperation> + '_ {
         self.operations[..usize::from(self.len)].iter().filter_map(|entry| *entry)
     }
+
+    /// Iterate over bus operations paired with their 1-based T-cycle sample offset.
+    pub fn timed_iter(&self) -> impl Iterator<Item = (u16, CpuBusOperation)> + '_ {
+        self.operations[..usize::from(self.len)]
+            .iter()
+            .zip(self.t_cycle_offsets[..usize::from(self.len)].iter())
+            .filter_map(|(operation, offset)| operation.map(|operation| (*offset, operation)))
+    }
 }
 
-/// CPU adapter that records ordered bus operations and elapsed T-cycles, then
-/// lets the machine scheduler dispatch clocked devices after the current CPU step.
+/// CPU bus that runs device clocks live and samples memory in the T3 bus phase.
+///
+/// The SM83 microcode requests one four-T-cycle machine cycle at a time. A
+/// memory access advances to T3, performs the access, and lets the trailing
+/// `tick(4)` finish the remaining two T-cycles. Multiple accesses in a single
+/// machine cycle (the STOP padding fetch) share that T3 sample phase.
 #[derive(Debug)]
-struct DeferredClockBus<'a> {
+struct LiveClockBus<'a> {
     inner: &'a mut MemoryBus,
+    ppu: &'a mut Ppu,
     elapsed_t_cycles: u32,
+    elapsed_dots: u32,
+    double_speed: bool,
+    double_speed_dot_phase: bool,
+    cycle_progress: u8,
+    frame_ready: bool,
     trace: CpuBusTrace,
 }
 
-impl<'a> DeferredClockBus<'a> {
-    fn new(inner: &'a mut MemoryBus) -> Self {
-        Self { inner, elapsed_t_cycles: 0, trace: CpuBusTrace::default() }
+impl<'a> LiveClockBus<'a> {
+    fn new(inner: &'a mut MemoryBus, ppu: &'a mut Ppu, double_speed: bool) -> Self {
+        Self {
+            inner, ppu, elapsed_t_cycles: 0, elapsed_dots: 0, double_speed,
+            double_speed_dot_phase: false, cycle_progress: 0, frame_ready: false,
+            trace: CpuBusTrace::default(),
+        }
     }
 
-    fn into_parts(self) -> (u32, CpuBusTrace) {
-        (self.elapsed_t_cycles, self.trace)
+    fn advance_t_cycles(&mut self, count: u32) {
+        for _ in 0..count {
+            self.elapsed_t_cycles = self.elapsed_t_cycles.saturating_add(1);
+            let advance_dot = if self.double_speed {
+                self.double_speed_dot_phase = !self.double_speed_dot_phase;
+                !self.double_speed_dot_phase
+            } else {
+                true
+            };
+            if advance_dot {
+                self.elapsed_dots = self.elapsed_dots.saturating_add(1);
+            }
+            self.frame_ready |= MachineScheduler::advance_t_cycle(
+                self.inner, self.ppu, advance_dot,
+            );
+        }
+    }
+
+    fn prepare_bus_sample(&mut self) {
+        if self.cycle_progress == 0 {
+            // T1 and T2 precede the T3 memory sample. The access occurs before
+            // the T3 edge is dispatched, making boundary ordering explicit.
+            self.advance_t_cycles(2);
+            self.cycle_progress = 2;
+        }
+    }
+
+    fn sample_offset(&self) -> u16 {
+        self.elapsed_t_cycles.saturating_add(1).min(u32::from(u16::MAX)) as u16
+    }
+
+    fn into_parts(self) -> (u32, u32, bool, CpuBusTrace) {
+        (self.elapsed_t_cycles, self.elapsed_dots, self.frame_ready, self.trace)
     }
 }
 
-impl CpuBus for DeferredClockBus<'_> {
+impl CpuBus for LiveClockBus<'_> {
     fn read8(&mut self, address: u16) -> u8 {
+        self.prepare_bus_sample();
         let value = self.inner.cpu_read(address);
-        self.trace.push(CpuBusOperation::Read { address, value });
+        self.trace.push(CpuBusOperation::Read { address, value }, self.sample_offset());
         value
     }
+
     fn write8(&mut self, address: u16, value: u8) {
-        self.trace.push(CpuBusOperation::Write { address, value });
+        self.prepare_bus_sample();
+        self.trace.push(CpuBusOperation::Write { address, value }, self.sample_offset());
         self.inner.cpu_write(address, value);
     }
+
     fn tick(&mut self, t_cycles: u32) {
-        self.elapsed_t_cycles = self.elapsed_t_cycles.saturating_add(t_cycles);
+        let already_advanced = u32::from(self.cycle_progress).min(t_cycles);
+        self.advance_t_cycles(t_cycles.saturating_sub(already_advanced));
+        self.cycle_progress = 0;
     }
+
     fn pending_interrupts(&mut self) -> u8 { self.inner.cpu_pending_interrupts() }
+
     fn acknowledge_interrupt(&mut self, bit: u8) {
-        self.trace.push(CpuBusOperation::InterruptAcknowledge { bit });
+        self.trace.push(
+            CpuBusOperation::InterruptAcknowledge { bit },
+            self.sample_offset(),
+        );
         self.inner.acknowledge_interrupt(bit);
     }
+
     fn stop(&mut self) -> bool {
         let speed_switched = self.inner.handle_stop();
-        self.trace.push(CpuBusOperation::Stop { speed_switched });
+        self.trace.push(
+            CpuBusOperation::Stop { speed_switched },
+            self.sample_offset(),
+        );
         speed_switched
     }
+
     fn stalled(&self) -> bool { self.inner.cpu_stalled() }
 }
 
-/// One deterministic machine-cycle dispatch point for all clocked devices.
+/// One deterministic T-cycle dispatch point for all clocked devices.
 #[derive(Debug, Default, Clone, Copy)]
 struct MachineScheduler;
 
 impl MachineScheduler {
+    fn advance_t_cycle(bus: &mut MemoryBus, ppu: &mut Ppu, advance_dot: bool) -> bool {
+        bus.tick(1);
+        if !advance_dot {
+            return false;
+        }
+        let frame_ready = ppu.tick(bus, 1);
+        bus.tick_apu(1);
+        bus.cartridge_mut().advance_cycles(1);
+        frame_ready
+    }
+
+    /// Bulk helper retained for deterministic scheduler tests. Production CPU
+    /// execution uses LiveClockBus and calls advance_t_cycle at each T-cycle.
     fn advance_devices(
         bus: &mut MemoryBus,
         ppu: &mut Ppu,
         cpu_t_cycles: u32,
         cgb_dots: u32,
     ) -> (bool, SchedulerTrace) {
-        // Advance the clock domains at their native granularity instead of
-        // batching all timer ticks before all LCD dots. This lets PPU mode
-        // changes and HBlank DMA become visible at the next CPU machine-cycle
-        // boundary, while timer/serial/OAM-DMA state advances every T-cycle.
-        //
-        // Normal speed maps 1 CPU T-cycle to 1 CGB dot; double speed maps 2
-        // CPU T-cycles to 1 CGB dot. Integer proportional scheduling keeps the
-        // conversion explicit and also handles zero-clock STOP slices.
         if cpu_t_cycles == 0 {
             debug_assert_eq!(cgb_dots, 0, "dot clocks cannot advance while the CPU oscillator is stopped");
             return (false, SchedulerTrace::CPU_STEP);
         }
-
         debug_assert!(
             cgb_dots == cpu_t_cycles || cgb_dots.saturating_mul(2) == cpu_t_cycles,
             "unsupported CPU T-cycle to CGB-dot ratio"
@@ -192,18 +267,12 @@ impl MachineScheduler {
         let mut frame_ready = false;
         let mut dots_advanced = 0u32;
         for elapsed_t_cycles in 1..=cpu_t_cycles {
-            bus.tick(1);
-
             let target_dots = ((u64::from(elapsed_t_cycles) * u64::from(cgb_dots))
                 / u64::from(cpu_t_cycles)) as u32;
-            while dots_advanced < target_dots {
-                frame_ready |= ppu.tick(bus, 1);
-                bus.tick_apu(1);
-                bus.cartridge_mut().advance_cycles(1);
-                dots_advanced += 1;
-            }
+            let advance_dot = dots_advanced < target_dots;
+            if advance_dot { dots_advanced += 1; }
+            frame_ready |= Self::advance_t_cycle(bus, ppu, advance_dot);
         }
-
         debug_assert_eq!(dots_advanced, cgb_dots);
         (frame_ready, SchedulerTrace::CPU_STEP)
     }
@@ -223,7 +292,7 @@ pub struct StepOutcome {
     pub timeline: MachineTimeline,
     /// Device dispatch order applied after each machine-cycle slice.
     pub scheduler: SchedulerTrace,
-    /// Ordered logical CPU bus operations; no cycle offsets are implied.
+    /// Ordered CPU bus operations with T-cycle sample offsets.
     pub bus: CpuBusTrace,
 }
 
@@ -500,8 +569,9 @@ impl GameBoy {
             raised |= outcome.machine.interrupts.raised;
             cleared |= outcome.machine.interrupts.cleared;
             oscillator_stopped = outcome.machine.clock.oscillator_stopped;
-            for operation in outcome.machine.bus.iter() {
-                bus_trace.push(operation);
+            let trace_offset = cpu_t_cycles.saturating_sub(u16::from(outcome.machine.clock.cpu_t_cycles));
+            for (offset, operation) in outcome.machine.bus.timed_iter() {
+                bus_trace.push(operation, offset.saturating_add(trace_offset));
             }
             bus_trace.overflowed |= outcome.machine.bus.overflowed;
 
@@ -555,22 +625,17 @@ impl GameBoy {
     ) -> Result<MachineMicroStepOutcome, CpuFault> {
         let double_speed_during_step = self.bus.double_speed();
         let requested_before = self.bus.interrupt_flags() & 0x1F;
-        let (cpu, elapsed_t_cycles, bus_trace) = {
-            let mut cpu_bus = DeferredClockBus::new(&mut self.bus);
+        let (cpu, elapsed_t_cycles, dots, frame_ready, bus_trace) = {
+            let mut cpu_bus = LiveClockBus::new(
+                &mut self.bus, &mut self.ppu, double_speed_during_step,
+            );
             let outcome = self.cpu.step_micro_op(&mut cpu_bus, state)?;
-            let (elapsed, trace) = cpu_bus.into_parts();
-            (outcome, elapsed, trace)
+            let (elapsed, dots, frame_ready, trace) = cpu_bus.into_parts();
+            (outcome, elapsed, dots, frame_ready, trace)
         };
         let oscillator_stopped = self.cpu.is_stopped();
-        let cpu_t_cycles = if oscillator_stopped { 0 } else {
-            elapsed_t_cycles.min(u32::from(u16::MAX)) as u16
-        };
-        let dots = if oscillator_stopped { 0 } else if double_speed_during_step {
-            u32::from(cpu_t_cycles) / 2
-        } else { u32::from(cpu_t_cycles) };
-        let (frame_ready, scheduler) = MachineScheduler::advance_devices(
-            &mut self.bus, &mut self.ppu, u32::from(cpu_t_cycles), dots,
-        );
+        let cpu_t_cycles = elapsed_t_cycles.min(u32::from(u16::MAX)) as u16;
+        let scheduler = SchedulerTrace::CPU_STEP;
         if self.gba_legacy_handoff.is_some() {
             self.gba_legacy_elapsed_dots =
                 self.gba_legacy_elapsed_dots.saturating_add(u64::from(dots));
