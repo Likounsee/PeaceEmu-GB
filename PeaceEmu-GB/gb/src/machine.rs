@@ -493,6 +493,21 @@ mod tests {
     }
 
     #[test]
+    fn step_outcome_hides_pending_interrupts_while_oam_dma_owns_the_bus() {
+        let mut gb=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
+        gb.cpu_mut().pc=0xFF80; // HRAM execution remains available during OAM DMA
+        gb.bus_mut().write(0xFF80,0x00); // NOP
+        gb.bus_mut().write(0xFFFF,0x04);
+        gb.request_interrupt(2);
+        gb.bus_mut().write(0xFF46,0xC0);
+
+        let outcome=gb.step().unwrap();
+        assert_ne!(outcome.interrupts.requested&0x04,0);
+        assert_ne!(outcome.interrupts.enabled&0x04,0);
+        assert_eq!(outcome.interrupts.pending&0x04,0);
+    }
+
+    #[test]
     fn step_outcome_exposes_agb_clock_delta_and_absolute_position() {
         let metadata=GbaLegacyHandoffMetadata {
             arm7_pc:0x100,arm7_next_pc:0xF8,cartridge_detected:true,
