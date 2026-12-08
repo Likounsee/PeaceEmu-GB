@@ -220,6 +220,7 @@ fn boot_gb_cartridge_through_gba_bios(
                 cartridge_detected: request.cartridge_detected,
                 cgb_mode_requested: request.cgb_mode_requested,
                 stop_keyinput: request.stop_keyinput,
+                gba_master_cycles_at_handoff: request.gba_master_cycles_at_handoff,
             };
             return match cgb_boot_rom {
                 Some(boot_rom) => GameBoy::from_cartridge_with_gba_legacy_handoff_and_boot_rom(
@@ -573,6 +574,7 @@ mod tests {
         assert!(handoff.cgb_mode_requested);
         assert!(handoff.arm7_pc >= 8);
         assert!(handoff.arm7_next_pc < 0x4000);
+        assert!(handoff.gba_master_cycles_at_handoff > 0, "handoff must retain the stopped AGB scheduler epoch");
     }
 
     #[test]
@@ -617,7 +619,7 @@ mod tests {
         assert_eq!(game.cpu().b, 0x42);
         assert_eq!(game.cpu().c, 0xA5);
         assert_eq!(game.bus().read(0), 0xFA, "boot overlay must survive save/load");
-        assert_eq!(game.gba_legacy_handoff(), Some(handoff), "request provenance must survive save/load");
+        assert_eq!(game.gba_legacy_handoff(), Some(handoff), "request provenance and AGB cycle epoch must survive save/load");
     }
 
     #[test]
