@@ -261,7 +261,8 @@ impl GameBoy {
                 &&handoff.cartridge_detected
                 &&handoff.cgb_mode_requested
                 &&handoff.arm7_pc>=8
-                &&handoff.arm7_next_pc<0x4000);
+                &&handoff.arm7_next_pc<0x4000
+                &&handoff.gba_master_cycles_at_handoff>0);
         self.bus.mode()==self.mode&&self.bus.is_valid()&&self.ppu.is_valid()&&self.cpu.is_valid()
             &&handoff_valid
             &&self.bus.read(0xFF44)==visible_ly&&self.bus.read(0xFF41)&3==self.ppu.mode() as u8
@@ -430,6 +431,26 @@ mod tests {
             cgb_mode_requested: true,
             stop_keyinput: 0x03FF,
             gba_master_cycles_at_handoff: 123_456,
+        };
+        let result = GameBoy::from_cartridge_with_gba_legacy_handoff(
+            Cartridge::from_bytes(rom(true)).unwrap(),
+            ModelSelection::GbaCompatibility,
+            vec![0; 0x40000].into_boxed_slice(),
+            vec![0; 0x8000].into_boxed_slice(),
+            metadata,
+        );
+        assert!(matches!(result, Err(CartridgeError::InvalidGbaLegacyHandoffMetadata)));
+    }
+
+    #[test]
+    fn gba_handoff_metadata_requires_a_nonzero_agb_clock_epoch() {
+        let metadata = GbaLegacyHandoffMetadata {
+            arm7_pc: 0x100,
+            arm7_next_pc: 0xF8,
+            cartridge_detected: true,
+            cgb_mode_requested: true,
+            stop_keyinput: 0x03FF,
+            gba_master_cycles_at_handoff: 0,
         };
         let result = GameBoy::from_cartridge_with_gba_legacy_handoff(
             Cartridge::from_bytes(rom(true)).unwrap(),
