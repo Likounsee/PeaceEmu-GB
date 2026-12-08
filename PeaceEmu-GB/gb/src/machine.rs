@@ -1552,7 +1552,8 @@ mod tests {
         game.run_for_master_dots(64).unwrap();
         let expected = game.timeline();
         assert!(expected.cpu_t_cycles >= expected.cgb_dots);
-        assert_eq!(expected.steps, game.cpu().instructions);
+        assert!(expected.steps > game.cpu().instructions,
+            "multi-cycle instructions must dispatch the machine scheduler between micro-operations");
         let state = game.save_state().unwrap();
 
         game.step().unwrap();
