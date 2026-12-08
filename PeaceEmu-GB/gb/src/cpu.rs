@@ -97,6 +97,10 @@ enum CpuMicroPhase {
     AbsoluteWriteA { address: u16, value: u8 },
     RelativeOffset { condition: Option<u8> },
     RelativeJumpInternal { target: u16 },
+    InterruptInternal { vector: u16, return_address: u16 },
+    InterruptPushHigh { vector: u16, return_address: u16 },
+    InterruptPushLow { vector: u16, return_address: u16 },
+    InterruptVector { vector: u16 },
 }
 
 /// Result of advancing the CPU by one micro-operation.
@@ -248,7 +252,19 @@ impl Sm83 {
 
         if matches!(state.phase, CpuMicroPhase::Fetch) {
             let pending = bus.pending_interrupts();
-            if (self.ime && pending != 0) || self.halted {
+            if self.ime && pending != 0 {
+                let bit = pending.trailing_zeros() as u8;
+                let vector = 0x40 + u16::from(bit) * 8;
+                let return_address = self.pc;
+                self.ime = false;
+                self.ime_delay = 0;
+                self.halted = false;
+                bus.acknowledge_interrupt(bit);
+                state.phase = CpuMicroPhase::InterruptInternal { vector, return_address };
+                bus.tick(4);
+                return Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 });
+            }
+            if self.halted {
                 let cycles = self.step(bus)?;
                 return Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::AtomicFallback, machine_cycles: cycles });
             }
@@ -598,6 +614,31 @@ impl Sm83 {
                 }
                 CpuMicroPhase::AbsoluteWriteA { address, value } => {
                     bus.write8(address, value);
+                    self.retire_micro_instruction();
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
+                }
+                CpuMicroPhase::InterruptInternal { vector, return_address } => {
+                    state.phase = CpuMicroPhase::InterruptPushHigh { vector, return_address };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::InterruptPushHigh { vector, return_address } => {
+                    self.sp = self.sp.wrapping_sub(1);
+                    bus.write8(self.sp, (return_address >> 8) as u8);
+                    state.phase = CpuMicroPhase::InterruptPushLow { vector, return_address };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::InterruptPushLow { vector, return_address } => {
+                    self.sp = self.sp.wrapping_sub(1);
+                    bus.write8(self.sp, return_address as u8);
+                    state.phase = CpuMicroPhase::InterruptVector { vector };
+                    bus.tick(4);
+                    Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::MicroOperation, machine_cycles: 1 })
+                }
+                CpuMicroPhase::InterruptVector { vector } => {
+                    self.pc = vector;
                     self.retire_micro_instruction();
                     bus.tick(4);
                     Ok(CpuMicroStepOutcome { kind: CpuMicroStepKind::InstructionRetired, machine_cycles: 1 })
