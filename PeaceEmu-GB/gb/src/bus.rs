@@ -66,7 +66,6 @@ pub struct MemoryBus {
     // are the backing stores for CGB WRAM and VRAM.
     vram: Box<[u8]>,
     wram: Box<[u8]>,
-    gba_legacy_ram: Option<GbaLegacyRam>,
     oam: Box<[u8]>,
     hram: Box<[u8]>,
     io: Box<[u8]>,
@@ -93,6 +92,9 @@ pub struct MemoryBus {
     obj_palette_ram: Box<[u8]>,
     bg_palette_index: u8,
     obj_palette_index: u8,
+    // Appended with a default so pre-legacy GB save states keep decoding.
+    #[serde(default)]
+    gba_legacy_ram: Option<GbaLegacyRam>,
 }
 fn fill_compatibility_palette(ram: &mut [u8]) {
     // Neutral four-shade fallback when the CGB boot ROM is skipped.
