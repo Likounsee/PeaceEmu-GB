@@ -1578,6 +1578,7 @@ mod dma_execution_tests {
     #[test]
     fn legacy_mode_switch_requires_bios_request_and_halt() {
         let mut gba = test_gba();
+        gba.set_game_boy_cartridge_detected(true);
         gba.cpu.pc = 0x100;
         assert!(!gba.is_legacy_mode_switch_pending());
 
