@@ -1151,14 +1151,14 @@ mod tests {
         game.bus.write(0xFE03,0);
         game.bus.write(0xFF40,0x93);
         game.ppu.tick(&mut game.bus,1);
-        assert_eq!(game.ppu.selected_sprite_count,1);
+        assert_eq!(game.ppu.selected_sprite_count(),1);
         game.bus.write(0xFE01,80);
 
         let state=game.save_state().unwrap();
         let mut restored=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
         restored.load_state(&state).unwrap();
-        assert_eq!(restored.ppu.selected_sprite_count,1);
-        assert_eq!(restored.ppu.selected_sprites[0].x,0);
+        assert_eq!(restored.ppu.selected_sprite_count(),1);
+        assert_eq!(restored.ppu.selected_sprite_x(0).unwrap(),0);
     }
 
     #[test]
@@ -1187,7 +1187,7 @@ mod tests {
         legacy.extend_from_slice(&payload);
         let mut restored=GameBoy::from_rom(rom(false),ModelSelection::Auto).unwrap();
         restored.load_state(&legacy).unwrap();
-        assert_eq!(restored.ppu.selected_sprite_count,2);
+        assert_eq!(restored.ppu.selected_sprite_count(),2);
     }
 
     #[test]

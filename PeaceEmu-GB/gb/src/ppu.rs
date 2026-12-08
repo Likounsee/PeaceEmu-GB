@@ -111,6 +111,12 @@ impl Ppu {
     #[inline] pub fn line(&self)->u8 { self.line }
     #[inline] pub fn mode(&self)->PpuMode { self.mode }
     #[inline] pub fn frame_count(&self)->u64 { self.frame_count }
+    #[cfg(test)]
+    pub(crate) fn selected_sprite_count(&self)->u8 { self.selected_sprite_count }
+    #[cfg(test)]
+    pub(crate) fn selected_sprite_x(&self,index:usize)->Option<i16> {
+        self.selected_sprites.get(index).filter(|_|index<usize::from(self.selected_sprite_count)).map(|sprite|sprite.x)
+    }
     #[inline] pub fn framebuffer(&self)->&[u32] { &self.framebuffer[..] }
 
     /// Rebuild the scanline selection when restoring a pre-v5 save state.
