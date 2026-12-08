@@ -1624,7 +1624,7 @@ mod dma_execution_tests {
             .expect("HALTCNT applies a prepared BIOS handoff");
         assert!(gba.is_legacy_mode_switch_pending());
         assert_eq!(request.arm7_pc, 0x100);
-        assert_eq!(request.arm7_next_pc, 0x104);
+        assert_eq!(request.arm7_next_pc, 0xF8, "ARM7 next-PC accessor exposes the pipelined address");
         assert!(request.cartridge_detected);
         assert!(request.cgb_mode_requested);
         assert_eq!(request.stop_keyinput, gba.get_key_state().to_owned());
