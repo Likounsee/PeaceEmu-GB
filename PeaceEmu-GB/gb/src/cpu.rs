@@ -934,17 +934,28 @@ mod tests {
     }
 
     #[test]
-    fn micro_step_marks_unmigrated_call_as_atomic_fallback() {
+    fn micro_step_splits_call_into_six_machine_cycles() {
         let mut bus = TestBus::default();
         bus.mem[0x0100..0x0103].copy_from_slice(&[0xCD, 0x08, 0x01]); // CALL $0108
         let mut cpu = Sm83::new();
         let mut state = CpuMicroState::default();
 
-        let outcome = cpu.step_micro_op(&mut bus, &mut state).unwrap();
-        assert_eq!(outcome.kind, CpuMicroStepKind::AtomicFallback);
-        assert_eq!(outcome.machine_cycles, 6);
+        for cycle in 0..6 {
+            let outcome = cpu.step_micro_op(&mut bus, &mut state).unwrap();
+            assert_eq!(outcome.kind, if cycle == 5 {
+                CpuMicroStepKind::InstructionRetired
+            } else {
+                CpuMicroStepKind::MicroOperation
+            });
+            assert_eq!(outcome.machine_cycles, 1);
+            if cycle < 5 { assert_eq!(cpu.pc, 0x0103); }
+        }
         assert_eq!(cpu.pc, 0x0108);
+        assert_eq!(cpu.sp, 0xFFFC);
+        assert_eq!(bus.mem[0xFFFD], 0x01);
+        assert_eq!(bus.mem[0xFFFC], 0x03);
         assert_eq!(bus.ticks, 24);
+        assert!(state.is_instruction_boundary());
     }
 
     #[test]
