@@ -794,7 +794,6 @@ impl GameBoyAdvance {
             frame_overshoot: 0,
             interruptible_frame_overshoot: 0,
             last_keyinput,
-            legacy_ram_transferred: false,
         })
     }
 
