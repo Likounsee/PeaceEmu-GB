@@ -1602,6 +1602,28 @@ mod tests {
     }
 
     #[test]
+    fn hblank_dma_begins_and_consumes_cycles_inside_the_same_scheduler_slice() {
+        let mut game = GameBoy::from_rom(rom(true), ModelSelection::Auto).unwrap();
+        game.ppu.reset_for_boot();
+        game.bus_mut().write(0xFF40, 0x91);
+        game.bus_mut().write(0xFF51, 0xC0);
+        game.bus_mut().write(0xFF52, 0x00);
+        game.bus_mut().write(0xFF53, 0x00);
+        game.bus_mut().write(0xFF54, 0x00);
+        game.bus_mut().write(0xFF55, 0x80); // one 16-byte HBlank DMA block
+
+        MachineScheduler::advance_devices(&mut game.bus, &mut game.ppu, 251, 251);
+        assert_eq!(game.ppu().dot(), 251);
+        assert_eq!(game.bus().hdma_cycles_remaining(), 0);
+
+        // Dot 252 enters HBlank on the second T-cycle. The remaining two
+        // T-cycles of this same four-cycle slice must already consume DMA time.
+        MachineScheduler::advance_devices(&mut game.bus, &mut game.ppu, 4, 4);
+        assert_eq!(game.ppu().dot(), 255);
+        assert_eq!(game.bus().hdma_cycles_remaining(), 30);
+    }
+
+    #[test]
     fn machine_timeline_accumulates_real_clock_domains_and_survives_save_load() {
         let mut game = GameBoy::from_rom(rom(false), ModelSelection::Auto).unwrap();
         let first = game.step().unwrap();
