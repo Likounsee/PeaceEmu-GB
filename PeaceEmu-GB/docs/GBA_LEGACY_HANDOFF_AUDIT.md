@@ -111,7 +111,7 @@ This records the transition's provenance; it does not claim that the GBA GPU, ti
 - `InterruptSnapshot` reports IF requests, IE enables, CPU-visible pending lines (including HDMA CPU-stall arbitration), and IF bits raised/cleared across the atomic step. It observes both CPU-bus timer/serial/DMA work and PPU events produced before the step returns.
 - A CGB STOP speed-switch step is attributed to the speed active before the switch; the next step uses the new speed. The timer/serial/DMA domains remain clocked in CPU T-cycles, while PPU/APU/cartridge domains advance in CGB dots.
 
-This is an observable synchronization contract for a future lifecycle scheduler, not a shared event queue. CPU memory accesses and timer/serial/DMA ticking still occur inside the SM83 bus interface, while PPU/APU/cartridge advancement remains after the instruction. Interrupt edge reporting is instruction-step granularity; it is not a claim of sub-instruction bus-cycle accuracy.
+This is an observable synchronization contract, not a general-purpose priority event queue. CPU memory accesses are sampled before the corresponding T3 edge; CPU-clocked devices and dot-clocked devices then advance, collect interrupt requests, and commit IF once at the end of that edge. A device request therefore wins over a CPU IF clear/interrupt acknowledge immediately preceding the same edge, and simultaneous request sources are combined with bitwise OR. Interrupt edge reporting remains instruction-step granularity; this does not model sub-T-cycle electrical arbitration.
 
 ### Display/PPU boundary audit
 
@@ -181,16 +181,16 @@ This audit is a source-level architecture review. It does not claim cycle-accura
 - Both bounded runners now consume the actual clock deltas emitted by `GameBoy::step`, instead of estimating elapsed dots from machine-cycle counts. This counts the STOP fetch cycle correctly while preventing later stopped polls from consuming the requested time budget.
 - Timeline counters are serialized in save-state format v4. Explicit v1/v2/v3 payload decoders migrate older states with zero cumulative timeline history rather than inventing elapsed time. Existing GBA handoff elapsed-dot provenance remains preserved when migrating v3.
 - Save-state validation checks the scheduler frame count against the PPU frame counter and, for GBA handoff machines, checks that cumulative CGB dots agree with the post-handoff elapsed-dot counter.
-- This is a persistent monotonic timeline and an accounting boundary, not yet a shared priority event queue. Device clocks now advance per T-cycle, while electrical event priority at a shared edge remains simplified.
+- This is a persistent monotonic timeline and an accounting boundary, not yet a shared priority event queue. Device clocks advance per T-cycle, with a shared interrupt-request commit point at each edge; exact sub-T-cycle electrical priority remains out of scope.
 
 
 ## Instruction-boundary and machine-cycle device scheduling
 
 - The SM83 runs against a `LiveClockBus` connected to the same `MemoryBus` and PPU. Every requested CPU T-cycle advances timer/serial/DMA immediately; each corresponding LCD dot advances PPU (including HBlank DMA), APU and cartridge/RTC.
 - Production execution no longer defers device clocks until the CPU micro-operation returns. `MachineScheduler::advance_t_cycle` is called while the CPU cycle is in progress; the bulk `advance_devices` helper remains for focused scheduler tests.
-- `StepOutcome.scheduler` exposes a fixed-size, allocation-free phase trace (`CpuExecution`, `CpuClockDevices`, `Video`, `Audio`, `Cartridge`). A regression test locks down the order.
+- `StepOutcome.scheduler` exposes a fixed-size, allocation-free phase trace (`CpuExecution`, `CpuClockDevices`, `Video`, `Audio`, `Cartridge`, `InterruptArbitration`). Device requests are committed only after all participating devices have advanced for the edge.
 - The public `GameBoy::step` API still returns one completed instruction, but internally drains resumable CPU micro-operations. Each memory access advances to the T3 bus sample, executes against the live bus state, then completes the remaining T-cycles; DMA stalls retain the in-flight cursor.
-- This is not yet a fully electrical bus model. T1/T2/T3/T4 are represented at machine-cycle granularity, bus accesses are sampled in T3, and same-T-cycle event priority plus sub-T-cycle address/data transitions remain simplified.
+- This is not yet a fully electrical bus model. T1/T2/T3/T4 are represented at machine-cycle granularity, bus accesses are sampled in T3, and sub-T-cycle address/data transitions remain simplified.
 
 
 ## Ordered CPU bus-operation trace
@@ -207,7 +207,7 @@ This audit is a source-level architecture review. It does not claim cycle-accura
 - Multi-cycle families expose their actual machine-cycle boundaries: immediate and 16-bit loads, register/memory transfers, ALU operations on `(HL)`, read-modify-write, indirect accumulator transfers, relative/absolute/conditional branches, CALL/RET/RETI, PUSH/POP/RST, interrupt entry, CB operations, STOP/HALT, 16-bit arithmetic, immediate ALU, high-page I/O, signed SP arithmetic and absolute `LD (a16),SP`.
 - CB `BIT (HL)` performs a read without a write; other CB read-modify-write forms separate the read and write cycles. Interrupt entry is split into acknowledge/internal/stack/vector phases. HALT idle is resumable and wakes on pending interrupt; the HALT bug suppresses only the next opcode-fetch increment.
 - `GameBoy::step_micro_op` sends each micro-operation through the central timer/DMA, PPU, APU, cartridge, interrupt and timeline scheduler. The serializable CPU cursor must be saved alongside the machine state when using this API.
-- The CPU decoder still retires resumable work at machine-cycle boundaries, but the production adapter now samples memory in T3 and advances devices on every T-cycle. The exact electrical bus waveform, sub-T-cycle address/data timing and same-edge event priority are not modeled. The AGB-to-SM83 physical bus/CPU/PPU ownership transition and internal CGB system-ROM phase remain separate unfinished work.
+- The CPU decoder still retires resumable work at machine-cycle boundaries, but the production adapter now samples memory in T3 and advances devices on every T-cycle. The exact electrical bus waveform and sub-T-cycle address/data timing are not modeled. Same-T-cycle interrupt arbitration is now explicit: timer/serial and PPU requests are accumulated while devices advance, then OR-latched into IF once at the edge boundary. The AGB-to-SM83 physical bus/CPU/PPU ownership transition and internal CGB system-ROM phase remain separate unfinished work.
 
 
 ## T-cycle device-clock dispatch (incremental)
@@ -232,4 +232,4 @@ The production SM83 path now uses `LiveClockBus` rather than a deferred bus adap
 - `CpuBusTrace::timed_iter` reports instruction-relative T-cycle sample offsets. Tests assert T3 offsets for opcode/immediate/data reads and writes.
 - STOP's opcode and padding are fetched in the same machine cycle. The cycle finishes at the old speed before DIV reset/speed-switch handling; ordinary STOP then freezes subsequent device clocks.
 
-The model is now T-cycle aware for device progression and T3 bus sampling, but it is not a full transistor/electrical bus model: address setup, data hold, exact edge priority for simultaneous PPU/DMA/timer events, and sub-T-cycle arbitration remain simplified. The actual AGB-to-SM83 CPU/bus/PPU ownership transfer and internal CGB system-ROM phase remain unfinished.
+The model is now T-cycle aware for device progression, T3 bus sampling, and same-edge interrupt arbitration. At each edge, timer/serial and PPU sources contribute to a shared IF request mask; requests are committed once after the device phase, so requests are deterministic and cannot overwrite one another. Address setup, data hold, exact bus/DMA ownership transitions and sub-T-cycle arbitration remain simplified. The actual AGB-to-SM83 CPU/bus/PPU ownership transfer and internal CGB system-ROM phase remain unfinished.
