@@ -1387,31 +1387,46 @@ mod tests {
     }
 
     #[test]
-    fn microcoded_call_and_ret_preserve_stack_bus_order_and_return_address() {
+    fn microcoded_call_and_ret_preserve_stack_order_and_resume_from_save_state() {
         let mut bytes = rom(false);
         bytes[0x0100..0x0103].copy_from_slice(&[0xCD, 0x08, 0x01]); // CALL $0108
         bytes[0x0108] = 0xC9; // RET
-        let mut game = GameBoy::from_rom(bytes, ModelSelection::Auto).unwrap();
+        let mut game = GameBoy::from_rom(bytes.clone(), ModelSelection::Auto).unwrap();
         let mut cursor = CpuMicroState::default();
 
-        for _ in 0..6 {
+        // Stop after the target operand has been fetched but before CALL's
+        // internal cycle and stack writes.
+        for _ in 0..3 {
             let outcome = game.step_micro_op(&mut cursor).unwrap();
             assert_eq!(outcome.cpu.machine_cycles, 1);
         }
-        assert_eq!(game.cpu().pc, 0x0108);
-        assert_eq!(game.cpu().sp, 0xFFFC);
-        assert_eq!(game.bus().read(0xFFFD), 0x01);
-        assert_eq!(game.bus().read(0xFFFC), 0x03);
-        assert!(cursor.is_instruction_boundary());
+        assert!(!cursor.is_instruction_boundary());
+        let machine_state = game.save_state().unwrap();
+        let cursor_bytes = bincode::serde::encode_to_vec(&cursor, bincode::config::standard()).unwrap();
+        let (mut restored_cursor, consumed): (CpuMicroState, usize) =
+            bincode::serde::decode_from_slice(&cursor_bytes, bincode::config::standard()).unwrap();
+        assert_eq!(consumed, cursor_bytes.len());
+
+        let mut restored = GameBoy::from_rom(bytes, ModelSelection::Auto).unwrap();
+        restored.load_state(&machine_state).unwrap();
+        for _ in 0..3 {
+            let outcome = restored.step_micro_op(&mut restored_cursor).unwrap();
+            assert_eq!(outcome.cpu.machine_cycles, 1);
+        }
+        assert_eq!(restored.cpu().pc, 0x0108);
+        assert_eq!(restored.cpu().sp, 0xFFFC);
+        assert_eq!(restored.bus().read(0xFFFD), 0x01);
+        assert_eq!(restored.bus().read(0xFFFC), 0x03);
+        assert!(restored_cursor.is_instruction_boundary());
 
         for _ in 0..4 {
-            let outcome = game.step_micro_op(&mut cursor).unwrap();
+            let outcome = restored.step_micro_op(&mut restored_cursor).unwrap();
             assert_eq!(outcome.cpu.machine_cycles, 1);
         }
-        assert_eq!(game.cpu().pc, 0x0103);
-        assert_eq!(game.cpu().sp, 0xFFFE);
-        assert!(cursor.is_instruction_boundary());
-        assert_eq!(game.timeline().cpu_t_cycles, 40);
+        assert_eq!(restored.cpu().pc, 0x0103);
+        assert_eq!(restored.cpu().sp, 0xFFFE);
+        assert!(restored_cursor.is_instruction_boundary());
+        assert_eq!(restored.timeline().cpu_t_cycles, 40);
     }
 
     #[test]
