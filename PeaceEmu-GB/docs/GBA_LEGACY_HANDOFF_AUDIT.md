@@ -198,3 +198,12 @@ This audit is a source-level architecture review. It does not claim cycle-accura
 - StepOutcome exposes this ordered logical bus trace, allowing tests and future CPU micro-operation work to inspect the exact order of externally visible operations.
 - The trace intentionally has no cycle offsets: the current CPU still executes an entire instruction atomically and reports aggregate elapsed T-cycles. Do not interpret operation order as cycle-accurate bus timing. The next CPU refactor must move fetch/read/write/idle boundaries into resumable machine-cycle micro-operations before attaching timestamps.
 - Regression tests cover opcode fetch followed by an indirect memory read and opcode fetch followed by a memory write.
+
+
+## Resumable SM83 micro-operation execution
+
+- Added a serializable `CpuMicroState` cursor and `Sm83::step_micro_op`, with explicit outcomes for a single micro-operation, instruction retirement, a stalled CPU, STOP, and atomic fallback.
+- The first migrated instruction slice executes register-only one-cycle instructions, `LD r,d8`, `LD A,(HL)`, `LD (HL),A`, and `JP a16` over separate machine-cycle calls. Each migrated call reports one machine cycle; tests assert register/memory effects occur only on the correct later cycle.
+- Added `GameBoy::step_micro_op`, which routes each migrated micro-operation through the same central timer/DMA, PPU, APU, cartridge, interrupt and timeline scheduler. Legacy fallback instructions remain explicitly atomic and are advanced as a batch.
+- The micro-operation cursor is serializable separately from the machine save state. A regression test saves both while `LD B,d8` is between opcode fetch and operand read, restores them independently, and completes the instruction with continuous clocks.
+- Scope limitation: this is a vertical slice, not full SM83 microcode. CALL/RET, interrupt entry, CB memory operations, STOP and most remaining opcodes still use the atomic fallback. The scheduler does not yet model sub-T-cycle bus phases or arbitration at individual electrical edges.
