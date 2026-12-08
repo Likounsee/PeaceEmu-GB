@@ -1158,6 +1158,44 @@ mod tests {
         fn stalled(&self)->bool{self.stalled}
     }
     #[test]
+    fn micro_step_covers_every_cb_opcode_with_expected_machine_cycles() {
+        for opcode in 0u16..=255 {
+            let opcode = opcode as u8;
+            let mut bus = TestBus::default();
+            bus.mem[0x0100..0x0102].copy_from_slice(&[0xCB, opcode]);
+            bus.mem[0xC000] = 0xA5;
+            let mut cpu = Sm83::new();
+            cpu.set_hl(0xC000);
+            let mut state = CpuMicroState::default();
+            let expected_cycles = if opcode & 7 != 6 {
+                2
+            } else if opcode >> 6 == 1 {
+                3
+            } else {
+                4
+            };
+            let mut cycles = 0;
+            let mut retired = false;
+
+            for _ in 0..4 {
+                let outcome = cpu.step_micro_op(&mut bus, &mut state)
+                    .unwrap_or_else(|error| panic!("CB opcode {opcode:02X}: {error}"));
+                assert_ne!(outcome.kind, CpuMicroStepKind::AtomicFallback, "CB opcode {opcode:02X}");
+                cycles += outcome.machine_cycles;
+                if outcome.kind == CpuMicroStepKind::InstructionRetired {
+                    retired = true;
+                    break;
+                }
+            }
+
+            assert!(retired, "CB opcode {opcode:02X} did not retire");
+            assert_eq!(cycles, expected_cycles, "CB opcode {opcode:02X}");
+            assert_eq!(bus.ticks, u32::from(expected_cycles) * 4, "CB opcode {opcode:02X}");
+            assert!(state.is_instruction_boundary());
+        }
+    }
+
+    #[test]
     fn micro_step_covers_every_legal_base_opcode_without_atomic_fallback() {
         let illegal = [0xD3u8, 0xDB, 0xDD, 0xE3, 0xE4, 0xEB, 0xEC, 0xED, 0xF4, 0xFC, 0xFD];
         for opcode in 0u16..=255 {
