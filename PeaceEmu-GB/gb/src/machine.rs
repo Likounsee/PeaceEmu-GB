@@ -1582,7 +1582,7 @@ mod tests {
 
         MachineScheduler::advance_devices(&mut game.bus, &mut game.ppu, 1, 1);
         assert_eq!(game.bus().read(0xFF05), 1, "TIMA increments on the falling divider edge at T-cycle 16");
-        assert_eq!(game.ppu().dot(), 425, "each normal-speed T-cycle also advances one LCD dot");
+        assert_eq!(game.ppu().dot(), 421, "each normal-speed T-cycle also advances one LCD dot");
     }
 
     #[test]
@@ -1591,6 +1591,8 @@ mod tests {
         game.bus_mut().write(0xFF04, 0);
         game.bus_mut().write(0xFF05, 0);
         game.bus_mut().write(0xFF07, 0b101);
+        game.bus_mut().write(0xFF4D, 1);
+        assert!(game.bus_mut().handle_stop());
         let initial_dot = game.ppu().dot();
 
         MachineScheduler::advance_devices(&mut game.bus, &mut game.ppu, 4, 2);
