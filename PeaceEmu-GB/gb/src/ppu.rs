@@ -202,17 +202,23 @@ impl Ppu {
     }
 
     fn scan_oam_entry(&mut self,bus:&MemoryBus,index:usize) {
-        if index>=40 || self.selected_sprite_count>=10 {return;}
+        if index>=40 {return;}
         let base=index*4;
+
+        // Mode 2 spends one two-dot slot on every OAM entry, even after the
+        // ten-object line limit has been reached. Sample the Y/X pair on each
+        // slot; only the selection latch stops accepting additional matches.
         let y=bus.ppu_read_oam(base);
+        let x=bus.ppu_read_oam(base+1);
+        if self.selected_sprite_count>=10 {return;}
+
         let top=i16::from(y)-16;
         let height=if bus.read(0xFF40)&0x04!=0 {16i16}else{8i16};
         if (self.line as i16)<top || (self.line as i16)>=top+height {return;}
-        // Mode 2 selects by Y and records X/order. Tile and attributes are
-        // sampled later by the sprite fetch path in mode 3; OAM DMA may still
-        // be changing those words after the entry has been selected.
+        // Tile and attributes are sampled later by the sprite fetch path in
+        // mode 3; OAM DMA may still be changing those words after selection.
         let sprite=Sprite {
-            y:top,x:i16::from(bus.ppu_read_oam(base+1))-8,
+            y:top,x:i16::from(x)-8,
             tile:0,attr:0,index:index as u8,
         };
         let slot=usize::from(self.selected_sprite_count);
