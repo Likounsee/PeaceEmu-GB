@@ -208,9 +208,12 @@ impl Ppu {
         let top=i16::from(y)-16;
         let height=if bus.read(0xFF40)&0x04!=0 {16i16}else{8i16};
         if (self.line as i16)<top || (self.line as i16)>=top+height {return;}
+        // Mode 2 selects by Y and records X/order. Tile and attributes are
+        // sampled later by the sprite fetch path in mode 3; OAM DMA may still
+        // be changing those words after the entry has been selected.
         let sprite=Sprite {
             y:top,x:i16::from(bus.ppu_read_oam(base+1))-8,
-            tile:bus.ppu_read_oam(base+2),attr:bus.ppu_read_oam(base+3),index:index as u8,
+            tile:0,attr:0,index:index as u8,
         };
         let slot=usize::from(self.selected_sprite_count);
         self.selected_sprites[slot]=sprite;
@@ -334,23 +337,30 @@ impl Ppu {
         for x in 0..SCREEN_WIDTH {
             let mut winner: Option<(i16,u8,u8,u8)> = None;
             for sprite in sprites {
+                // This scanline renderer has no pixel FIFO yet, so mode-3
+                // sprite attributes are sampled at the render boundary. This
+                // preserves the visible OAM-DMA corruption path instead of
+                // freezing tile/attribute bytes during the earlier mode-2 scan.
+                let oam_base=usize::from(sprite.index)*4;
+                let tile=bus.ppu_read_oam_for_sprite_fetch(oam_base+2);
+                let attr=bus.ppu_read_oam_for_sprite_fetch(oam_base+3);
                 let sx=x as i16-sprite.x;
                 if !(0..8).contains(&sx) {continue;}
                 let mut row=y as i16-sprite.y;
                 let mut col=sx;
-                if sprite.attr&0x40!=0 {row=height-1-row;}
-                if sprite.attr&0x20!=0 {col=7-col;}
-                let mut tile=sprite.tile;
+                if attr&0x40!=0 {row=height-1-row;}
+                if attr&0x20!=0 {col=7-col;}
+                let mut tile=tile;
                 if height==16 {tile&=0xFE;if row>=8 {tile=tile.wrapping_add(1);row-=8;}}
                 let address=0x8000u16+u16::from(tile)*16+(row as u16)*2;
-                let bank=if bus.ppu_color_features_enabled() {(sprite.attr>>3)&1}else{0};
+                let bank=if bus.ppu_color_features_enabled() {(attr>>3)&1}else{0};
                 let low=bus.ppu_read_vram(bank,address);
                 let high=bus.ppu_read_vram(bank,address+1);
                 let bit=7-col as u8;
                 let color=((high>>bit)&1)*2+((low>>bit)&1);
                 if color==0 {continue;}
                 let priority=if bus.ppu_color_features_enabled() {i16::from(sprite.index)} else {sprite.x};
-                let candidate=(priority,sprite.index,color,sprite.attr);
+                let candidate=(priority,sprite.index,color,attr);
                 if winner.is_none_or(|current| (candidate.0,candidate.1)<(current.0,current.1)) {winner=Some(candidate);}
             }
             if let Some((_,_,color,attr))=winner {
@@ -498,6 +508,39 @@ mod tests {
         assert_eq!(ppu.selected_sprite_count,2);
         assert_eq!(ppu.selected_sprites[0].x,0);
         assert_eq!(ppu.selected_sprites[1].x,1);
+    }
+
+    #[test]
+    fn oam_dma_mode3_sprite_fetch_observes_live_tile_and_attributes() {
+        let mut bus=bus();
+        bus.write(0xFF40,0x93);
+        bus.write(0xFF47,0xE4);
+        bus.write(0xFF48,0xE4);
+        bus.write(0xFE00,16);
+        bus.write(0xFE01,8);
+        bus.write(0xFE02,1);
+        bus.write(0x8000+16,0xFF); // Tile 1: visible color 1.
+        bus.write(0x8000+32,0x00); // Tile 2: transparent color 0.
+        let mut ppu=Ppu::new();
+        ppu.tick(&mut bus,80); // Finish mode-2 selection.
+        assert_eq!(ppu.selected_sprite_count,1);
+        assert_eq!(ppu.selected_sprites[0].tile,0);
+
+        for index in 0..4u16 {
+            bus.write(0xC000+index,0);
+        }
+        bus.write(0xC000,16);
+        bus.write(0xC001,8);
+        bus.write(0xC002,2);
+        bus.write(0xC003,0);
+        bus.write(0xFF46,0xC0); // Start DMA during mode 3.
+        for _ in 0..16 {
+            bus.tick_oam_dma_t_cycle(); // Commit the first four OAM bytes.
+        }
+        assert_eq!(bus.ppu_read_oam_for_sprite_fetch(2),2);
+        ppu.tick(&mut bus,173); // Reach HBlank and render the line.
+        assert_eq!(ppu.framebuffer()[0],WHITE,
+            "mode-3 sprite fetch must observe the tile written by active OAM DMA");
     }
 
     #[test]

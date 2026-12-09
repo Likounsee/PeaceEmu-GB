@@ -579,6 +579,11 @@ impl MemoryBus {
         if self.oam_dma_t_cycles_remaining()!=0 { return 0xFF; }
         self.oam.get(index).copied().unwrap_or(0xFF)
     }
+    /// Read OAM from the mode-3 sprite-fetch path. Unlike mode-2 selection,
+    /// this path can observe the word currently being written by OAM DMA.
+    #[inline] pub(crate) fn ppu_read_oam_for_sprite_fetch(&self, index: usize) -> u8 {
+        self.oam.get(index).copied().unwrap_or(0xFF)
+    }
     #[inline] fn hdma_status(&self)->u8 {
         if self.hdma_active {(self.hdma_remaining_blocks.saturating_sub(1) as u8)&0x7F}
         else if self.hdma_remaining_blocks==0 {0xFF}
