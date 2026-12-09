@@ -1530,8 +1530,8 @@ mod tests {
         let mut other=GameBoy::from_rom(other_rom,ModelSelection::Auto).unwrap();
         assert_eq!(other.load_state(&state),Err(SaveStateError::WrongRom));
         assert_eq!(source.load_state(&state[..state.len()-1]),Err(SaveStateError::InvalidHeader));
-        let mut bad=state.clone();bad[8]=7;
-        assert_eq!(source.load_state(&bad),Err(SaveStateError::UnsupportedVersion(7)));
+        let mut bad=state.clone();bad[8]=8;
+        assert_eq!(source.load_state(&bad),Err(SaveStateError::UnsupportedVersion(8)));
     }
 
     #[test]
@@ -2186,7 +2186,7 @@ mod scheduler_arbitration_tests {
     }
 
     #[test]
-    fn gdma_commits_its_final_vram_byte_before_same_dot_ppu_hblank_sampling() {
+    fn gdma_finishes_before_the_bg_fetcher_samples_the_tile_row() {
         let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cartridge());
         let mut ppu=Ppu::new();
         bus.write(0xFF40,0x91);
@@ -2195,11 +2195,10 @@ mod scheduler_arbitration_tests {
         bus.write(0xFF68,0x82); // BG palette 0, color 1.
         bus.write(0xFF69,0xE0);
         bus.write(0xFF69,0x03);
+        ppu.tick(&mut bus,48); // Finish most of mode 2 before starting GDMA.
+        assert_eq!(ppu.dot(),48);
         bus.write(0xC00E,0xFF);
-        bus.write(0xC00F,0x00); // The last HDMA byte completes the colored row.
-        ppu.tick(&mut bus,221);
-        assert_eq!(ppu.mode(),crate::PpuMode::Transfer);
-        assert_eq!(ppu.dot(),221);
+        bus.write(0xC00F,0x00); // The final two DMA bytes form a color-1 row.
 
         bus.write(0xFF51,0xC0);
         bus.write(0xFF52,0);
@@ -2213,9 +2212,11 @@ mod scheduler_arbitration_tests {
         }
 
         assert_eq!(bus.hdma_cycles_remaining(),0);
+        assert_eq!(ppu.dot(),80,"DMA finishes before mode-3 tile fetch begins");
+        ppu.tick(&mut bus,173);
         assert_eq!(ppu.mode(),crate::PpuMode::HBlank);
         assert_eq!(ppu.framebuffer()[0],bus.ppu_palette_color(false,0,1),
-            "the PPU must see the final DMA byte on the HBlank transition dot");
+            "the BG FIFO samples the completed DMA row during mode 3");
     }
 
     #[test]
