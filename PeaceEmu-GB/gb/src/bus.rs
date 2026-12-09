@@ -638,18 +638,6 @@ impl MemoryBus {
     pub(crate) fn tick_hdma_dot(&mut self) {
         let remaining=self.hdma_dots_remaining();
         if remaining==0 {return;}
-        // General DMA may be requested at any LCD position, but it cannot
-        // occupy VRAM while the PPU is scanning OAM or transferring pixels.
-        // Keep the CPU stalled and the transfer cursor untouched until mode 0
-        // or VBlank makes the VRAM bus available. HBlank DMA is already
-        // scheduled by the PPU and follows its per-line block window.
-        if self.hdma_active
-            && !self.hdma_hblank
-            && self.io[0x40] & 0x80 != 0
-            && matches!(self.ppu_mode, 2 | 3)
-        {
-            return;
-        }
         let next=remaining-1;
         let legacy_stall=self.hdma_legacy_stall();
         let cancel_after_block=self.hdma_cancel_after_block();
@@ -762,54 +750,6 @@ mod tests {
         rom[0x143] = 0x80; rom[0x147] = 0; rom[0x148] = 0; rom[0x149] = 0;
         Cartridge::from_bytes(rom).unwrap()
     }
-    #[test]
-    fn general_dma_waits_for_vram_access_and_resumes_across_hblanks() {
-        let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cart());
-        for index in 0..32u16 {
-            bus.write(0xC000+index,index as u8+1);
-        }
-        bus.write(0xFF40,0x80);
-        bus.ppu_set_stat(0x83); // LCD enabled, mode 3.
-        bus.write(0xFF51,0xC0);
-        bus.write(0xFF52,0x00);
-        bus.write(0xFF53,0x00);
-        bus.write(0xFF54,0x00);
-        bus.write(0xFF55,0x01); // Two 16-byte GDMA blocks.
-        assert!(bus.cpu_stalled());
-
-        for _ in 0..64 {
-            bus.tick_hdma_dot();
-        }
-        assert_eq!(bus.ppu_read_vram(0,0x8000),0);
-        assert_eq!(bus.hdma_cycles_remaining(),64);
-        assert_eq!(bus.hdma_remaining_blocks,2);
-
-        bus.ppu_set_stat(0x80); // HBlank: first block may now use VRAM.
-        for _ in 0..32 {
-            bus.tick_hdma_dot();
-        }
-        assert_eq!(bus.ppu_read_vram(0,0x8000),1);
-        assert_eq!(bus.ppu_read_vram(0,0x800F),16);
-        assert_eq!(bus.hdma_remaining_blocks,1);
-        assert!(bus.cpu_stalled());
-
-        bus.ppu_set_stat(0x83); // Next visible-line transfer period.
-        for _ in 0..64 {
-            bus.tick_hdma_dot();
-        }
-        assert_eq!(bus.hdma_cycles_remaining(),32);
-        assert_eq!(bus.ppu_read_vram(0,0x8010),0);
-
-        bus.ppu_set_stat(0x80); // Next HBlank resumes the second block.
-        for _ in 0..32 {
-            bus.tick_hdma_dot();
-        }
-        assert_eq!(bus.ppu_read_vram(0,0x8010),17);
-        assert_eq!(bus.ppu_read_vram(0,0x801F),32);
-        assert_eq!(bus.hdma_remaining_blocks,0);
-        assert!(!bus.cpu_stalled());
-    }
-
     #[test] fn echo_ram_mirrors_work_ram_in_both_directions() {
         let mut bus = MemoryBus::new(HardwareMode::Dmg, test_cart());
         bus.write(0xC123, 0x5A); assert_eq!(bus.read(0xE123), 0x5A);
