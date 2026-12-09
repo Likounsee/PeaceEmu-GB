@@ -696,7 +696,9 @@ mod tests {
         bus.write(0x8000,0xFF); // BG tile 0: color 1
         bus.write(0x8020,0xFF); // OBJ tile 2: color 1
         bus.write(0x9800,0); // BG map tile 0
-        bus.write(0xA000,0x80); // CGB BG attribute: priority over OBJ
+        bus.write(0xFF4F,1);
+        bus.write(0x9800,0x80); // CGB BG attribute: priority over OBJ
+        bus.write(0xFF4F,0);
         bus.write(0xFE00,16);bus.write(0xFE01,8);bus.write(0xFE02,2);
         let mut ppu=Ppu::new();
         let (bg_id,bg_color,_,bg_priority)=ppu.background_pixel(&bus,0x93,0,0);
