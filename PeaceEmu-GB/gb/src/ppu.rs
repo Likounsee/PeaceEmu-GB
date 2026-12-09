@@ -1022,6 +1022,7 @@ mod tests {
         assert!(bg_priority);
         ppu.bg_ids[0]=bg_id;
         ppu.bg_priority[0]=bg_priority;
+        ppu.framebuffer[0]=bg_color;
         ppu.render_sprites(&bus,0x93,0);
         assert_eq!(ppu.framebuffer()[0],bg_color,
             "a nonzero BG pixel with CGB priority hides the OBJ pixel");
