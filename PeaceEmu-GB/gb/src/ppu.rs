@@ -686,6 +686,41 @@ mod tests {
     }
 
     #[test]
+    fn cgb_bg_tile_priority_hides_objects_only_behind_nonzero_bg_pixels() {
+        let mut rom=vec![0;0x8000];
+        rom[0x143]=0x80;rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
+        let mut bus=MemoryBus::new(HardwareMode::Cgb,Cartridge::from_bytes(rom).unwrap());
+        // BG palette color 1 = red; OBJ palette color 1 = blue.
+        bus.write(0xFF68,0x80);bus.write(0xFF69,0x1F);bus.write(0xFF69,0x00);
+        bus.write(0xFF6A,0x80);bus.write(0xFF6B,0x00);bus.write(0xFF6B,0x7C);
+        bus.write(0x8000,0xFF); // BG tile 0: color 1
+        bus.write(0x8020,0xFF); // OBJ tile 2: color 1
+        bus.write(0x9800,0); // BG map tile 0
+        bus.write(0xA000,0x80); // CGB BG attribute: priority over OBJ
+        bus.write(0xFE00,16);bus.write(0xFE01,8);bus.write(0xFE02,2);
+        let mut ppu=Ppu::new();
+        let (bg_id,bg_color,_,bg_priority)=ppu.background_pixel(&bus,0x93,0,0);
+        assert_eq!(bg_id,1);
+        assert_eq!(bg_color,0xFFFF0000);
+        assert!(bg_priority);
+        ppu.bg_ids[0]=bg_id;
+        ppu.bg_priority[0]=bg_priority;
+        ppu.render_sprites(&bus,0x93,0);
+        assert_eq!(ppu.framebuffer()[0],0xFFFF0000,
+            "a nonzero BG pixel with CGB priority hides the OBJ pixel");
+
+        // A priority-marked BG tile with color index zero does not hide OBJ.
+        bus.write(0x8000,0x00);
+        let mut transparent_bg=Ppu::new();
+        let (bg_id,_,_,bg_priority)=transparent_bg.background_pixel(&bus,0x93,0,0);
+        assert_eq!(bg_id,0);
+        transparent_bg.bg_ids[0]=bg_id;
+        transparent_bg.bg_priority[0]=bg_priority;
+        transparent_bg.render_sprites(&bus,0x93,0);
+        assert_eq!(transparent_bg.framebuffer()[0],0xFF0000FF);
+    }
+
+    #[test]
     fn oam_dma_owns_oam_bus_and_ppu_sees_unavailable_entries() {
         let mut bus=bus();
         bus.write(0xFF40,0x93);
