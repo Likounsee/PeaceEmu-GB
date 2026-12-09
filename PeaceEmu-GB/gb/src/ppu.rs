@@ -15,6 +15,16 @@ pub enum PpuMode { HBlank=0, VBlank=1, OamSearch=2, Transfer=3 }
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 struct Sprite { y:i16, x:i16, tile:u8, attr:u8, index:u8 }
 
+/// One selected object decoded for the current scanline's render pass.
+#[derive(Debug, Clone, Copy)]
+struct SpriteLineFetch {
+    x:i16,
+    index:u8,
+    attr:u8,
+    low:u8,
+    high:u8,
+}
+
 /// Pixel-producing PPU. tick consumes LCD dots, not CPU machine cycles.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Ppu {
@@ -340,37 +350,43 @@ impl Ppu {
 
     fn render_sprites_from_selection(&mut self,bus:&MemoryBus,lcdc:u8,y:usize,sprites:&[Sprite]) {
         let height=if lcdc&0x04!=0 {16i16}else{8i16};
+        let cgb=bus.ppu_color_features_enabled();
+
+        // This scanline renderer has no object FIFO yet. Sample each selected
+        // object's live OAM bytes once at the mode-3 render boundary, then
+        // cache its decoded tile row. This keeps the known boundary
+        // approximation while avoiding repeated OAM/VRAM reads for every X.
+        let mut fetched:[Option<SpriteLineFetch>;10]=[None;10];
+        for (slot,sprite) in sprites.iter().enumerate() {
+            let oam_base=usize::from(sprite.index)*4;
+            let tile=bus.ppu_read_oam_for_sprite_fetch(oam_base+2);
+            let attr=bus.ppu_read_oam_for_sprite_fetch(oam_base+3);
+            let mut row=y as i16-sprite.y;
+            if attr&0x40!=0 {row=height-1-row;}
+            let mut tile=tile;
+            if height==16 {tile&=0xFE;if row>=8 {tile=tile.wrapping_add(1);row-=8;}}
+            let address=0x8000u16+u16::from(tile)*16+(row as u16)*2;
+            let bank=if cgb {(attr>>3)&1}else{0};
+            fetched[slot]=Some(SpriteLineFetch {
+                x:sprite.x,index:sprite.index,attr,
+                low:bus.ppu_read_vram(bank,address),
+                high:bus.ppu_read_vram(bank,address+1),
+            });
+        }
+
         for x in 0..SCREEN_WIDTH {
             let mut winner: Option<(i16,u8,u8,u8)> = None;
-            for sprite in sprites {
-                // This scanline renderer has no pixel FIFO yet, so mode-3
-                // sprite attributes are sampled at the render boundary. This
-                // preserves the visible OAM-DMA corruption path instead of
-                // freezing tile/attribute bytes during the earlier mode-2 scan.
-                let oam_base=usize::from(sprite.index)*4;
-                let tile=bus.ppu_read_oam_for_sprite_fetch(oam_base+2);
-                let attr=bus.ppu_read_oam_for_sprite_fetch(oam_base+3);
+            for sprite in fetched.iter().flatten() {
                 let sx=x as i16-sprite.x;
                 if !(0..8).contains(&sx) {continue;}
-                let mut row=y as i16-sprite.y;
-                let mut col=sx;
-                if attr&0x40!=0 {row=height-1-row;}
-                if attr&0x20!=0 {col=7-col;}
-                let mut tile=tile;
-                if height==16 {tile&=0xFE;if row>=8 {tile=tile.wrapping_add(1);row-=8;}}
-                let address=0x8000u16+u16::from(tile)*16+(row as u16)*2;
-                let bank=if bus.ppu_color_features_enabled() {(attr>>3)&1}else{0};
-                let low=bus.ppu_read_vram(bank,address);
-                let high=bus.ppu_read_vram(bank,address+1);
-                let bit=7-col as u8;
-                let color=((high>>bit)&1)*2+((low>>bit)&1);
+                let bit=if sprite.attr&0x20!=0 {sx as u8}else{7-sx as u8};
+                let color=((sprite.high>>bit)&1)*2+((sprite.low>>bit)&1);
                 if color==0 {continue;}
-                let priority=if bus.ppu_color_features_enabled() {i16::from(sprite.index)} else {sprite.x};
-                let candidate=(priority,sprite.index,color,attr);
+                let priority=if cgb {i16::from(sprite.index)} else {sprite.x};
+                let candidate=(priority,sprite.index,color,sprite.attr);
                 if winner.is_none_or(|current| (candidate.0,candidate.1)<(current.0,current.1)) {winner=Some(candidate);}
             }
             if let Some((_,_,color,attr))=winner {
-                let cgb=bus.ppu_color_features_enabled();
                 let bg_nonzero=self.bg_ids[x]!=0;
                 let show=if cgb {
                     !bg_nonzero || lcdc&1==0 || !(self.bg_priority[x] || attr&0x80!=0)
@@ -393,7 +409,6 @@ impl Ppu {
             }
         }
     }
-
     #[inline] fn dmg_color(&self,index:u8,palette:u8)->u32 {
         match (palette>>(index*2))&3 {0=>WHITE,1=>LIGHT,2=>DARK,_=>BLACK}
     }
