@@ -443,7 +443,7 @@ impl Ppu {
                 else if self.dot<80 {PpuMode::OamSearch}
                 else if self.dot<self.transfer_end {PpuMode::Transfer}
                 else {PpuMode::HBlank};
-            if next_mode==PpuMode::Transfer {
+            if next_mode==PpuMode::Transfer && self.bg_fetch_initialized {
                 self.tick_background_pipeline(bus,lcdc);
             }
             if self.mode==PpuMode::Transfer && next_mode==PpuMode::HBlank {
