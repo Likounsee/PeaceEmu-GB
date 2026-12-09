@@ -720,6 +720,38 @@ mod tests {
         ppu.tick(&mut bus,1);
         assert_eq!(ppu.mode(),PpuMode::HBlank);
     }
+    #[test]
+    fn bg_fifo_discards_fine_scroll_pixels_before_emitting_screen_x_zero() {
+        let mut bus=bus();
+        bus.write(0xFF40,0x91);bus.write(0xFF43,1);bus.write(0xFF47,0xE4);
+        bus.write(0x8000,0b0100_0000); // source pixel 1 is color 1
+        bus.write(0x8001,0);
+        let mut ppu=Ppu::new();
+        ppu.tick(&mut bus,93);
+        assert_eq!(ppu.bg_output_x,0);
+        ppu.tick(&mut bus,1);
+        assert_eq!(ppu.bg_output_x,1);
+        assert_eq!(ppu.framebuffer()[0],LIGHT,
+            "SCX fine-scroll discard advances the FIFO before screen pixel zero");
+    }
+
+    #[test]
+    fn window_switch_flushes_bg_fifo_fetches_window_and_advances_window_line() {
+        let mut bus=bus();
+        bus.write(0xFF40,0xB1); // LCD, unsigned tile data, window and BG enabled
+        bus.write(0xFF47,0xE4);
+        bus.write(0xFF4A,0);bus.write(0xFF4B,15); // window begins at screen X=8
+        bus.write(0x8000,0xFF);bus.write(0x8001,0x00); // BG tile 0: color 1
+        bus.write(0x8010,0x00);bus.write(0x8011,0xFF); // window tile 1: color 2
+        bus.write(0x9800,0);bus.write(0x9801,1);
+        let mut ppu=Ppu::new();
+        ppu.tick(&mut bus,259); // mode 3 includes the six-dot window restart
+        assert_eq!(ppu.mode(),PpuMode::HBlank);
+        assert_eq!(ppu.framebuffer()[7],LIGHT);
+        assert_eq!(ppu.framebuffer()[8],DARK);
+        assert_eq!(ppu.window_line,1);
+    }
+
     #[test] fn ly_readback_wraps_to_zero_during_line_153() {
         let mut bus=bus();bus.write(0xFF40,0x91);
         let mut ppu=Ppu::new();
