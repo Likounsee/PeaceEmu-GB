@@ -333,7 +333,8 @@ impl Ppu {
         self.bg_fetch_phase=1; // The window map entry is sampled on the trigger dot.
         self.bg_fetch_phase_dots=0;
         self.fetch_bg_map_entry(bus,lcdc);
-        self.bg_startup_dots=6;
+        // The trigger dot itself is the first of the six restart dots.
+        self.bg_startup_dots=5;
         self.bg_discard_pixels=7u8.saturating_sub(wx);
     }
 
