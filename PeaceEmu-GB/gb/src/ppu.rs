@@ -664,10 +664,13 @@ mod tests {
         rom[0x143]=0x80;rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
         let mut bus=MemoryBus::new(HardwareMode::Cgb,Cartridge::from_bytes(rom).unwrap());
         // OBJ palette 0: color 1 red, color 2 blue.
-        bus.write(0xFF6A,0x80);bus.write(0xFF6B,0x1F);bus.write(0xFF6B,0x00);
-        bus.write(0xFF6B,0x00);bus.write(0xFF6B,0x7C);
+        bus.write(0xFF6A,0x80);
+        // Color 0 = black, color 1 = red, color 2 = blue.
+        for value in [0x00,0x00,0x1F,0x00,0x00,0x7C] { bus.write(0xFF6B,value); }
         bus.write(0x8000,0xFF);bus.write(0x8001,0x00); // bank 0 tile 0: color 1
-        bus.write(0x8000+0x2000,0x00);bus.write(0x8001+0x2000,0xFF); // bank 1 tile 0: color 2
+        bus.write(0xFF4F,1);
+        bus.write(0x8000,0x00);bus.write(0x8001,0xFF); // bank 1 tile 0: color 2
+        bus.write(0xFF4F,0);
         // OAM entry 0 is farther right but has higher priority than entry 1.
         bus.write(0xFE00,16);bus.write(0xFE01,9);bus.write(0xFE02,0);
         bus.write(0xFE04,16);bus.write(0xFE05,8);bus.write(0xFE06,0);
@@ -691,8 +694,12 @@ mod tests {
         rom[0x143]=0x80;rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
         let mut bus=MemoryBus::new(HardwareMode::Cgb,Cartridge::from_bytes(rom).unwrap());
         // BG palette color 1 = red; OBJ palette color 1 = blue.
-        bus.write(0xFF68,0x80);bus.write(0xFF69,0x1F);bus.write(0xFF69,0x00);
-        bus.write(0xFF6A,0x80);bus.write(0xFF6B,0x00);bus.write(0xFF6B,0x7C);
+        bus.write(0xFF68,0x80);
+        // Color 0 = black, color 1 = red.
+        for value in [0x00,0x00,0x1F,0x00] { bus.write(0xFF69,value); }
+        bus.write(0xFF6A,0x80);
+        // Color 0 = black, color 1 = blue.
+        for value in [0x00,0x00,0x00,0x7C] { bus.write(0xFF6B,value); }
         bus.write(0x8000,0xFF); // BG tile 0: color 1
         bus.write(0x8020,0xFF); // OBJ tile 2: color 1
         bus.write(0x9800,0); // BG map tile 0
