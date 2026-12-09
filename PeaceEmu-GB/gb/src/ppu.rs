@@ -15,6 +15,15 @@ pub enum PpuMode { HBlank=0, VBlank=1, OamSearch=2, Transfer=3 }
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 struct Sprite { y:i16, x:i16, tile:u8, attr:u8, index:u8 }
 
+/// One decoded background/window pixel waiting in the PPU's hardware-style FIFO.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+struct BgFifoPixel {
+    color:u8,
+    palette:u8,
+    priority:bool,
+    window:bool,
+}
+
 /// One selected object decoded for the current scanline's render pass.
 #[derive(Debug, Clone, Copy)]
 struct SpriteLineFetch {
@@ -43,6 +52,25 @@ pub struct Ppu {
     /// First ten Y-matching OAM entries sampled during this line's mode-2 scan.
     selected_sprites:[Sprite;10],
     selected_sprite_count:u8,
+    /// Two-tile ring buffer shared by the BG and window fetcher.
+    bg_fifo:[BgFifoPixel;16],
+    bg_fifo_head:u8,
+    bg_fifo_len:u8,
+    /// Fetcher phases: map, low byte, high byte, FIFO push.
+    bg_fetch_phase:u8,
+    bg_fetch_phase_dots:u8,
+    bg_fetch_tile_x:u8,
+    bg_fetch_tile:u8,
+    bg_fetch_attr:u8,
+    bg_fetch_low:u8,
+    bg_fetch_high:u8,
+    bg_fetch_window:bool,
+    bg_fetch_initialized:bool,
+    bg_startup_dots:u8,
+    bg_discard_pixels:u8,
+    bg_output_x:u16,
+    window_started:bool,
+    window_used_this_line:bool,
 }
 
 /// Exact version-4 PPU payload shape, kept solely for save-state migration.
@@ -91,7 +119,12 @@ impl Ppu {
         Self { dot:0,line:0,mode:PpuMode::VBlank,stat_line:false,window_line:0,
             line_rendered:false,frame_count:0,framebuffer:Box::new([WHITE;SCREEN_WIDTH*SCREEN_HEIGHT]),
             bg_ids:Box::new([0;SCREEN_WIDTH]),bg_priority:Box::new([false;SCREEN_WIDTH]),transfer_end:252,lcd_enabled:true,
-            selected_sprites:[Sprite::default();10],selected_sprite_count:0 }
+            selected_sprites:[Sprite::default();10],selected_sprite_count:0,
+            bg_fifo:[BgFifoPixel::default();16],bg_fifo_head:0,bg_fifo_len:0,
+            bg_fetch_phase:0,bg_fetch_phase_dots:0,bg_fetch_tile_x:0,
+            bg_fetch_tile:0,bg_fetch_attr:0,bg_fetch_low:0,bg_fetch_high:0,
+            bg_fetch_window:false,bg_fetch_initialized:false,bg_startup_dots:0,
+            bg_discard_pixels:0,bg_output_x:0,window_started:false,window_used_this_line:false }
     }
     /// Construct the LCD state left by the selected hardware boot ROM.
     pub(crate) fn post_boot(mode: HardwareMode, bus: &mut MemoryBus) -> Self {
@@ -109,12 +142,13 @@ impl Ppu {
         ppu.lcd_enabled = true;
         ppu.selected_sprites=[Sprite::default();10];
         ppu.selected_sprite_count=0;
+        ppu.reset_background_pipeline();
         bus.ppu_set_ly(visible_ly);
         bus.ppu_set_stat(stat);
         ppu
     }
 
-    pub(crate) fn reset_for_boot(&mut self){self.dot=0;self.line=0;self.mode=PpuMode::HBlank;self.stat_line=false;self.window_line=0;self.line_rendered=false;self.transfer_end=252;self.lcd_enabled=false;self.selected_sprites=[Sprite::default();10];self.selected_sprite_count=0;}
+    pub(crate) fn reset_for_boot(&mut self){self.dot=0;self.line=0;self.mode=PpuMode::HBlank;self.stat_line=false;self.window_line=0;self.line_rendered=false;self.transfer_end=252;self.lcd_enabled=false;self.selected_sprites=[Sprite::default();10];self.selected_sprite_count=0;self.reset_background_pipeline();}
         pub(crate) fn is_valid(&self)->bool { self.dot<456&&self.line<154&&self.framebuffer.len()==SCREEN_WIDTH*SCREEN_HEIGHT&&self.bg_ids.len()==SCREEN_WIDTH&&self.bg_priority.len()==SCREEN_WIDTH&&self.window_line<=144&&(252..456).contains(&self.transfer_end)&&self.selected_sprite_count<=10 }
     #[inline] pub fn lcd_enabled(&self)->bool { self.lcd_enabled }
     #[inline] pub fn dot(&self)->u16 { self.dot }
