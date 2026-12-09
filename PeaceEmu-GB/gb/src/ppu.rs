@@ -636,6 +636,56 @@ mod tests {
     }
 
     #[test]
+    fn dmg_sprite_priority_prefers_leftmost_then_oam_order() {
+        let mut bus=bus();
+        bus.write(0xFF48,0xE4);
+        // Sprite 0 is farther right and uses color 1; sprite 1 is leftmost
+        // and uses color 2. At X=1 both overlap, so DMG X priority wins.
+        bus.write(0x8000,0xFF); // tile 0: color 1
+        bus.write(0x8001,0x00);
+        bus.write(0x8010,0x00); // tile 1: color 2
+        bus.write(0x8011,0xFF);
+        bus.write(0xFE00,16);bus.write(0xFE01,9);bus.write(0xFE02,0);
+        bus.write(0xFE04,16);bus.write(0xFE05,8);bus.write(0xFE06,1);
+        let mut ppu=Ppu::new();
+        ppu.render_sprites(&bus,0x93,0);
+        assert_eq!(ppu.framebuffer()[1],DARK,"leftmost object wins even when it has a later OAM index");
+
+        // Equal X coordinates fall back to the lower OAM index.
+        bus.write(0xFE05,9);
+        let mut tied=Ppu::new();
+        tied.render_sprites(&bus,0x93,0);
+        assert_eq!(tied.framebuffer()[1],LIGHT,"lower OAM index wins an X-coordinate tie");
+    }
+
+    #[test]
+    fn cgb_sprite_priority_uses_oam_order_and_tile_bank_attribute() {
+        let mut rom=vec![0;0x8000];
+        rom[0x143]=0x80;rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
+        let mut bus=MemoryBus::new(HardwareMode::Cgb,Cartridge::from_bytes(rom).unwrap());
+        // OBJ palette 0: color 1 red, color 2 blue.
+        bus.write(0xFF6A,0x80);bus.write(0xFF6B,0x1F);bus.write(0xFF6B,0x00);
+        bus.write(0xFF6B,0x00);bus.write(0xFF6B,0x7C);
+        bus.write(0x8000,0xFF);bus.write(0x8001,0x00); // bank 0 tile 0: color 1
+        bus.write(0x8000+0x2000,0x00);bus.write(0x8001+0x2000,0xFF); // bank 1 tile 0: color 2
+        // OAM entry 0 is farther right but has higher priority than entry 1.
+        bus.write(0xFE00,16);bus.write(0xFE01,9);bus.write(0xFE02,0);
+        bus.write(0xFE04,16);bus.write(0xFE05,8);bus.write(0xFE06,0);
+        bus.write(0xFE07,0x08); // entry 1 fetches tile data from VRAM bank 1
+        let mut ppu=Ppu::new();
+        ppu.render_sprites(&bus,0x93,0);
+        assert_eq!(ppu.framebuffer()[1],0xFFFF0000,
+            "CGB object priority follows OAM order, not screen X");
+
+        // Move entry 0 behind entry 1 in OAM and bank 1's tile becomes visible.
+        bus.write(0xFE00,0);
+        let mut banked=Ppu::new();
+        banked.render_sprites(&bus,0x93,0);
+        assert_eq!(banked.framebuffer()[1],0xFF0000FF,
+            "CGB OBJ attribute bit 3 selects VRAM bank 1");
+    }
+
+    #[test]
     fn oam_dma_owns_oam_bus_and_ppu_sees_unavailable_entries() {
         let mut bus=bus();
         bus.write(0xFF40,0x93);
