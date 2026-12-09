@@ -511,6 +511,39 @@ mod tests {
     }
 
     #[test]
+    fn mode2_stops_after_first_ten_matching_entries_and_scans_all_forty() {
+        let mut bus=bus();
+        bus.write(0xFF40,0x93);
+        for index in 0..40u16 {
+            bus.write(0xFE00+index*4,16);
+            bus.write(0xFE01+index*4,index as u8);
+        }
+        let mut ppu=Ppu::new();
+
+        // Dot 78 is the start of the final two-dot OAM entry slot.
+        ppu.tick(&mut bus,79);
+        assert_eq!(ppu.dot(),79);
+        assert_eq!(ppu.selected_sprite_count(),10);
+        assert_eq!(ppu.selected_sprites[9].index,9);
+
+        // The fortieth entry is sampled on dot 78, and cannot displace
+        // an earlier match once the ten-object line limit has been reached.
+        assert_eq!(ppu.selected_sprite_count(),10);
+        assert_eq!(ppu.selected_sprites[0].index,0);
+        assert_eq!(ppu.selected_sprites[9].index,9);
+
+        // Mode 2 is over at dot 80: later OAM edits do not change this line's
+        // selected set or its recorded X coordinates.
+        ppu.tick(&mut bus,1);
+        assert_eq!(ppu.dot(),80);
+        bus.write(0xFE00,0);
+        bus.write(0xFE01,120);
+        ppu.tick(&mut bus,8);
+        assert_eq!(ppu.selected_sprite_count(),10);
+        assert_eq!(ppu.selected_sprites[0].x,-8);
+    }
+
+    #[test]
     fn oam_dma_mode3_sprite_fetch_observes_live_tile_and_attributes() {
         let mut bus=bus();
         bus.write(0xFF40,0x93);
