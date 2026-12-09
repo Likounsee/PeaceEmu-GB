@@ -205,6 +205,169 @@ impl Ppu {
         if self.dot>=80 {self.transfer_end=self.calculate_transfer_end(bus,bus.read(0xFF40));}
     }
 
+    fn reset_background_pipeline(&mut self) {
+        self.bg_fifo=[BgFifoPixel::default();16];
+        self.bg_fifo_head=0;self.bg_fifo_len=0;
+        self.bg_fetch_phase=0;self.bg_fetch_phase_dots=0;self.bg_fetch_tile_x=0;
+        self.bg_fetch_tile=0;self.bg_fetch_attr=0;self.bg_fetch_low=0;self.bg_fetch_high=0;
+        self.bg_fetch_row=0;self.bg_fetch_bank=0;self.bg_fetch_data_address=0;self.bg_fetch_pixel_offset=0;
+        self.bg_fetch_window=false;self.bg_fetch_initialized=false;self.bg_startup_dots=0;
+        self.bg_discard_pixels=0;self.bg_output_x=0;self.window_started=false;
+        self.window_used_this_line=false;
+    }
+
+    fn begin_background_transfer(&mut self,bus:&MemoryBus) {
+        self.reset_background_pipeline();
+        self.bg_fetch_initialized=true;
+        self.bg_startup_dots=12;
+        self.bg_discard_pixels=bus.read(0xFF43)&7;
+        self.bg_fetch_tile_x=0;
+    }
+
+    #[inline]
+    fn push_bg_fifo(&mut self,pixel:BgFifoPixel) {
+        if self.bg_fifo_len>=16 {return;}
+        let index=(self.bg_fifo_head+self.bg_fifo_len)&15;
+        self.bg_fifo[usize::from(index)]=pixel;
+        self.bg_fifo_len+=1;
+    }
+
+    #[inline]
+    fn pop_bg_fifo(&mut self)->Option<BgFifoPixel> {
+        if self.bg_fifo_len==0 {return None;}
+        let pixel=self.bg_fifo[usize::from(self.bg_fifo_head)];
+        self.bg_fifo_head=(self.bg_fifo_head+1)&15;
+        self.bg_fifo_len-=1;
+        Some(pixel)
+    }
+
+    fn fetch_bg_map_entry(&mut self,bus:&MemoryBus,lcdc:u8) {
+        let (px,py,map_base)=if self.bg_fetch_window {
+            (u16::from(self.bg_fetch_tile_x)*8,u16::from(self.window_line),
+             if lcdc&0x40!=0 {0x9C00u16}else{0x9800u16})
+        } else {
+            let px=(u16::from(bus.read(0xFF43)&0xF8)
+                +u16::from(self.bg_fetch_tile_x)*8)&0xFF;
+            let py=(u16::from(self.line)+u16::from(bus.read(0xFF42)))&0xFF;
+            (px,py,if lcdc&0x08!=0 {0x9C00u16}else{0x9800u16})
+        };
+        let map_address=map_base+((py/8)&31)*32+((px/8)&31);
+        self.bg_fetch_tile=bus.ppu_read_vram(0,map_address);
+        self.bg_fetch_attr=if bus.ppu_color_features_enabled() {
+            bus.ppu_read_vram(1,map_address)
+        } else {0};
+        self.bg_fetch_row=if self.bg_fetch_attr&0x40!=0 {
+            7-(py as u8&7)
+        } else {py as u8&7};
+        self.bg_fetch_bank=(self.bg_fetch_attr>>3)&1;
+        self.bg_fetch_data_address=if lcdc&0x10!=0 {
+            0x8000+u16::from(self.bg_fetch_tile)*16
+        } else {
+            (0x9000i32+(self.bg_fetch_tile as i8 as i32)*16) as u16
+        };
+    }
+
+    fn tick_background_fetcher(&mut self,bus:&MemoryBus,lcdc:u8) {
+        if self.bg_fetch_phase==3 && self.bg_fifo_len>8 {return;}
+        self.bg_fetch_phase_dots+=1;
+        if self.bg_fetch_phase_dots<2 {return;}
+        self.bg_fetch_phase_dots=0;
+        match self.bg_fetch_phase {
+            0 => self.fetch_bg_map_entry(bus,lcdc),
+            1 => {
+                self.bg_fetch_low=bus.ppu_read_vram(
+                    self.bg_fetch_bank,
+                    self.bg_fetch_data_address+u16::from(self.bg_fetch_row)*2,
+                );
+            }
+            2 => {
+                self.bg_fetch_high=bus.ppu_read_vram(
+                    self.bg_fetch_bank,
+                    self.bg_fetch_data_address+u16::from(self.bg_fetch_row)*2+1,
+                );
+            }
+            3 => {
+                for pixel_x in self.bg_fetch_pixel_offset..8 {
+                    let bit=if self.bg_fetch_attr&0x20!=0 {pixel_x}else{7-pixel_x};
+                    let color=((self.bg_fetch_high>>bit)&1)*2+((self.bg_fetch_low>>bit)&1);
+                    self.push_bg_fifo(BgFifoPixel {
+                        color,
+                        palette:self.bg_fetch_attr&7,
+                        priority:self.bg_fetch_attr&0x80!=0,
+                        window:self.bg_fetch_window,
+                    });
+                }
+                self.bg_fetch_pixel_offset=0;
+                self.bg_fetch_tile_x=self.bg_fetch_tile_x.wrapping_add(1)&31;
+            }
+            _ => {}
+        }
+        self.bg_fetch_phase=(self.bg_fetch_phase+1)&3;
+    }
+
+    fn maybe_start_window(&mut self,bus:&MemoryBus,lcdc:u8) {
+        if self.window_started || self.bg_fetch_window || self.line>=144 {return;}
+        let wx=bus.read(0xFF4B);
+        let wy=bus.read(0xFF4A);
+        let enabled=lcdc&0x20!=0
+            &&(bus.ppu_color_features_enabled()||lcdc&1!=0)
+            &&self.line>=wy&&wx<=166;
+        if !enabled {return;}
+        let start=wx.saturating_sub(7);
+        if self.bg_output_x<u16::from(start) {return;}
+
+        self.window_started=true;
+        self.bg_fetch_window=true;
+        self.bg_fetch_tile_x=0;
+        self.bg_fifo_head=0;self.bg_fifo_len=0;
+        self.bg_fetch_phase=1; // The window map entry is sampled on the trigger dot.
+        self.bg_fetch_phase_dots=0;
+        self.fetch_bg_map_entry(bus,lcdc);
+        self.bg_startup_dots=6;
+        self.bg_discard_pixels=7u8.saturating_sub(wx);
+    }
+
+    fn resolve_bg_pixel(&self,bus:&MemoryBus,lcdc:u8,pixel:BgFifoPixel)->u32 {
+        if lcdc&1==0 && !bus.ppu_color_features_enabled() {
+            let bgp=bus.read(0xFF47);
+            return if bus.mode().uses_compatibility_palette_ram() {
+                bus.ppu_palette_color(false,0,bgp&3)
+            } else {self.dmg_color(0,bgp)};
+        }
+        if bus.ppu_color_features_enabled() {
+            bus.ppu_palette_color(false,pixel.palette,pixel.color)
+        } else if bus.mode().uses_compatibility_palette_ram() {
+            let bgp=bus.read(0xFF47);
+            let shade=(bgp>>(pixel.color*2))&3;
+            bus.ppu_palette_color(false,0,shade)
+        } else {
+            self.dmg_color(pixel.color,bus.read(0xFF47))
+        }
+    }
+
+    fn tick_background_pipeline(&mut self,bus:&MemoryBus,lcdc:u8) {
+        self.tick_background_fetcher(bus,lcdc);
+        if self.bg_startup_dots!=0 {
+            self.bg_startup_dots-=1;
+            return;
+        }
+        if self.bg_output_x>=SCREEN_WIDTH as u16 {return;}
+        self.maybe_start_window(bus,lcdc);
+        if self.bg_startup_dots!=0 {return;}
+        let Some(pixel)=self.pop_bg_fifo() else {return;};
+        if self.bg_discard_pixels!=0 {
+            self.bg_discard_pixels-=1;
+            return;
+        }
+        let x=usize::from(self.bg_output_x);
+        let y=usize::from(self.line);
+        let color=if pixel.window {self.window_used_this_line=true;pixel.color}else{pixel.color};
+        self.bg_ids[x]=if lcdc&1==0&&!bus.ppu_color_features_enabled(){0}else{color};
+        self.bg_priority[x]=pixel.priority;
+        self.framebuffer[y*SCREEN_WIDTH+x]=self.resolve_bg_pixel(bus,lcdc,pixel);
+        self.bg_output_x+=1;
+    }
+
     /// Advance the PPU by LCD dots. Returns true once when a new VBlank frame begins.
     /// Interrupts are committed immediately for standalone callers.
     pub fn tick(&mut self,bus:&mut MemoryBus,dots:u32)->bool {
