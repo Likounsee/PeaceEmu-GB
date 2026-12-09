@@ -1,6 +1,5 @@
-//! Scanline-timed DMG/CGB PPU foundation.
-//! Implements tile background/window and object rendering with DMG/CGB palettes,
-//! variable mode-3 penalties and priority handling. A cycle-accurate FIFO remains follow-up work.
+//! Dot-stepped DMG/CGB background/window fetcher with a bounded pixel FIFO.
+//! Object composition remains scanline-boundary based; per-dot OBJ FIFO timing is follow-up work.
 use serde::{Deserialize, Serialize};
 use crate::{HardwareMode, MemoryBus, SCREEN_HEIGHT, SCREEN_WIDTH};
 
@@ -523,7 +522,20 @@ impl Ppu {
     fn render_scanline(&mut self,bus:&MemoryBus,lcdc:u8) {
         if self.line as usize>=SCREEN_HEIGHT {return;}
         let y=usize::from(self.line);
-        if self.window_used_this_line {self.window_line=self.window_line.wrapping_add(1);}
+        // Versions 1-6 did not serialize fetcher/FIFO state. If such a state
+        // resumes in mode 3, finish that one line with the legacy renderer.
+        if !self.bg_fetch_initialized {
+            let mut used_window=false;
+            for x in 0..SCREEN_WIDTH {
+                let (bg_id,bg_color,window,bg_priority)=self.background_pixel(bus,lcdc,x,y);
+                self.bg_ids[x]=bg_id;self.bg_priority[x]=bg_priority;
+                used_window|=window;
+                self.framebuffer[y*SCREEN_WIDTH+x]=bg_color;
+            }
+            if used_window {self.window_line=self.window_line.wrapping_add(1);}
+        } else if self.window_used_this_line {
+            self.window_line=self.window_line.wrapping_add(1);
+        }
         if lcdc&0x02!=0 {
             let count=usize::from(self.selected_sprite_count);
             let selected=self.selected_sprites;
