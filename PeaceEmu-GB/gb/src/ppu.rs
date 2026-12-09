@@ -394,6 +394,7 @@ impl Ppu {
                 self.dot=0;self.line=0;self.mode=PpuMode::HBlank;self.window_line=0;
                 self.line_rendered=false;self.stat_line=false;self.transfer_end=252;
                 self.selected_sprites=[Sprite::default();10];self.selected_sprite_count=0;
+                self.reset_background_pipeline();
                 bus.ppu_set_ly(0);
                 let stat=(bus.read(0xFF41)&0x78)|0x80;
                 bus.ppu_set_stat(stat);
@@ -403,15 +404,22 @@ impl Ppu {
             if self.dot==0 && self.line<144 {
                 self.selected_sprites=[Sprite::default();10];
                 self.selected_sprite_count=0;
+                self.reset_background_pipeline();
             }
             if self.line<144 && self.dot<80 && self.dot&1==0 {
                 self.scan_oam_entry(bus,usize::from(self.dot/2));
             }
-            if self.line<144 && self.dot==80 {self.transfer_end=self.calculate_transfer_end(bus,lcdc);}
+            if self.line<144 && self.dot==80 {
+                self.transfer_end=self.calculate_transfer_end(bus,lcdc);
+                self.begin_background_transfer(bus);
+            }
             let next_mode=if self.line>=144 {PpuMode::VBlank}
                 else if self.dot<80 {PpuMode::OamSearch}
                 else if self.dot<self.transfer_end {PpuMode::Transfer}
                 else {PpuMode::HBlank};
+            if next_mode==PpuMode::Transfer {
+                self.tick_background_pipeline(bus,lcdc);
+            }
             if self.mode==PpuMode::Transfer && next_mode==PpuMode::HBlank {
                 if !self.line_rendered { self.render_scanline(bus,lcdc); self.line_rendered=true; }
                 bus.hblank_dma_transfer();
@@ -501,14 +509,7 @@ impl Ppu {
     fn render_scanline(&mut self,bus:&MemoryBus,lcdc:u8) {
         if self.line as usize>=SCREEN_HEIGHT {return;}
         let y=usize::from(self.line);
-        let mut used_window=false;
-        for x in 0..SCREEN_WIDTH {
-            let (bg_id,bg_color,window,bg_priority)=self.background_pixel(bus,lcdc,x,y);
-            self.bg_ids[x]=bg_id;self.bg_priority[x]=bg_priority;
-            used_window|=window;
-            self.framebuffer[y*SCREEN_WIDTH+x]=bg_color;
-        }
-        if used_window {self.window_line=self.window_line.wrapping_add(1);}
+        if self.window_used_this_line {self.window_line=self.window_line.wrapping_add(1);}
         if lcdc&0x02!=0 {
             let count=usize::from(self.selected_sprite_count);
             let selected=self.selected_sprites;
