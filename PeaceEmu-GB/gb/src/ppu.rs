@@ -620,6 +620,22 @@ mod tests {
     }
 
     #[test]
+    fn cached_8x16_sprite_row_uses_flipped_tile_half() {
+        let mut bus=bus();
+        bus.write(0xFF40,0x97); // LCD, unsigned tile data, objects, 8x16 objects
+        bus.write(0xFF48,0xE4);
+        // Vertical flip maps line zero to line fifteen: tile 1, row 7.
+        bus.write(0x8000+16+14,0x80);
+        bus.write(0x8000+16+15,0x00);
+        bus.write(0xFE00,16);bus.write(0xFE01,8);
+        bus.write(0xFE02,1);bus.write(0xFE03,0x40);
+        let mut ppu=Ppu::new();
+        ppu.render_sprites(&bus,0x97,0);
+        assert_eq!(ppu.framebuffer()[0],LIGHT);
+        assert_eq!(ppu.framebuffer()[1],WHITE);
+    }
+
+    #[test]
     fn oam_dma_owns_oam_bus_and_ppu_sees_unavailable_entries() {
         let mut bus=bus();
         bus.write(0xFF40,0x93);
