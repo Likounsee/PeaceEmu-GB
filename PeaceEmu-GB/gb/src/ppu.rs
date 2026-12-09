@@ -696,10 +696,16 @@ mod tests {
         assert_eq!(bus.read(0xFF40),0x91);assert_eq!(bus.read(0xFF43),0);assert_eq!(bus.read(0xFF47),0xE4);
         assert_eq!(bus.ppu_read_vram(0,0x8000),0xFF);assert_eq!(bus.ppu_read_vram(0,0x9800),0);
         assert_eq!(ppu.background_pixel(&bus,0x91,0,0).0,1);
-        assert!(!ppu.tick(&mut bus,252));
+        assert!(!ppu.tick(&mut bus,92));
+        assert_eq!(ppu.bg_output_x,0,"the FIFO startup delay has not emitted a pixel yet");
         assert_eq!(ppu.framebuffer()[0],WHITE);
         ppu.tick(&mut bus,1);
-        assert_eq!(ppu.framebuffer()[0],LIGHT);
+        assert_eq!(ppu.bg_output_x,1);
+        assert_eq!(ppu.framebuffer()[0],LIGHT,"the first BG pixel is emitted during mode 3");
+        ppu.tick(&mut bus,159);
+        assert_eq!(ppu.bg_output_x,160);
+        assert_eq!(ppu.mode(),PpuMode::Transfer);
+        ppu.tick(&mut bus,1);
         assert_eq!(ppu.mode(),PpuMode::HBlank);
     }
     #[test] fn ly_readback_wraps_to_zero_during_line_153() {
