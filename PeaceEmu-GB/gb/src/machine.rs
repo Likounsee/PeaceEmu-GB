@@ -1063,35 +1063,38 @@ mod tests {
     }
 
     #[test]
-    fn version_six_save_states_migrate_without_fifo_and_finish_the_line_safely() {
+    fn version_five_and_six_save_states_migrate_without_fifo_and_finish_the_line_safely() {
         let bytes=rom(false);
         let mut game=GameBoy::from_rom(bytes.clone(),ModelSelection::Auto).unwrap();
         while game.ppu.mode()!=crate::PpuMode::Transfer || game.ppu.dot()<110 {
             game.step().unwrap();
         }
-        let old=GameBoySaveStateV6 {
-            mode:game.mode,
-            cpu:game.cpu.clone(),
-            bus:game.bus.clone(),
-            ppu:PpuSaveStateV5::from_current(&game.ppu),
-            gba_legacy_handoff:game.gba_legacy_handoff,
-            gba_legacy_elapsed_dots:game.gba_legacy_elapsed_dots,
-            timeline:game.timeline,
-        };
-        let payload=bincode::serde::encode_to_vec(old,bincode::config::standard()).unwrap();
-        let mut encoded=Vec::with_capacity(18+payload.len());
-        encoded.extend_from_slice(SAVE_STATE_MAGIC);
-        encoded.extend_from_slice(&6u16.to_le_bytes());
-        encoded.extend_from_slice(&(payload.len() as u64).to_le_bytes());
-        encoded.extend_from_slice(&payload);
 
-        let mut restored=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
-        restored.load_state(&encoded).unwrap();
-        assert!(restored.is_valid());
-        while restored.ppu.mode()==crate::PpuMode::Transfer {
-            restored.step().unwrap();
+        for version in [5u16,6u16] {
+            let old=GameBoySaveStateV6 {
+                mode:game.mode,
+                cpu:game.cpu.clone(),
+                bus:game.bus.clone(),
+                ppu:PpuSaveStateV5::from_current(&game.ppu),
+                gba_legacy_handoff:game.gba_legacy_handoff,
+                gba_legacy_elapsed_dots:game.gba_legacy_elapsed_dots,
+                timeline:game.timeline,
+            };
+            let payload=bincode::serde::encode_to_vec(old,bincode::config::standard()).unwrap();
+            let mut encoded=Vec::with_capacity(18+payload.len());
+            encoded.extend_from_slice(SAVE_STATE_MAGIC);
+            encoded.extend_from_slice(&version.to_le_bytes());
+            encoded.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+            encoded.extend_from_slice(&payload);
+
+            let mut restored=GameBoy::from_rom(bytes.clone(),ModelSelection::Auto).unwrap();
+            restored.load_state(&encoded).unwrap();
+            assert!(restored.is_valid(), "version {version}");
+            while restored.ppu.mode()==crate::PpuMode::Transfer {
+                restored.step().unwrap();
+            }
+            assert_eq!(restored.ppu.mode(),crate::PpuMode::HBlank,"version {version}");
         }
-        assert_eq!(restored.ppu.mode(),crate::PpuMode::HBlank);
     }
 
     #[test]
