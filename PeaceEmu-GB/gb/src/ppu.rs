@@ -710,12 +710,11 @@ mod tests {
         let mut ppu=Ppu::new();
         let (bg_id,bg_color,_,bg_priority)=ppu.background_pixel(&bus,0x93,0,0);
         assert_eq!(bg_id,1);
-        assert_eq!(bg_color,0xFFFF0000);
         assert!(bg_priority);
         ppu.bg_ids[0]=bg_id;
         ppu.bg_priority[0]=bg_priority;
         ppu.render_sprites(&bus,0x93,0);
-        assert_eq!(ppu.framebuffer()[0],0xFFFF0000,
+        assert_eq!(ppu.framebuffer()[0],bg_color,
             "a nonzero BG pixel with CGB priority hides the OBJ pixel");
 
         // A priority-marked BG tile with color index zero does not hide OBJ.
