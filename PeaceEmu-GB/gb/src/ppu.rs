@@ -742,6 +742,41 @@ mod tests {
         assert_eq!(ppu.selected_sprite_count,0);
     }
 
+    #[test]
+    fn mode3_duration_combines_fine_scroll_and_window_startup_penalty() {
+        let mut bus=bus();
+        bus.write(0xFF40,0xB1); // LCD, BG, window enabled
+        bus.write(0xFF43,5);
+        bus.write(0xFF4A,0);
+        bus.write(0xFF4B,7); // window starts at screen X=0
+        let mut ppu=Ppu::new();
+        ppu.tick(&mut bus,81);
+        assert_eq!(ppu.transfer_end,263,
+            "mode 3 includes five fine-scroll dots and six window startup dots");
+    }
+
+    #[test]
+    fn mode3_sprite_penalty_excludes_hidden_or_disabled_objects() {
+        let mut bus=bus();
+        bus.write(0xFF40,0x91); // LCD and BG, OBJ disabled
+        bus.write(0xFE00,16);bus.write(0xFE01,8);
+        let mut disabled=Ppu::new();
+        disabled.tick(&mut bus,81);
+        assert_eq!(disabled.transfer_end,252);
+
+        bus.write(0xFF40,0x93); // enable OBJ
+        bus.write(0xFE01,0); // fully left of the visible screen
+        let mut hidden=Ppu::new();
+        hidden.tick(&mut bus,81);
+        assert_eq!(hidden.transfer_end,252);
+
+        bus.write(0xFE01,1); // one visible pixel at X=0
+        let mut visible=Ppu::new();
+        visible.tick(&mut bus,81);
+        assert_eq!(visible.transfer_end,262,
+            "the first visible object adds the phase-dependent ten-dot fetch penalty");
+    }
+
     #[test] fn mode3_duration_includes_sprite_fetch_penalty() {
         let mut bus=bus();
         bus.write(0xFF40,0x93);bus.write(0xFF43,0);bus.write(0xFF42,0);
