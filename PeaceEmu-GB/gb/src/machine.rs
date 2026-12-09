@@ -1,7 +1,7 @@
 //! Coordinated GB/CGB machine: SM83, memory bus, timer, cartridge RTC and PPU.
 use serde::{Deserialize, Serialize};
 use crate::{Cartridge, CartridgeError, CpuBus, CpuFault, CpuMicroState, CpuMicroStepKind, CpuMicroStepOutcome, HardwareMode, JoypadButton, MemoryBus, ModelSelection, Ppu, Sm83};
-use crate::ppu::PpuSaveStateV4;
+use crate::ppu::{PpuSaveStateV4,PpuSaveStateV5};
 
 /// Clock-domain work performed by one CPU execution step (instruction or micro-operation).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -358,7 +358,7 @@ impl core::fmt::Display for SaveStateError {
 impl std::error::Error for SaveStateError {}
 
 const SAVE_STATE_MAGIC:&[u8;8]=b"PGGBSTAT";
-const SAVE_STATE_VERSION:u16=6;
+const SAVE_STATE_VERSION:u16=7;
 const MAX_SAVE_STATE_BYTES:usize=64*1024*1024;
 /// Provenance captured by the AGB core when its BIOS requested CGB legacy mode.
 /// This records the validated request; it does not claim cycle-accurate bus switching.
@@ -411,6 +411,18 @@ struct GameBoySaveStateV4 {
     cpu: Sm83,
     bus: MemoryBus,
     ppu: PpuSaveStateV4,
+    gba_legacy_handoff: Option<GbaLegacyHandoffMetadata>,
+    gba_legacy_elapsed_dots: u64,
+    timeline: MachineTimeline,
+}
+
+/// Version-six payload layout, before the dot-stepped BG fetcher/FIFO was added.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GameBoySaveStateV6 {
+    mode: HardwareMode,
+    cpu: Sm83,
+    bus: MemoryBus,
+    ppu: PpuSaveStateV5,
     gba_legacy_handoff: Option<GbaLegacyHandoffMetadata>,
     gba_legacy_elapsed_dots: u64,
     timeline: MachineTimeline,
@@ -841,6 +853,17 @@ impl GameBoy {
             ppu.migrate_legacy_oam_scan(&old.bus);
             Self {
                 mode:old.mode,cpu:old.cpu,bus:old.bus,ppu,
+                gba_legacy_handoff:old.gba_legacy_handoff,
+                gba_legacy_elapsed_dots:old.gba_legacy_elapsed_dots,
+                timeline:old.timeline,
+            }
+        } else if version==5 || version==6 {
+            let (old,consumed)=bincode::serde::decode_from_slice::<GameBoySaveStateV6,_>(
+                &data[18..],bincode::config::standard().with_limit::<67108864>(),
+            ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
+            if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
+            Self {
+                mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu.into_current(),
                 gba_legacy_handoff:old.gba_legacy_handoff,
                 gba_legacy_elapsed_dots:old.gba_legacy_elapsed_dots,
                 timeline:old.timeline,
