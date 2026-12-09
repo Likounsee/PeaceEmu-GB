@@ -752,6 +752,33 @@ mod tests {
     }
 
     #[test]
+    fn cgb_bg_fifo_uses_vram_bank_palette_and_horizontal_flip_attributes() {
+        let mut rom=vec![0;0x8000];
+        rom[0x143]=0x80;rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
+        let mut bus=MemoryBus::new(HardwareMode::Cgb,Cartridge::from_bytes(rom).unwrap());
+        bus.write(0xFF40,0x91);
+        // BG palette 1: color 0 black, color 1 green.
+        bus.write(0xFF68,0x88);
+        for value in [0x00,0x00,0xE0,0x03] { bus.write(0xFF69,value); }
+        // Bank 1 tile 0 has color 1 at source X=7 only.
+        bus.write(0xFF4F,1);
+        bus.write(0x8000,0x01);bus.write(0x8001,0x00);
+        bus.write(0x9800,0x29); // palette 1, bank 1, horizontal flip
+        bus.write(0xFF4F,0);
+        bus.write(0x9800,0); // tile index in bank 0 map
+        bus.write(0xFF4F,1);
+        bus.write(0x9800,0x29); // CGB attribute in bank 1
+        bus.write(0xFF4F,0);
+
+        let mut ppu=Ppu::new();
+        ppu.tick(&mut bus,93);
+        assert_eq!(ppu.bg_output_x,1);
+        assert_eq!(ppu.bg_ids[0],1);
+        assert_eq!(ppu.framebuffer()[0],0xFF00FF00,
+            "bank 1 and horizontal flip expose source bit 0 through palette 1");
+    }
+
+    #[test]
     fn window_switch_flushes_bg_fifo_fetches_window_and_advances_window_line() {
         let mut bus=bus();
         bus.write(0xFF40,0xF1); // LCD, separate window map, unsigned tiles, window and BG enabled
