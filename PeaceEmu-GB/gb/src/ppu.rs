@@ -434,6 +434,7 @@ impl Ppu {
             if self.mode==PpuMode::Transfer && next_mode==PpuMode::HBlank {
                 if !self.line_rendered { self.render_scanline(bus,lcdc); self.line_rendered=true; }
                 bus.hblank_dma_transfer();
+                self.reset_background_pipeline();
             }
             self.mode=next_mode;
             self.update_stat(bus, interrupt_requests);
