@@ -64,6 +64,10 @@ pub struct Ppu {
     bg_fetch_attr:u8,
     bg_fetch_low:u8,
     bg_fetch_high:u8,
+    bg_fetch_row:u8,
+    bg_fetch_bank:u8,
+    bg_fetch_data_address:u16,
+    bg_fetch_pixel_offset:u8,
     bg_fetch_window:bool,
     bg_fetch_initialized:bool,
     bg_startup_dots:u8,
@@ -108,7 +112,33 @@ impl PpuSaveStateV4 {
             frame_count:self.frame_count,framebuffer:self.framebuffer,bg_ids:self.bg_ids,
             bg_priority:self.bg_priority,transfer_end:self.transfer_end,lcd_enabled:self.lcd_enabled,
             selected_sprites:[Sprite::default();10],selected_sprite_count:0,
+            bg_fifo:[BgFifoPixel::default();16],bg_fifo_head:0,bg_fifo_len:0,
+            bg_fetch_phase:0,bg_fetch_phase_dots:0,bg_fetch_tile_x:0,
+            bg_fetch_tile:0,bg_fetch_attr:0,bg_fetch_low:0,bg_fetch_high:0,
+            bg_fetch_row:0,bg_fetch_bank:0,bg_fetch_data_address:0,bg_fetch_pixel_offset:0,
+            bg_fetch_window:false,bg_fetch_initialized:false,bg_startup_dots:0,
+            bg_discard_pixels:0,bg_output_x:0,window_started:false,window_used_this_line:false,
         }
+    }
+}
+
+/// Exact pre-FIFO PPU payload shape used by save-state versions 5 and 6.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct PpuSaveStateV5 {
+    dot:u16,line:u8,mode:PpuMode,stat_line:bool,window_line:u8,line_rendered:bool,
+    frame_count:u64,framebuffer:Box<[u32]>,bg_ids:Box<[u8]>,bg_priority:Box<[bool]>,
+    transfer_end:u16,lcd_enabled:bool,selected_sprites:[Sprite;10],selected_sprite_count:u8,
+}
+
+impl PpuSaveStateV5 {
+    pub(crate) fn into_current(self)->Ppu {
+        let mut ppu=Ppu::new();
+        ppu.dot=self.dot;ppu.line=self.line;ppu.mode=self.mode;ppu.stat_line=self.stat_line;
+        ppu.window_line=self.window_line;ppu.line_rendered=self.line_rendered;ppu.frame_count=self.frame_count;
+        ppu.framebuffer=self.framebuffer;ppu.bg_ids=self.bg_ids;ppu.bg_priority=self.bg_priority;
+        ppu.transfer_end=self.transfer_end;ppu.lcd_enabled=self.lcd_enabled;
+        ppu.selected_sprites=self.selected_sprites;ppu.selected_sprite_count=self.selected_sprite_count;
+        ppu
     }
 }
 impl Default for Ppu {
@@ -123,6 +153,7 @@ impl Ppu {
             bg_fifo:[BgFifoPixel::default();16],bg_fifo_head:0,bg_fifo_len:0,
             bg_fetch_phase:0,bg_fetch_phase_dots:0,bg_fetch_tile_x:0,
             bg_fetch_tile:0,bg_fetch_attr:0,bg_fetch_low:0,bg_fetch_high:0,
+            bg_fetch_row:0,bg_fetch_bank:0,bg_fetch_data_address:0,bg_fetch_pixel_offset:0,
             bg_fetch_window:false,bg_fetch_initialized:false,bg_startup_dots:0,
             bg_discard_pixels:0,bg_output_x:0,window_started:false,window_used_this_line:false }
     }
