@@ -738,12 +738,12 @@ mod tests {
     #[test]
     fn window_switch_flushes_bg_fifo_fetches_window_and_advances_window_line() {
         let mut bus=bus();
-        bus.write(0xFF40,0xB1); // LCD, unsigned tile data, window and BG enabled
+        bus.write(0xFF40,0xF1); // LCD, separate window map, unsigned tiles, window and BG enabled
         bus.write(0xFF47,0xE4);
         bus.write(0xFF4A,0);bus.write(0xFF4B,15); // window begins at screen X=8
         bus.write(0x8000,0xFF);bus.write(0x8001,0x00); // BG tile 0: color 1
         bus.write(0x8010,0x00);bus.write(0x8011,0xFF); // window tile 1: color 2
-        bus.write(0x9800,0);bus.write(0x9801,1);
+        bus.write(0x9800,0);bus.write(0x9C00,1);
         let mut ppu=Ppu::new();
         ppu.tick(&mut bus,259); // mode 3 includes the six-dot window restart
         assert_eq!(ppu.mode(),PpuMode::HBlank);
