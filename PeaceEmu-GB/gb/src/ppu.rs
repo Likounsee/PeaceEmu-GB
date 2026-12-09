@@ -130,6 +130,17 @@ pub(crate) struct PpuSaveStateV5 {
 }
 
 impl PpuSaveStateV5 {
+    pub(crate) fn from_current(ppu:&Ppu)->Self {
+        Self {
+            dot:ppu.dot,line:ppu.line,mode:ppu.mode,stat_line:ppu.stat_line,
+            window_line:ppu.window_line,line_rendered:ppu.line_rendered,
+            frame_count:ppu.frame_count,framebuffer:ppu.framebuffer.clone(),
+            bg_ids:ppu.bg_ids.clone(),bg_priority:ppu.bg_priority.clone(),
+            transfer_end:ppu.transfer_end,lcd_enabled:ppu.lcd_enabled,
+            selected_sprites:ppu.selected_sprites,selected_sprite_count:ppu.selected_sprite_count,
+        }
+    }
+
     pub(crate) fn into_current(self)->Ppu {
         let mut ppu=Ppu::new();
         ppu.dot=self.dot;ppu.line=self.line;ppu.mode=self.mode;ppu.stat_line=self.stat_line;
@@ -196,6 +207,10 @@ impl Ppu {
     #[inline] pub fn line(&self)->u8 { self.line }
     #[inline] pub fn mode(&self)->PpuMode { self.mode }
     #[inline] pub fn frame_count(&self)->u64 { self.frame_count }
+    #[cfg(test)]
+    pub(crate) fn bg_fifo_len(&self)->u8 { self.bg_fifo_len }
+    #[cfg(test)]
+    pub(crate) fn bg_output_x(&self)->u16 { self.bg_output_x }
     #[cfg(test)]
     pub(crate) fn selected_sprite_count(&self)->u8 { self.selected_sprite_count }
     #[cfg(test)]
