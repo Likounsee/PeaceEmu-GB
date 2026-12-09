@@ -598,6 +598,28 @@ mod tests {
     }
 
     #[test]
+    fn cached_sprite_rows_preserve_horizontal_and_vertical_flips() {
+        let mut bus=bus();
+        bus.write(0xFF40,0x93);
+        bus.write(0xFF48,0xE4);
+        // Pixel zero of row zero and row seven are color 1.
+        bus.write(0x8000,0x80);
+        bus.write(0x8001,0x00);
+        bus.write(0x8000+14,0x80);
+        bus.write(0x8000+15,0x00);
+        // Adjacent sprites: the first is horizontally flipped, the second vertically.
+        bus.write(0xFE00,16);bus.write(0xFE01,8);bus.write(0xFE02,0);bus.write(0xFE03,0x20);
+        bus.write(0xFE04,16);bus.write(0xFE05,16);bus.write(0xFE06,0);bus.write(0xFE07,0x40);
+
+        let mut ppu=Ppu::new();
+        ppu.render_sprites(&bus,0x93,0);
+        assert_eq!(ppu.framebuffer()[0],WHITE);
+        assert_eq!(ppu.framebuffer()[7],LIGHT,"horizontal flip moves source bit 7 to screen X=7");
+        assert_eq!(ppu.framebuffer()[8],LIGHT,"vertical flip selects source row 7");
+        assert_eq!(ppu.framebuffer()[15],WHITE);
+    }
+
+    #[test]
     fn oam_dma_owns_oam_bus_and_ppu_sees_unavailable_entries() {
         let mut bus=bus();
         bus.write(0xFF40,0x93);
