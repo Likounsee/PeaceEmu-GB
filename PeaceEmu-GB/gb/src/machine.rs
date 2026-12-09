@@ -1036,6 +1036,65 @@ mod tests {
     }
 
     #[test]
+    fn bg_fetcher_fifo_and_partial_pixels_survive_save_state_round_trip() {
+        let bytes=rom(false);
+        let mut game=GameBoy::from_rom(bytes.clone(),ModelSelection::Auto).unwrap();
+        game.bus_mut().write(0x8000,0xFF);
+        game.bus_mut().write(0x8001,0x00);
+        while game.ppu.mode()!=crate::PpuMode::Transfer || game.ppu.dot()<110 {
+            game.step().unwrap();
+        }
+        assert!(game.ppu.bg_fifo_len()>0);
+        assert!(game.ppu.bg_output_x()>0);
+
+        let saved=game.save_state().unwrap();
+        let mut restored=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
+        restored.load_state(&saved).unwrap();
+        assert_eq!(restored.ppu.bg_fifo_len(),game.ppu.bg_fifo_len());
+        assert_eq!(restored.ppu.bg_output_x(),game.ppu.bg_output_x());
+        assert_eq!(restored.save_state().unwrap(),saved);
+
+        for _ in 0..12 {
+            game.step().unwrap();
+            restored.step().unwrap();
+        }
+        assert_eq!(restored.ppu.framebuffer(),game.ppu.framebuffer());
+        assert_eq!(restored.ppu.bg_fifo_len(),game.ppu.bg_fifo_len());
+    }
+
+    #[test]
+    fn version_six_save_states_migrate_without_fifo_and_finish_the_line_safely() {
+        let bytes=rom(false);
+        let mut game=GameBoy::from_rom(bytes.clone(),ModelSelection::Auto).unwrap();
+        while game.ppu.mode()!=crate::PpuMode::Transfer || game.ppu.dot()<110 {
+            game.step().unwrap();
+        }
+        let old=GameBoySaveStateV6 {
+            mode:game.mode,
+            cpu:game.cpu.clone(),
+            bus:game.bus.clone(),
+            ppu:PpuSaveStateV5::from_current(&game.ppu),
+            gba_legacy_handoff:game.gba_legacy_handoff,
+            gba_legacy_elapsed_dots:game.gba_legacy_elapsed_dots,
+            timeline:game.timeline,
+        };
+        let payload=bincode::serde::encode_to_vec(old,bincode::config::standard()).unwrap();
+        let mut encoded=Vec::with_capacity(18+payload.len());
+        encoded.extend_from_slice(SAVE_STATE_MAGIC);
+        encoded.extend_from_slice(&6u16.to_le_bytes());
+        encoded.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        encoded.extend_from_slice(&payload);
+
+        let mut restored=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
+        restored.load_state(&encoded).unwrap();
+        assert!(restored.is_valid());
+        while restored.ppu.mode()==crate::PpuMode::Transfer {
+            restored.step().unwrap();
+        }
+        assert_eq!(restored.ppu.mode(),crate::PpuMode::HBlank);
+    }
+
+    #[test]
     fn hdma_progress_survives_machine_save_state_round_trip() {
         let mut game = GameBoy::from_rom(rom(true), ModelSelection::Auto).unwrap();
         for index in 0..16u16 {
