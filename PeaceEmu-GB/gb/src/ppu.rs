@@ -180,7 +180,18 @@ impl Ppu {
     }
 
     pub(crate) fn reset_for_boot(&mut self){self.dot=0;self.line=0;self.mode=PpuMode::HBlank;self.stat_line=false;self.window_line=0;self.line_rendered=false;self.transfer_end=252;self.lcd_enabled=false;self.selected_sprites=[Sprite::default();10];self.selected_sprite_count=0;self.reset_background_pipeline();}
-        pub(crate) fn is_valid(&self)->bool { self.dot<456&&self.line<154&&self.framebuffer.len()==SCREEN_WIDTH*SCREEN_HEIGHT&&self.bg_ids.len()==SCREEN_WIDTH&&self.bg_priority.len()==SCREEN_WIDTH&&self.window_line<=144&&(252..456).contains(&self.transfer_end)&&self.selected_sprite_count<=10 }
+        pub(crate) fn is_valid(&self)->bool {
+            self.dot<456&&self.line<154
+                &&self.framebuffer.len()==SCREEN_WIDTH*SCREEN_HEIGHT
+                &&self.bg_ids.len()==SCREEN_WIDTH&&self.bg_priority.len()==SCREEN_WIDTH
+                &&self.window_line<=144&&(252..456).contains(&self.transfer_end)
+                &&self.selected_sprite_count<=10&&self.bg_fifo_head<16&&self.bg_fifo_len<=16
+                &&self.bg_fetch_phase<4&&self.bg_fetch_phase_dots<2&&self.bg_fetch_tile_x<32
+                &&self.bg_fetch_row<8&&self.bg_fetch_bank<2&&self.bg_fetch_pixel_offset<8
+                &&self.bg_startup_dots<=12&&self.bg_discard_pixels<=7
+                &&self.bg_output_x<=SCREEN_WIDTH as u16
+                &&(!self.bg_fetch_initialized||self.line<144&&self.dot>=80&&self.dot<=self.transfer_end)
+        }
     #[inline] pub fn lcd_enabled(&self)->bool { self.lcd_enabled }
     #[inline] pub fn dot(&self)->u16 { self.dot }
     #[inline] pub fn line(&self)->u8 { self.line }
@@ -488,7 +499,9 @@ impl Ppu {
         let window_enabled=lcdc&0x20!=0
             &&(bus.ppu_color_features_enabled()||lcdc&1!=0)
             &&self.line>=wy&&wx<=166;
-        if window_enabled {end+=6;}
+        if window_enabled {
+            end+=6+u16::from(7u8.saturating_sub(wx));
+        }
         end.min(455)
     }
 
