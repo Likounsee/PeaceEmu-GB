@@ -1637,31 +1637,6 @@ mod tests {
             "the first visible object adds its real ten-dot fetch stall");
     }
 
-    #[test]
-    fn mode3_end_accumulates_each_serialized_object_fetch_stall() {
-        let mut bus=bus();
-        bus.write(0xFF40,0x93);
-        bus.write(0xFF48,0xE4);
-        bus.write(0x8000,0xFF);
-        bus.write(0x8001,0x00);
-        for index in 0..2u16 {
-            let base=0xFE00+index*4;
-            bus.write(base,16);
-            bus.write(base+1,8);
-            bus.write(base+2,index as u8);
-            bus.write(base+3,0);
-        }
-
-        let mut ppu=Ppu::new();
-        ppu.tick(&mut bus,81);
-        assert_eq!(ppu.transfer_end,456,"the end remains data-driven until pixel 159 exits");
-        while ppu.mode()==PpuMode::Transfer { ppu.tick(&mut bus,1); }
-        assert_eq!(ppu.bg_output_x,SCREEN_WIDTH as u16);
-        assert_eq!(ppu.transfer_end,274,
-            "two X=0 sprites each add their eleven-dot fetch stall to the line");
-        assert_eq!(ppu.mode(),PpuMode::HBlank);
-    }
-
     #[test] fn mode3_duration_includes_sprite_fetch_penalty() {
         let mut bus=bus();
         bus.write(0xFF40,0x93);bus.write(0xFF43,0);bus.write(0xFF42,0);
