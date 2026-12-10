@@ -2395,11 +2395,46 @@ mod scheduler_arbitration_tests {
 
         assert_eq!(bus.ppu_read_oam_for_sprite_fetch(2),2,
             "the DMA byte must be committed after the same-dot PPU sample");
+        assert_eq!(ppu.obj_fetch_address,0x8000,
+            "the active OBJ fetch must retain the tile sampled before the trailing-edge DMA write");
         for _ in 0..11 {
             MachineScheduler::advance_t_cycle(&mut bus,&mut ppu,true);
         }
         assert_eq!(ppu.framebuffer()[0],bus.ppu_palette_color(true,0,1),
             "the current OBJ fetch uses the pre-DMA tile while subsequent fetches may see the new OAM byte");
+    }
+
+    #[test]
+    fn oam_dma_tile_committed_on_an_earlier_dot_is_seen_by_obj_fetch() {
+        let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cartridge());
+        let mut ppu=Ppu::new();
+        bus.write(0xFF40,0x93);
+        bus.write(0xFE00,16);
+        bus.write(0xFE01,8);
+        bus.write(0xFE02,0);
+        bus.write(0xFE03,0);
+        bus.write(0x8000,0xFF); // Tile 0 is opaque.
+        bus.write(0x8020,0x00); // Tile 2 is transparent.
+        bus.write(0x8021,0x00);
+        for (offset,value) in [16u8,8,2,0].into_iter().enumerate() {
+            bus.write(0xC000+offset as u16,value);
+        }
+
+        ppu.tick(&mut bus,64); // The sprite has already been selected in mode 2.
+        bus.write(0xFF46,0xC0);
+        for _ in 0..12 {
+            MachineScheduler::advance_t_cycle(&mut bus,&mut ppu,true);
+        }
+        assert_eq!(bus.ppu_read_oam_for_sprite_fetch(2),2,
+            "the tile-index DMA byte commits on an earlier dot");
+        for _ in 0..16 {
+            MachineScheduler::advance_t_cycle(&mut bus,&mut ppu,true);
+        }
+        assert_eq!(ppu.dot(),92);
+        MachineScheduler::advance_t_cycle(&mut bus,&mut ppu,true);
+        assert!(ppu.obj_fetch_active);
+        assert_eq!(ppu.obj_fetch_address,0x8020,
+            "the OBJ fetch samples the tile committed on the preceding dot");
     }
 
     #[test]
