@@ -2365,6 +2365,46 @@ mod scheduler_arbitration_tests {
     }
 
     #[test]
+    fn oam_dma_commits_after_same_dot_obj_oam_sample() {
+        let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cartridge());
+        let mut ppu=Ppu::new();
+        bus.write(0xFF40,0x93);
+        bus.write(0xFE00,16);
+        bus.write(0xFE01,8);
+        bus.write(0xFE02,0); // Selected sprite initially references tile 0.
+        bus.write(0xFE03,0);
+        bus.write(0xFF6A,0x82);
+        bus.write(0xFF6B,0xE0);
+        bus.write(0xFF6B,0x03);
+        bus.write(0x8000,0xFF); // Tile 0 produces OBJ color 1.
+        bus.write(0x8020,0x00); // Tile 2 is transparent.
+        bus.write(0x8021,0x00);
+        ppu.tick(&mut bus,81); // Finish mode 2 and enter early mode 3.
+        assert_eq!(ppu.selected_sprite_count(),1);
+
+        // DMA's third byte (OAM tile index) is due on the same dot that
+        // the OBJ fetcher samples OAM. The PPU owns that leading-edge sample;
+        // OAM DMA commits its byte at the trailing edge of the dot.
+        for (offset,value) in [16u8,8,2,0].into_iter().enumerate() {
+            bus.write(0xC000+offset as u16,value);
+        }
+        bus.write(0xFF46,0xC0);
+        for _ in 0..12 {
+            MachineScheduler::advance_t_cycle(&mut bus,&mut ppu,true);
+        }
+
+        assert_eq!(bus.ppu_read_oam_for_sprite_fetch(2),2,
+            "the DMA byte must be committed after the same-dot PPU sample");
+        assert_eq!(ppu.obj_fetch_address,0x8000,
+            "the in-flight OBJ fetch must retain the tile address sampled before DMA's trailing edge");
+        for _ in 0..10 {
+            MachineScheduler::advance_t_cycle(&mut bus,&mut ppu,true);
+        }
+        assert_eq!(ppu.framebuffer()[0],bus.ppu_palette_color(true,0,1),
+            "the current OBJ fetch uses the pre-DMA tile while subsequent fetches may see the new OAM byte");
+    }
+
+    #[test]
     fn gdma_commits_obj_tile_byte_before_same_dot_sprite_fetch() {
         let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cartridge());
         let mut ppu=Ppu::new();
