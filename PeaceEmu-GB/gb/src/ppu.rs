@@ -1124,6 +1124,11 @@ mod tests {
         let mut ppu=Ppu::new();
         assert!(ppu.is_valid());
 
+        ppu.line=0;
+        ppu.dot=80;
+        ppu.mode=PpuMode::Transfer;
+        ppu.bg_fetch_initialized=true;
+        ppu.transfer_end=456;
         ppu.selected_sprite_count=1;
         ppu.obj_fetch_active=true;
         ppu.obj_fetch_slot=0;
