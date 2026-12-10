@@ -379,8 +379,17 @@ impl Ppu {
                 &&self.selected_sprite_count<=10&&self.bg_fifo_head<16&&self.bg_fifo_len<=16
                 &&self.obj_fetched_mask&!0x03FF==0
                 &&self.obj_fetch_slot<10&&self.obj_fetch_elapsed<=11&&self.obj_fetch_bank<2
+                &&{
+                    let selected_mask=if self.selected_sprite_count==10 {
+                        0x03FF
+                    } else {
+                        (1u16<<self.selected_sprite_count)-1
+                    };
+                    self.obj_fetched_mask&!selected_mask==0
+                }
                 &&(!self.obj_fetch_active
-                    ||(self.obj_fetch_stall>=6&&self.obj_fetch_stall<=11
+                    ||(self.bg_fetch_initialized&&self.mode==PpuMode::Transfer
+                        &&self.obj_fetch_stall>=6&&self.obj_fetch_stall<=11
                         &&self.obj_fetch_elapsed>0&&self.obj_fetch_elapsed<self.obj_fetch_stall
                         &&self.obj_fetch_slot<self.selected_sprite_count
                         &&self.obj_fetched_mask&(1u16<<self.obj_fetch_slot)!=0
@@ -390,8 +399,11 @@ impl Ppu {
                 &&self.bg_fetch_row<8&&self.bg_fetch_bank<2&&self.bg_fetch_pixel_offset<8
                 &&self.bg_startup_dots<=12&&self.bg_discard_pixels<=7
                 &&self.bg_output_x<=SCREEN_WIDTH as u16
+                &&(!self.window_used_this_line||self.window_started)
+                &&(!self.bg_fetch_window||self.window_started)
                 &&(!self.bg_fetch_initialized
-                    ||(self.line<144&&self.dot>=80&&self.dot<=self.transfer_end
+                    ||(self.line<144&&self.mode==PpuMode::Transfer
+                        &&self.dot>=80&&self.dot<=self.transfer_end
                         &&if self.bg_output_x==SCREEN_WIDTH as u16 {
                             self.transfer_end!=456&&self.transfer_end==self.dot
                         } else {
@@ -1134,6 +1146,41 @@ mod tests {
         ppu.obj_fetch_address=0x8000;
         ppu.obj_fetch_bank=2;
         assert!(!ppu.is_valid(),"OBJ fetch bank must be a physical VRAM bank");
+    }
+
+    #[test]
+    fn ppu_state_validation_rejects_orphaned_obj_and_window_pipeline_state() {
+        let mut ppu=Ppu::new();
+        ppu.selected_sprite_count=1;
+        ppu.obj_fetched_mask=1<<1;
+        assert!(!ppu.is_valid(),"the fetched mask cannot reference an unselected sprite");
+        ppu.obj_fetched_mask=0;
+        assert!(ppu.is_valid());
+
+        ppu.obj_fetch_active=true;
+        ppu.obj_fetch_slot=0;
+        ppu.obj_fetch_elapsed=1;
+        ppu.obj_fetch_stall=6;
+        ppu.obj_fetched_mask=1;
+        ppu.obj_fetch_address=0x8000;
+        assert!(!ppu.is_valid(),"an OBJ fetch cannot exist without an active BG/OBJ transfer");
+
+        ppu.obj_fetch_active=false;
+        ppu.obj_fetched_mask=0;
+        ppu.window_used_this_line=true;
+        assert!(!ppu.is_valid(),"window output requires a started window");
+        ppu.window_used_this_line=false;
+        ppu.bg_fetch_window=true;
+        assert!(!ppu.is_valid(),"window fetch state requires the window trigger latch");
+        ppu.bg_fetch_window=false;
+
+        ppu.line=0;
+        ppu.dot=80;
+        ppu.mode=PpuMode::Transfer;
+        ppu.bg_fetch_initialized=true;
+        ppu.transfer_end=456;
+        ppu.bg_fetch_phase_dots=2;
+        assert!(!ppu.is_valid(),"fetch subphase dots must remain inside their two-dot phase");
     }
 
     #[test]
