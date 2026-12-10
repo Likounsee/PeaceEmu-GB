@@ -89,7 +89,8 @@ pub struct Ppu {
     bg_output_x:u16,
     window_started:bool,
     window_used_this_line:bool,
-    /// Object pixels fetched during mode 3, indexed by visible screen X.
+    /// OBJ shift FIFO. The first 16 entries are ordered from the next pixel
+    /// to leave the LCD pipeline; the oversized backing preserves old save layouts.
     #[serde(default="default_obj_line")]
     obj_line:Box<[ObjFifoPixel]>,
     #[serde(default)] obj_fetched_mask:u16,
@@ -540,20 +541,22 @@ impl Ppu {
             let bit=if self.obj_fetch_attr&0x20!=0 {pixel_x as u8}else{7-pixel_x as u8};
             let color=((self.obj_fetch_high>>bit)&1)*2+((self.obj_fetch_low>>bit)&1);
             if color==0 {continue;}
-            let x=screen_x as usize;
+            let fifo_offset=screen_x-i16::try_from(self.bg_output_x).unwrap_or(i16::MAX);
+            if !(0..16).contains(&fifo_offset) {continue;}
+            let fifo_offset=fifo_offset as usize;
             let candidate_priority=if cgb {
                 (i16::from(sprite.index),sprite.index)
             } else {
                 (sprite.x,sprite.index)
             };
-            let current=self.obj_line[x];
+            let current=self.obj_line[fifo_offset];
             let current_priority=if cgb {
                 (i16::from(current.index),current.index)
             } else {
                 (current.priority_x,current.index)
             };
             if current.valid && candidate_priority>=current_priority {continue;}
-            self.obj_line[x]=ObjFifoPixel {
+            self.obj_line[fifo_offset]=ObjFifoPixel {
                 color,
                 palette:if cgb {self.obj_fetch_attr&7}else{(self.obj_fetch_attr>>4)&1},
                 behind_bg:self.obj_fetch_attr&0x80!=0,
@@ -565,7 +568,7 @@ impl Ppu {
     }
 
     fn composite_object_pixel(&self,bus:&MemoryBus,lcdc:u8,x:usize)->Option<u32> {
-        let object=*self.obj_line.get(x)?;
+        let object=*self.obj_line.first()?;
         if !object.valid {return None;}
         let cgb=bus.ppu_color_features_enabled();
         let bg_nonzero=self.bg_ids[x]!=0;
@@ -618,6 +621,7 @@ impl Ppu {
                 self.framebuffer[y*SCREEN_WIDTH+x]=object;
             }
         }
+        self.shift_object_fifo();
         self.bg_output_x+=1;
     }
 
