@@ -61,6 +61,7 @@ pub struct Ppu {
     framebuffer:Box<[u32]>,
     bg_ids:Box<[u8]>,
     bg_priority:Box<[bool]>,
+    /// End-exclusive mode-3 dot; 456 means the FIFO has not emitted pixel 160 yet.
     transfer_end:u16,
     lcd_enabled:bool,
     /// First ten Y-matching OAM entries sampled during this line's mode-2 scan.
@@ -389,7 +390,13 @@ impl Ppu {
                 &&self.bg_fetch_row<8&&self.bg_fetch_bank<2&&self.bg_fetch_pixel_offset<8
                 &&self.bg_startup_dots<=12&&self.bg_discard_pixels<=7
                 &&self.bg_output_x<=SCREEN_WIDTH as u16
-                &&(!self.bg_fetch_initialized||self.line<144&&self.dot>=80&&self.dot<=self.transfer_end)
+                &&(!self.bg_fetch_initialized
+                    ||(self.line<144&&self.dot>=80&&self.dot<=self.transfer_end
+                        &&if self.bg_output_x==SCREEN_WIDTH as u16 {
+                            self.transfer_end!=456&&self.transfer_end==self.dot
+                        } else {
+                            self.transfer_end==456
+                        }))
         }
     #[inline] pub fn lcd_enabled(&self)->bool { self.lcd_enabled }
     #[inline] pub fn dot(&self)->u16 { self.dot }
@@ -1041,6 +1048,28 @@ mod tests {
         let mut rom=vec![0;0x8000];rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
         MemoryBus::new(HardwareMode::Dmg,Cartridge::from_bytes(rom).unwrap())
     }
+    #[test]
+    fn ppu_state_validation_tracks_dynamic_mode3_completion_boundary() {
+        let mut ppu=Ppu::new();
+        ppu.line=0;
+        ppu.dot=80;
+        ppu.mode=PpuMode::Transfer;
+        ppu.bg_fetch_initialized=true;
+        ppu.transfer_end=456;
+        assert!(ppu.is_valid(),"an unfinished FIFO uses the dynamic end sentinel");
+
+        ppu.bg_output_x=SCREEN_WIDTH as u16;
+        ppu.dot=252;
+        ppu.transfer_end=252;
+        assert!(ppu.is_valid(),"the final pixel and end-exclusive HBlank edge are consistent");
+
+        ppu.dot=253;
+        assert!(!ppu.is_valid(),"a transfer cursor cannot pass its recorded HBlank edge");
+        ppu.dot=252;
+        ppu.transfer_end=456;
+        assert!(!ppu.is_valid(),"a completed scanline cannot retain the unfinished sentinel");
+    }
+
     #[test]
     fn ppu_state_validation_rejects_inconsistent_active_obj_fetch_cursor() {
         let mut ppu=Ppu::new();
