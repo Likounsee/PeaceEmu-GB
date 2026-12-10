@@ -1,5 +1,5 @@
-//! Dot-stepped DMG/CGB background/window fetcher with a bounded pixel FIFO.
-//! Object composition remains scanline-boundary based; per-dot OBJ FIFO timing is follow-up work.
+//! Dot-stepped DMG/CGB background/window fetcher and object fetch sequencer.
+//! BG pixels use a bounded FIFO; fetched OBJ pixels are overlaid by screen X.
 use serde::{Deserialize, Serialize};
 use crate::{HardwareMode, MemoryBus, SCREEN_HEIGHT, SCREEN_WIDTH};
 
@@ -311,6 +311,8 @@ impl Ppu {
     pub(crate) fn bg_fifo_len(&self)->u8 { self.bg_fifo_len }
     #[cfg(test)]
     pub(crate) fn bg_output_x(&self)->u16 { self.bg_output_x }
+    #[cfg(test)]
+    pub(crate) fn obj_fetch_active(&self)->bool { self.obj_fetch_active }
     #[cfg(test)]
     pub(crate) fn selected_sprite_count(&self)->u8 { self.selected_sprite_count }
     #[cfg(test)]
