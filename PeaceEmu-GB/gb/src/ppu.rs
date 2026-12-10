@@ -326,6 +326,30 @@ impl Ppu {
     }
     #[inline] pub fn framebuffer(&self)->&[u32] { &self.framebuffer[..] }
 
+    /// Version-eight saves stored fetched OBJ pixels at absolute screen X.
+    /// Rebase the unconsumed portion into the new shift-FIFO head.
+    pub(crate) fn migrate_legacy_obj_line_to_fifo(&mut self) {
+        let mut fifo=default_obj_line();
+        if self.line<144 && self.mode==PpuMode::Transfer {
+            let start=usize::from(self.bg_output_x);
+            for offset in 0..16 {
+                if let Some(pixel)=self.obj_line.get(start+offset) {
+                    fifo[offset]=*pixel;
+                }
+            }
+        }
+        self.obj_line=fifo;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seed_legacy_obj_pixel(&mut self,screen_x:usize) {
+        if let Some(pixel)=self.obj_line.get_mut(screen_x) {
+            *pixel=ObjFifoPixel {
+                color:1,palette:0,behind_bg:false,index:0,priority_x:0,valid:true,
+            };
+        }
+    }
+
     /// Rebuild the scanline selection when restoring a pre-v5 save state.
     /// Older payloads did not retain the mode-2 OAM sampling latch.
     pub(crate) fn migrate_legacy_oam_scan(&mut self,bus:&MemoryBus) {
