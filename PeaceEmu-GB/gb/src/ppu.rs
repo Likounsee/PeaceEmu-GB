@@ -34,8 +34,8 @@ struct ObjFifoPixel {
     valid:bool,
 }
 
-fn default_obj_line()->Box<[ObjFifoPixel]> {
-    vec![ObjFifoPixel::default();SCREEN_WIDTH].into_boxed_slice()
+fn default_obj_line()->[ObjFifoPixel;16] {
+    [ObjFifoPixel::default();16]
 }
 
 /// One selected object decoded for the current scanline's render pass.
@@ -89,10 +89,9 @@ pub struct Ppu {
     bg_output_x:u16,
     window_started:bool,
     window_used_this_line:bool,
-    /// OBJ shift FIFO. The first 16 entries are ordered from the next pixel
-    /// to leave the LCD pipeline; the oversized backing preserves old save layouts.
+    /// Fixed-size OBJ shift FIFO, ordered from the next pixel to leave the LCD pipeline.
     #[serde(default="default_obj_line")]
-    obj_line:Box<[ObjFifoPixel]>,
+    obj_line:[ObjFifoPixel;16],
     #[serde(default)] obj_fetched_mask:u16,
     #[serde(default)] obj_fetch_active:bool,
     #[serde(default)] obj_fetch_slot:u8,
@@ -103,6 +102,90 @@ pub struct Ppu {
     #[serde(default)] obj_fetch_address:u16,
     #[serde(default)] obj_fetch_low:u8,
     #[serde(default)] obj_fetch_high:u8,
+}
+
+/// Exact version-eight PPU payload, whose OBJ overlay was indexed by absolute screen X.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct PpuSaveStateV8 {
+    dot:u16,line:u8,mode:PpuMode,stat_line:bool,window_line:u8,line_rendered:bool,
+    frame_count:u64,framebuffer:Box<[u32]>,bg_ids:Box<[u8]>,bg_priority:Box<[bool]>,
+    transfer_end:u16,lcd_enabled:bool,selected_sprites:[Sprite;10],selected_sprite_count:u8,
+    bg_fifo:[BgFifoPixel;16],bg_fifo_head:u8,bg_fifo_len:u8,
+    bg_fetch_phase:u8,bg_fetch_phase_dots:u8,bg_fetch_tile_x:u8,
+    bg_fetch_tile:u8,bg_fetch_attr:u8,bg_fetch_low:u8,bg_fetch_high:u8,
+    bg_fetch_row:u8,bg_fetch_bank:u8,bg_fetch_data_address:u16,bg_fetch_pixel_offset:u8,
+    bg_fetch_window:bool,bg_fetch_initialized:bool,bg_startup_dots:u8,bg_discard_pixels:u8,
+    bg_output_x:u16,window_started:bool,window_used_this_line:bool,
+    obj_line:Box<[ObjFifoPixel]>,obj_fetched_mask:u16,obj_fetch_active:bool,
+    obj_fetch_slot:u8,obj_fetch_elapsed:u8,obj_fetch_stall:u8,obj_fetch_attr:u8,
+    obj_fetch_bank:u8,obj_fetch_address:u16,obj_fetch_low:u8,obj_fetch_high:u8,
+}
+
+impl PpuSaveStateV8 {
+    pub(crate) fn from_current(ppu:&Ppu)->Self {
+        let mut obj_line=vec![ObjFifoPixel::default();SCREEN_WIDTH].into_boxed_slice();
+        let start=usize::from(ppu.bg_output_x);
+        for offset in 0..16 {
+            if let Some(pixel)=obj_line.get_mut(start+offset) {
+                *pixel=ppu.obj_line[offset];
+            }
+        }
+        Self {
+            dot:ppu.dot,line:ppu.line,mode:ppu.mode,stat_line:ppu.stat_line,
+            window_line:ppu.window_line,line_rendered:ppu.line_rendered,frame_count:ppu.frame_count,
+            framebuffer:ppu.framebuffer.clone(),bg_ids:ppu.bg_ids.clone(),bg_priority:ppu.bg_priority.clone(),
+            transfer_end:ppu.transfer_end,lcd_enabled:ppu.lcd_enabled,
+            selected_sprites:ppu.selected_sprites,selected_sprite_count:ppu.selected_sprite_count,
+            bg_fifo:ppu.bg_fifo,bg_fifo_head:ppu.bg_fifo_head,bg_fifo_len:ppu.bg_fifo_len,
+            bg_fetch_phase:ppu.bg_fetch_phase,bg_fetch_phase_dots:ppu.bg_fetch_phase_dots,
+            bg_fetch_tile_x:ppu.bg_fetch_tile_x,bg_fetch_tile:ppu.bg_fetch_tile,
+            bg_fetch_attr:ppu.bg_fetch_attr,bg_fetch_low:ppu.bg_fetch_low,bg_fetch_high:ppu.bg_fetch_high,
+            bg_fetch_row:ppu.bg_fetch_row,bg_fetch_bank:ppu.bg_fetch_bank,
+            bg_fetch_data_address:ppu.bg_fetch_data_address,bg_fetch_pixel_offset:ppu.bg_fetch_pixel_offset,
+            bg_fetch_window:ppu.bg_fetch_window,bg_fetch_initialized:ppu.bg_fetch_initialized,
+            bg_startup_dots:ppu.bg_startup_dots,bg_discard_pixels:ppu.bg_discard_pixels,
+            bg_output_x:ppu.bg_output_x,window_started:ppu.window_started,
+            window_used_this_line:ppu.window_used_this_line,obj_line,
+            obj_fetched_mask:ppu.obj_fetched_mask,obj_fetch_active:ppu.obj_fetch_active,
+            obj_fetch_slot:ppu.obj_fetch_slot,obj_fetch_elapsed:ppu.obj_fetch_elapsed,
+            obj_fetch_stall:ppu.obj_fetch_stall,obj_fetch_attr:ppu.obj_fetch_attr,
+            obj_fetch_bank:ppu.obj_fetch_bank,obj_fetch_address:ppu.obj_fetch_address,
+            obj_fetch_low:ppu.obj_fetch_low,obj_fetch_high:ppu.obj_fetch_high,
+        }
+    }
+
+    pub(crate) fn into_current(self)->Ppu {
+        let mut ppu=Ppu::new();
+        ppu.dot=self.dot;ppu.line=self.line;ppu.mode=self.mode;ppu.stat_line=self.stat_line;
+        ppu.window_line=self.window_line;ppu.line_rendered=self.line_rendered;ppu.frame_count=self.frame_count;
+        ppu.framebuffer=self.framebuffer;ppu.bg_ids=self.bg_ids;ppu.bg_priority=self.bg_priority;
+        ppu.transfer_end=self.transfer_end;ppu.lcd_enabled=self.lcd_enabled;
+        ppu.selected_sprites=self.selected_sprites;ppu.selected_sprite_count=self.selected_sprite_count;
+        ppu.bg_fifo=self.bg_fifo;ppu.bg_fifo_head=self.bg_fifo_head;ppu.bg_fifo_len=self.bg_fifo_len;
+        ppu.bg_fetch_phase=self.bg_fetch_phase;ppu.bg_fetch_phase_dots=self.bg_fetch_phase_dots;
+        ppu.bg_fetch_tile_x=self.bg_fetch_tile_x;ppu.bg_fetch_tile=self.bg_fetch_tile;
+        ppu.bg_fetch_attr=self.bg_fetch_attr;ppu.bg_fetch_low=self.bg_fetch_low;ppu.bg_fetch_high=self.bg_fetch_high;
+        ppu.bg_fetch_row=self.bg_fetch_row;ppu.bg_fetch_bank=self.bg_fetch_bank;
+        ppu.bg_fetch_data_address=self.bg_fetch_data_address;ppu.bg_fetch_pixel_offset=self.bg_fetch_pixel_offset;
+        ppu.bg_fetch_window=self.bg_fetch_window;ppu.bg_fetch_initialized=self.bg_fetch_initialized;
+        ppu.bg_startup_dots=self.bg_startup_dots;ppu.bg_discard_pixels=self.bg_discard_pixels;
+        ppu.bg_output_x=self.bg_output_x;ppu.window_started=self.window_started;
+        ppu.window_used_this_line=self.window_used_this_line;
+        if self.line<144 && self.mode==PpuMode::Transfer {
+            let start=usize::from(self.bg_output_x);
+            for offset in 0..16 {
+                if let Some(pixel)=self.obj_line.get(start+offset) {
+                    ppu.obj_line[offset]=*pixel;
+                }
+            }
+        }
+        ppu.obj_fetched_mask=self.obj_fetched_mask;ppu.obj_fetch_active=self.obj_fetch_active;
+        ppu.obj_fetch_slot=self.obj_fetch_slot;ppu.obj_fetch_elapsed=self.obj_fetch_elapsed;
+        ppu.obj_fetch_stall=self.obj_fetch_stall;ppu.obj_fetch_attr=self.obj_fetch_attr;
+        ppu.obj_fetch_bank=self.obj_fetch_bank;ppu.obj_fetch_address=self.obj_fetch_address;
+        ppu.obj_fetch_low=self.obj_fetch_low;ppu.obj_fetch_high=self.obj_fetch_high;
+        ppu
+    }
 }
 
 /// Exact version-4 PPU payload shape, kept solely for save-state migration.
@@ -293,7 +376,7 @@ impl Ppu {
                 &&self.bg_ids.len()==SCREEN_WIDTH&&self.bg_priority.len()==SCREEN_WIDTH
                 &&self.window_line<=144&&(252..456).contains(&self.transfer_end)
                 &&self.selected_sprite_count<=10&&self.bg_fifo_head<16&&self.bg_fifo_len<=16
-                &&self.obj_line.len()==SCREEN_WIDTH&&self.obj_fetched_mask&!0x03FF==0
+                &&self.obj_fetched_mask&!0x03FF==0
                 &&self.obj_fetch_slot<10&&self.obj_fetch_elapsed<=11
                 &&(!self.obj_fetch_active||self.obj_fetch_stall>=6&&self.obj_fetch_stall<=11
                     &&self.obj_fetch_elapsed>0&&self.obj_fetch_elapsed<self.obj_fetch_stall)
@@ -326,24 +409,9 @@ impl Ppu {
     }
     #[inline] pub fn framebuffer(&self)->&[u32] { &self.framebuffer[..] }
 
-    /// Version-eight saves stored fetched OBJ pixels at absolute screen X.
-    /// Rebase the unconsumed portion into the new shift-FIFO head.
-    pub(crate) fn migrate_legacy_obj_line_to_fifo(&mut self) {
-        let mut fifo=default_obj_line();
-        if self.line<144 && self.mode==PpuMode::Transfer {
-            let start=usize::from(self.bg_output_x);
-            for offset in 0..16 {
-                if let Some(pixel)=self.obj_line.get(start+offset) {
-                    fifo[offset]=*pixel;
-                }
-            }
-        }
-        self.obj_line=fifo;
-    }
-
     #[cfg(test)]
-    pub(crate) fn seed_legacy_obj_pixel(&mut self,screen_x:usize) {
-        if let Some(pixel)=self.obj_line.get_mut(screen_x) {
+    pub(crate) fn seed_obj_fifo_pixel(&mut self,index:usize) {
+        if let Some(pixel)=self.obj_line.get_mut(index) {
             *pixel=ObjFifoPixel {
                 color:1,palette:0,behind_bg:false,index:0,priority_x:0,valid:true,
             };
