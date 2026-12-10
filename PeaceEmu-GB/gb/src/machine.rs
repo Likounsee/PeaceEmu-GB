@@ -358,7 +358,7 @@ impl core::fmt::Display for SaveStateError {
 impl std::error::Error for SaveStateError {}
 
 const SAVE_STATE_MAGIC:&[u8;8]=b"PGGBSTAT";
-const SAVE_STATE_VERSION:u16=8;
+const SAVE_STATE_VERSION:u16=9;
 const MAX_SAVE_STATE_BYTES:usize=64*1024*1024;
 /// Provenance captured by the AGB core when its BIOS requested CGB legacy mode.
 /// This records the validated request; it does not claim cycle-accurate bus switching.
@@ -435,6 +435,18 @@ struct GameBoySaveStateV7 {
     cpu: Sm83,
     bus: MemoryBus,
     ppu: PpuSaveStateV6,
+    gba_legacy_handoff: Option<GbaLegacyHandoffMetadata>,
+    gba_legacy_elapsed_dots: u64,
+    timeline: MachineTimeline,
+}
+
+/// Version-eight payload layout, before OBJ pixels became a shifting FIFO.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GameBoySaveStateV8 {
+    mode: HardwareMode,
+    cpu: Sm83,
+    bus: MemoryBus,
+    ppu: Ppu,
     gba_legacy_handoff: Option<GbaLegacyHandoffMetadata>,
     gba_legacy_elapsed_dots: u64,
     timeline: MachineTimeline,
@@ -891,6 +903,19 @@ impl GameBoy {
                 gba_legacy_elapsed_dots:old.gba_legacy_elapsed_dots,
                 timeline:old.timeline,
             }
+        } else if version==8 {
+            let (old,consumed)=bincode::serde::decode_from_slice::<GameBoySaveStateV8,_>(
+                &data[18..],bincode::config::standard().with_limit::<67108864>(),
+            ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
+            if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
+            let mut ppu=old.ppu;
+            ppu.migrate_legacy_obj_line_to_fifo();
+            Self {
+                mode:old.mode,cpu:old.cpu,bus:old.bus,ppu,
+                gba_legacy_handoff:old.gba_legacy_handoff,
+                gba_legacy_elapsed_dots:old.gba_legacy_elapsed_dots,
+                timeline:old.timeline,
+            }
         } else {
             let (current,consumed)=bincode::serde::decode_from_slice::<Self,_>(
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
@@ -1114,6 +1139,34 @@ mod tests {
         }
         assert_eq!(restored.ppu.framebuffer(),game.ppu.framebuffer());
         assert_eq!(restored.save_state().unwrap(),game.save_state().unwrap());
+    }
+
+    #[test]
+    fn version_eight_save_state_rebases_absolute_obj_pixels_into_fifo() {
+        let bytes=rom(false);
+        let mut game=GameBoy::from_rom(bytes.clone(),ModelSelection::Auto).unwrap();
+        while game.ppu.mode()!=crate::PpuMode::Transfer || game.ppu.bg_output_x()<2 {
+            game.step().unwrap();
+        }
+        let output_x=usize::from(game.ppu.bg_output_x());
+        assert_eq!(output_x,2);
+        game.ppu.seed_legacy_obj_pixel(output_x+2);
+        let old=GameBoySaveStateV8 {
+            mode:game.mode,cpu:game.cpu.clone(),bus:game.bus.clone(),ppu:game.ppu.clone(),
+            gba_legacy_handoff:game.gba_legacy_handoff,
+            gba_legacy_elapsed_dots:game.gba_legacy_elapsed_dots,timeline:game.timeline,
+        };
+        let payload=bincode::serde::encode_to_vec(old,bincode::config::standard()).unwrap();
+        let mut encoded=Vec::with_capacity(18+payload.len());
+        encoded.extend_from_slice(SAVE_STATE_MAGIC);
+        encoded.extend_from_slice(&8u16.to_le_bytes());
+        encoded.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        encoded.extend_from_slice(&payload);
+
+        let mut restored=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
+        restored.load_state(&encoded).unwrap();
+        assert!(restored.ppu.obj_fifo_valid(2),"the unconsumed legacy pixel is rebased relative to FIFO head");
+        assert!(!restored.ppu.obj_fifo_valid(4),"absolute screen-X indexing must not leak into FIFO positions");
     }
 
     #[test]
@@ -1620,8 +1673,8 @@ mod tests {
         let mut other=GameBoy::from_rom(other_rom,ModelSelection::Auto).unwrap();
         assert_eq!(other.load_state(&state),Err(SaveStateError::WrongRom));
         assert_eq!(source.load_state(&state[..state.len()-1]),Err(SaveStateError::InvalidHeader));
-        let mut bad=state.clone();bad[8]=9;
-        assert_eq!(source.load_state(&bad),Err(SaveStateError::UnsupportedVersion(9)));
+        let mut bad=state.clone();bad[8]=10;
+        assert_eq!(source.load_state(&bad),Err(SaveStateError::UnsupportedVersion(10)));
     }
 
     #[test]
