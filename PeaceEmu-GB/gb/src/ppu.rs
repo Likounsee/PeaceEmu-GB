@@ -1061,6 +1061,31 @@ mod tests {
         MemoryBus::new(HardwareMode::Dmg,Cartridge::from_bytes(rom).unwrap())
     }
     #[test]
+    fn legacy_mode3_save_states_migrate_to_the_live_fifo_end_edge() {
+        let mut partial=Ppu::new();
+        partial.line=0;
+        partial.dot=120;
+        partial.mode=PpuMode::Transfer;
+        partial.bg_fetch_initialized=true;
+        partial.bg_output_x=24;
+        partial.transfer_end=260; // Legacy predicted end.
+        partial.migrate_legacy_mode3_timing();
+        assert_eq!(partial.transfer_end,456);
+        assert!(partial.is_valid());
+
+        let mut completed=Ppu::new();
+        completed.line=0;
+        completed.dot=252;
+        completed.mode=PpuMode::Transfer;
+        completed.bg_fetch_initialized=true;
+        completed.bg_output_x=SCREEN_WIDTH as u16;
+        completed.transfer_end=263; // Legacy estimate outlived pixel 159.
+        completed.migrate_legacy_mode3_timing();
+        assert_eq!(completed.transfer_end,252);
+        assert!(completed.is_valid());
+    }
+
+    #[test]
     fn ppu_state_validation_tracks_dynamic_mode3_completion_boundary() {
         let mut ppu=Ppu::new();
         ppu.line=0;
