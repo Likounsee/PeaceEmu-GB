@@ -213,7 +213,7 @@ impl PpuSaveStateV4 {
             window_line:ppu.window_line,line_rendered:ppu.line_rendered,
             frame_count:ppu.frame_count,framebuffer:ppu.framebuffer.clone(),
             bg_ids:ppu.bg_ids.clone(),bg_priority:ppu.bg_priority.clone(),
-            transfer_end:ppu.transfer_end,lcd_enabled:ppu.lcd_enabled,
+            transfer_end:if ppu.transfer_end==456 {252} else {ppu.transfer_end},lcd_enabled:ppu.lcd_enabled,
         }
     }
 
@@ -252,7 +252,7 @@ impl PpuSaveStateV5 {
             window_line:ppu.window_line,line_rendered:ppu.line_rendered,
             frame_count:ppu.frame_count,framebuffer:ppu.framebuffer.clone(),
             bg_ids:ppu.bg_ids.clone(),bg_priority:ppu.bg_priority.clone(),
-            transfer_end:ppu.transfer_end,lcd_enabled:ppu.lcd_enabled,
+            transfer_end:if ppu.transfer_end==456 {252} else {ppu.transfer_end},lcd_enabled:ppu.lcd_enabled,
             selected_sprites:ppu.selected_sprites,selected_sprite_count:ppu.selected_sprite_count,
         }
     }
@@ -289,7 +289,7 @@ impl PpuSaveStateV6 {
             window_line:ppu.window_line,line_rendered:ppu.line_rendered,
             frame_count:ppu.frame_count,framebuffer:ppu.framebuffer.clone(),
             bg_ids:ppu.bg_ids.clone(),bg_priority:ppu.bg_priority.clone(),
-            transfer_end:ppu.transfer_end,lcd_enabled:ppu.lcd_enabled,
+            transfer_end:if ppu.transfer_end==456 {252} else {ppu.transfer_end},lcd_enabled:ppu.lcd_enabled,
             selected_sprites:ppu.selected_sprites,selected_sprite_count:ppu.selected_sprite_count,
             bg_fifo:ppu.bg_fifo,bg_fifo_head:ppu.bg_fifo_head,bg_fifo_len:ppu.bg_fifo_len,
             bg_fetch_phase:ppu.bg_fetch_phase,bg_fetch_phase_dots:ppu.bg_fetch_phase_dots,
@@ -583,7 +583,7 @@ impl Ppu {
         self.bg_fetch_phase_dots=0;
         self.fetch_bg_map_entry(bus,lcdc);
         // The trigger dot itself is the first of the six restart dots.
-        self.bg_startup_dots=5;
+        self.bg_startup_dots=6;
         self.bg_discard_pixels=7u8.saturating_sub(wx);
     }
 
