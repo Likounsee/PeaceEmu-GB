@@ -1086,6 +1086,37 @@ mod tests {
     }
 
     #[test]
+    fn in_flight_object_fetch_cursor_survives_save_state_round_trip() {
+        let bytes=rom(false);
+        let mut game=GameBoy::from_rom(bytes.clone(),ModelSelection::Auto).unwrap();
+        game.bus_mut().write(0xFF40,0x93);
+        game.bus_mut().write(0xFF48,0xE4);
+        game.bus_mut().write(0x8000,0xFF);
+        game.bus_mut().write(0x8001,0x00);
+        game.bus_mut().write(0xFE00,16);
+        game.bus_mut().write(0xFE01,8);
+        game.bus_mut().write(0xFE02,0);
+        game.bus_mut().write(0xFE03,0);
+        while game.ppu.mode()!=crate::PpuMode::Transfer || !game.ppu.obj_fetch_active() {
+            game.step().unwrap();
+        }
+        assert!(game.ppu.obj_fetch_active());
+
+        let saved=game.save_state().unwrap();
+        let mut restored=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
+        restored.load_state(&saved).unwrap();
+        assert!(restored.ppu.obj_fetch_active());
+        assert_eq!(restored.save_state().unwrap(),saved);
+
+        for _ in 0..8 {
+            game.step().unwrap();
+            restored.step().unwrap();
+        }
+        assert_eq!(restored.ppu.framebuffer(),game.ppu.framebuffer());
+        assert_eq!(restored.save_state().unwrap(),game.save_state().unwrap());
+    }
+
+    #[test]
     fn version_seven_save_state_migrates_bg_fifo_and_finishes_line_with_legacy_obj_path() {
         let bytes=rom(false);
         let mut game=GameBoy::from_rom(bytes.clone(),ModelSelection::Auto).unwrap();
