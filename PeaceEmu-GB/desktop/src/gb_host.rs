@@ -1,6 +1,6 @@
 use ghostengine::prelude::{Color, DesktopHost, Framebuffer, HostEvent, HostRunControl};
 use peaceemu_gb_core::{
-    Cartridge as GbCartridge, GameBoy, JoypadButton, ModelSelection, DOTS_PER_FRAME, GBA_SCREEN_WIDTH,
+    Cartridge as GbCartridge, GameBoy, GbaLegacyHandoffMetadata, JoypadButton, ModelSelection, DOTS_PER_FRAME, GBA_SCREEN_WIDTH,
     GBA_SCREEN_HEIGHT, GBA_LEGACY_VIEWPORT_X, GBA_LEGACY_VIEWPORT_Y,
 };
 use rustboyadvance_core::prelude::{
@@ -199,20 +199,47 @@ fn boot_gb_cartridge_through_gba_bios(
     const MAX_BOOT_FRAMES: usize = 120;
     for frame in 0..MAX_BOOT_FRAMES {
         gba.frame();
-        if gba.is_legacy_mode_switch_pending() {
-            eprintln!("GBA BIOS requested legacy mode after {} frame(s)", frame + 1);
-            // Transfer the already-parsed physical GB cartridge, including its
-            // mapper/RAM state, to the SM83-owned bus only after the AGB BIOS
-            // has relinquished the ARM7TDMI.
+        if let Some(request) = gba.legacy_mode_switch_request() {
+            eprintln!(
+                "GBA BIOS requested legacy mode after {} frame(s) (ARM7 PC={:#010x}, next={:#010x}, STOP KEYINPUT={:#06x})",
+                frame + 1,
+                request.arm7_pc,
+                request.arm7_next_pc,
+                request.stop_keyinput,
+            );
+            // The ARM7 has stopped. Move the physical EWRAM/IWRAM allocations
+            // out of the GBA bus and attach them as the CGB WRAM/VRAM backing stores.
+            // No RAM snapshot or copy is performed at this boundary.
+            let handoff = gba
+                .into_legacy_ram(request)
+                .map_err(|_| "GBA legacy request became stale before RAM transfer".to_owned())?;
+            let (request, ewram, iwram) = handoff.into_parts();
+            let metadata = GbaLegacyHandoffMetadata {
+                arm7_pc: request.arm7_pc,
+                arm7_next_pc: request.arm7_next_pc,
+                cartridge_detected: request.cartridge_detected,
+                cgb_mode_requested: request.cgb_mode_requested,
+                stop_keyinput: request.stop_keyinput,
+                gba_master_cycles_at_handoff: request.gba_master_cycles_at_handoff,
+            };
             return match cgb_boot_rom {
-                Some(boot_rom) => GameBoy::from_cartridge_with_boot_rom(
+                Some(boot_rom) => GameBoy::from_cartridge_with_gba_legacy_handoff_and_boot_rom(
                     gb_cartridge,
                     ModelSelection::GbaCompatibility,
+                    ewram,
+                    iwram,
+                    metadata,
                     boot_rom.to_vec(),
                 ),
-                None => GameBoy::from_cartridge(gb_cartridge, ModelSelection::GbaCompatibility),
+                None => GameBoy::from_cartridge_with_gba_legacy_handoff(
+                    gb_cartridge,
+                    ModelSelection::GbaCompatibility,
+                    ewram,
+                    iwram,
+                    metadata,
+                ),
             }
-            .map_err(|error| format!("Could not attach GB cartridge after GBA handoff: {error}"));
+            .map_err(|error| format!("Could not attach GB cartridge and GBA RAM after handoff: {error}"));
         }
     }
     Err(format!(
@@ -483,6 +510,40 @@ mod tests {
         let _cartridge=build_gba_bootstrap_cartridge().expect("bootstrap Game Pak header should parse");
     }
 
+    /// BIOS fixture that writes sentinel bytes into physical EWRAM and IWRAM
+    /// before requesting the CGB switch. Literal addresses live outside the code.
+    fn synthetic_bios_that_seeds_legacy_ram() -> Vec<u8> {
+        let mut bios = vec![0; GBA_BIOS_SIZE];
+        let instructions = [
+            0xE59F_0078u32, // LDR r0, [pc, #0x78] -> EWRAM 0x02010000
+            0xE3A0_1042,    // MOV r1, #0x42
+            0xE5C0_1000,    // STRB r1, [r0]
+            0xE59F_0070,    // LDR r0, [pc, #0x70] -> IWRAM 0x03000000
+            0xE3A0_10A5,    // MOV r1, #0xA5
+            0xE5C0_1000,    // STRB r1, [r0]
+            0xE59F_0068,    // LDR r0, [pc, #0x68] -> DISPCNT 0x04000000
+            0xE3A0_1008,    // MOV r1, #8
+            0xE1C0_10B0,    // STRH r1, [r0]
+            0xE59F_0060,    // LDR r0, [pc, #0x60] -> HALTCNT 0x04000301
+            0xE3A0_1080,    // MOV r1, #0x80
+            0xE5C0_1000,    // STRB r1, [r0]
+            0xEAFF_FFFE,    // B . (must remain unused after HALTCNT)
+        ];
+        for (index, instruction) in instructions.into_iter().enumerate() {
+            let offset = index * 4;
+            bios[offset..offset + 4].copy_from_slice(&instruction.to_le_bytes());
+        }
+        for (offset, address) in [
+            (0x80, 0x0201_0000u32),
+            (0x84, 0x0300_0000u32),
+            (0x88, 0x0400_0000u32),
+            (0x8C, 0x0400_0301u32),
+        ] {
+            bios[offset..offset + 4].copy_from_slice(&address.to_le_bytes());
+        }
+        bios
+    }
+
     #[test]
     fn synthetic_gba_bios_executes_until_the_legacy_switch_and_starts_sm83() {
         let bios = synthetic_bios_that_checks_gb_cartridge_detect();
@@ -493,6 +554,72 @@ mod tests {
         let game=boot_gb_cartridge_through_gba_bios(cartridge,&bios,None)
             .expect("synthetic GBA BIOS should request the legacy-mode handoff");
         assert!(game.is_gba_compatibility());
+    }
+
+    #[test]
+    fn gba_handoff_moves_physical_ewram_and_iwram_into_the_cgb_memory_map() {
+        let mut rom = vec![0; 0x8000];
+        rom[0x143] = 0x80; // CGB-capable cartridge
+        rom[0x100..0x104].copy_from_slice(&[0x00, 0xC3, 0x00, 0x01]);
+        let cartridge = GbCartridge::from_bytes(rom).expect("CGB cartridge should parse");
+        let bios = synthetic_bios_that_seeds_legacy_ram();
+
+        let game = boot_gb_cartridge_through_gba_bios(cartridge, &bios, None)
+            .expect("AGB BIOS should transfer its physical RAM into the CGB bus");
+
+        assert_eq!(game.bus().read(0xC000), 0x42, "EWRAM low byte must become CGB WRAM");
+        assert_eq!(game.bus().read(0x8000), 0xA5, "IWRAM lane A must become bank 0 VRAM");
+        let handoff = game.gba_legacy_handoff().expect("BIOS request provenance must reach the GB machine");
+        assert!(handoff.cartridge_detected);
+        assert!(handoff.cgb_mode_requested);
+        assert!(handoff.arm7_pc >= 8);
+        assert!(handoff.arm7_next_pc < 0x4000);
+        assert!(handoff.gba_master_cycles_at_handoff > 0, "handoff must retain the stopped AGB scheduler epoch");
+    }
+
+    #[test]
+    fn cgb_boot_rom_reads_the_transferred_physical_ram_before_unmapping() {
+        let mut rom = vec![0; 0x8000];
+        rom[0x143] = 0x80;
+        rom[0x100..0x104].copy_from_slice(&[0x00, 0xC3, 0x00, 0x01]);
+        let cartridge = GbCartridge::from_bytes(rom).unwrap();
+        let agb_bios = synthetic_bios_that_seeds_legacy_ram();
+
+        // CGB boot firmware reads the WRAM and VRAM aliases while the boot
+        // overlay is still mapped. No host-side copy seeds these registers.
+        let mut cgb_boot = vec![0; 0x900];
+        cgb_boot[0..3].copy_from_slice(&[0xFA, 0x00, 0xC0]); // LD A, ($C000)
+        cgb_boot[3] = 0x47; // LD B, A
+        cgb_boot[4..7].copy_from_slice(&[0xFA, 0x00, 0x80]); // LD A, ($8000)
+        cgb_boot[7] = 0x4F; // LD C, A
+
+        let mut game = boot_gb_cartridge_through_gba_bios(
+            cartridge, &agb_bios, Some(&cgb_boot),
+        ).expect("AGB BIOS should transfer RAM and start the CGB boot ROM");
+
+        let handoff = game.gba_legacy_handoff().expect("handoff provenance must survive CGB boot startup");
+        assert!(handoff.cartridge_detected);
+        assert!(handoff.cgb_mode_requested);
+        assert_eq!(game.cpu().pc, 0);
+        assert_eq!(game.bus().read(0), 0xFA, "CGB boot overlay must be mapped");
+        assert_eq!(game.bus().read(0xFF40), 0, "LCD must begin in boot-time reset state");
+        assert_eq!(game.bus().read(0xFF44), 0, "LY must begin at line zero");
+        assert!(!game.ppu().lcd_enabled(), "PPU must not inherit the GBA LCD state");
+
+        game.step().unwrap();
+        game.step().unwrap();
+        assert_eq!(game.cpu().b, 0x42, "CGB firmware must read transferred EWRAM as WRAM");
+        game.step().unwrap();
+        game.step().unwrap();
+        assert_eq!(game.cpu().c, 0xA5, "CGB firmware must read transferred IWRAM as VRAM");
+
+        let state = game.save_state().unwrap();
+        game.step().unwrap();
+        game.load_state(&state).unwrap();
+        assert_eq!(game.cpu().b, 0x42);
+        assert_eq!(game.cpu().c, 0xA5);
+        assert_eq!(game.bus().read(0), 0xFA, "boot overlay must survive save/load");
+        assert_eq!(game.gba_legacy_handoff(), Some(handoff), "request provenance and AGB cycle epoch must survive save/load");
     }
 
     #[test]

@@ -29,6 +29,51 @@ pub const CONFIG: bincode::config::Configuration<
     bincode::config::Fixint,
 > = bincode::config::legacy();
 
+/// Immutable evidence that the AGB BIOS has requested the CGB compatibility handoff.
+///
+/// This is deliberately a request snapshot, not a claim that the physical bus,
+/// LCD, or CPU ownership has already changed. The host must still perform the
+/// platform-specific transition after receiving it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LegacyModeSwitchRequest {
+    /// ARM7TDMI pipeline PC when the request was observed.
+    pub arm7_pc: u32,
+    /// ARM7TDMI next instruction address, which must still be in the BIOS.
+    pub arm7_next_pc: u32,
+    /// Physical GB/CGB cartridge-detect input sampled by the BIOS.
+    pub cartridge_detected: bool,
+    /// DISPCNT bit 3, the AGB compatibility-mode request.
+    pub cgb_mode_requested: bool,
+    /// KEYINPUT sample latched by HALTCNT when STOP was entered.
+    pub stop_keyinput: u16,
+    /// AGB master-clock timestamp at the exact STOP boundary (16.78 MHz domain).
+    pub gba_master_cycles_at_handoff: u64,
+}
+
+/// Ownership token for the physical RAM after a validated AGB BIOS request.
+///
+/// The request snapshot remains attached to the allocations until the receiving
+/// machine explicitly consumes this object. This is transition provenance, not
+/// proof that every physical AGB/CGB bus and display switch has been emulated.
+#[derive(Debug)]
+pub struct LegacyModeSwitchHandoff {
+    request: LegacyModeSwitchRequest,
+    ewram: Box<[u8]>,
+    iwram: Box<[u8]>,
+}
+
+impl LegacyModeSwitchHandoff {
+    #[inline]
+    pub fn request(&self) -> LegacyModeSwitchRequest {
+        self.request
+    }
+
+    /// Consume the handoff token at the GB/CGB boundary.
+    pub fn into_parts(self) -> (LegacyModeSwitchRequest, Box<[u8]>, Box<[u8]>) {
+        (self.request, self.ewram, self.iwram)
+    }
+}
+
 pub struct GameBoyAdvance {
     pub cpu: Box<Arm7tdmiCore<SysBus>>,
     pub(crate) sysbus: Shared<SysBus>,
@@ -1071,19 +1116,56 @@ impl GameBoyAdvance {
         self.io_devs.gb_cart_detected
     }
 
-    /// Report the hardware request to hand control from the ARM7TDMI to the
-    /// integrated SM83 compatibility CPU. The request is valid only when
-    /// DISPCNT bit 3 was prepared while execution is still in the GBA BIOS,
-    /// and HALTCNT has subsequently stopped the ARM core.
-    ///
-    /// This is a handoff signal for the host integration; it does not itself
-    /// switch the cartridge, memory map, PPU, or CPU implementation.
+    /// Return a typed snapshot when the AGB BIOS has completed its legacy-mode
+    /// request. This does not itself switch the cartridge bus, memory map, PPU,
+    /// or CPU implementation; it is the validated boundary for the host bridge.
+    pub fn legacy_mode_switch_request(&self) -> Option<LegacyModeSwitchRequest> {
+        let stop_keyinput = match self.io_devs.haltcnt {
+            HaltState::Stop(sample) => sample,
+            HaltState::Running | HaltState::Halt => return None,
+        };
+        let cartridge_detected = self.io_devs.gb_cart_detected;
+        let cgb_mode_requested = self.io_devs.gpu.dispcnt.cgb_mode;
+        let arm7_pc = self.cpu.pc;
+        let arm7_next_pc = self.cpu.get_next_pc();
+        // STOP freezes the AGB scheduler. Capture its timestamp with the BIOS
+        // request so later machine domains can establish a deterministic epoch.
+        let gba_master_cycles_at_handoff = self.scheduler.timestamp() as u64;
+
+        (cartridge_detected && cgb_mode_requested && arm7_pc >= 8 && arm7_next_pc < 0x4000)
+            .then_some(LegacyModeSwitchRequest {
+                arm7_pc,
+                arm7_next_pc,
+                cartridge_detected,
+                cgb_mode_requested,
+                stop_keyinput,
+                gba_master_cycles_at_handoff,
+            })
+    }
+
+    /// Compatibility predicate for callers that only need to poll the request.
+    #[inline]
     pub fn is_legacy_mode_switch_pending(&self) -> bool {
-        self.io_devs.gb_cart_detected
-            && self.io_devs.gpu.dispcnt.cgb_mode
-            && matches!(self.io_devs.haltcnt, HaltState::Stop(_))
-            && self.cpu.pc >= 8
-            && self.cpu.get_next_pc() < 0x4000
+        self.legacy_mode_switch_request().is_some()
+    }
+
+    /// Consume the stopped GBA machine and move its physical RAM into the CGB bus.
+    ///
+    /// An invalid request returns the original machine unchanged. On success the
+    /// ARM7 owner is consumed and cannot be resumed after its RAM has moved.
+    pub fn into_legacy_ram(
+        self,
+        request: LegacyModeSwitchRequest,
+    ) -> Result<LegacyModeSwitchHandoff, Self> {
+        // The request is a capability tied to the exact stopped machine state.
+        // Reject stale snapshots if any hardware prerequisite changed after polling.
+        if self.legacy_mode_switch_request() != Some(request) {
+            return Err(self);
+        }
+        let mut machine = self;
+        let ewram = machine.sysbus.take_ewram();
+        let iwram = machine.sysbus.take_iwram();
+        Ok(LegacyModeSwitchHandoff { request, ewram, iwram })
     }
 
     pub fn get_game_title(&self) -> String {
@@ -1586,10 +1668,69 @@ mod dma_execution_tests {
         assert!(!gba.is_legacy_mode_switch_pending(), "DISPCNT alone only prepares the handoff");
 
         gba.sysbus.store_8(0x0400_0301, 0x80, MemoryAccess::NonSeq);
-        assert!(gba.is_legacy_mode_switch_pending(), "HALTCNT applies a prepared BIOS handoff");
+        let request = gba
+            .legacy_mode_switch_request()
+            .expect("HALTCNT applies a prepared BIOS handoff");
+        assert!(gba.is_legacy_mode_switch_pending());
+        assert_eq!(request.arm7_pc, 0x100);
+        assert_eq!(request.arm7_next_pc, 0xF8, "ARM7 next-PC accessor exposes the pipelined address");
+        assert!(request.cartridge_detected);
+        assert!(request.cgb_mode_requested);
+        assert_eq!(request.stop_keyinput, gba.get_key_state().to_owned());
+        assert_eq!(request.gba_master_cycles_at_handoff, gba.scheduler.timestamp() as u64, "request must capture the frozen scheduler epoch");
 
         gba.cpu.pc = 0x0800_0000;
         assert!(!gba.is_legacy_mode_switch_pending(), "cartridge code cannot request the BIOS-only switch");
+    }
+
+    #[test]
+    fn legacy_ram_transfer_requires_a_valid_bios_request_and_moves_both_allocations() {
+        let gba = test_gba();
+        let mut gba = match gba.into_legacy_ram(LegacyModeSwitchRequest {
+            arm7_pc: 0,
+            arm7_next_pc: 0,
+            cartridge_detected: false,
+            cgb_mode_requested: false,
+            stop_keyinput: 0,
+            gba_master_cycles_at_handoff: 0,
+        }) {
+            Ok(_) => panic!("an unrequested transition must not transfer physical RAM"),
+            Err(gba) => gba,
+        };
+        assert!(!gba.is_legacy_mode_switch_pending());
+
+        gba.set_game_boy_cartridge_detected(true);
+        gba.cpu.pc = 0x100;
+        gba.sysbus.store_16(0x0400_0000, 1 << 3, MemoryAccess::NonSeq);
+        gba.sysbus.store_8(0x0400_0301, 0x80, MemoryAccess::NonSeq);
+        gba.sysbus.ewram[0x10000] = 0xA5;
+        gba.sysbus.iwram[0x0000] = 0x5A;
+
+        let stale_request = gba
+            .legacy_mode_switch_request()
+            .expect("BIOS handoff prerequisites must produce a typed request");
+        gba.set_game_boy_cartridge_detected(false);
+        let mut gba = match gba.into_legacy_ram(stale_request) {
+            Ok(_) => panic!("a stale request must not transfer physical RAM"),
+            Err(gba) => gba,
+        };
+        assert_eq!(gba.sysbus.ewram[0x10000], 0xA5);
+        assert_eq!(gba.sysbus.iwram[0], 0x5A);
+
+        gba.set_game_boy_cartridge_detected(true);
+        let request = gba
+            .legacy_mode_switch_request()
+            .expect("restored hardware prerequisites must produce a fresh request");
+        let handoff = gba
+            .into_legacy_ram(request)
+            .unwrap_or_else(|_| panic!("validated BIOS handoff must consume the stopped GBA machine"));
+        assert_eq!(handoff.request(), request);
+        let (request, ewram, iwram) = handoff.into_parts();
+        assert_eq!(request, stale_request);
+        assert_eq!(ewram.len(), 0x40000);
+        assert_eq!(iwram.len(), 0x8000);
+        assert_eq!(ewram[0x10000], 0xA5);
+        assert_eq!(iwram[0], 0x5A);
     }
 
     #[test]
