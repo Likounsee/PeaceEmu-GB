@@ -1534,6 +1534,51 @@ mod tests {
     }
 
     #[test]
+    fn live_obj_fifo_fetches_flipped_8x16_tile_half() {
+        let mut bus=bus();
+        bus.write(0xFF40,0x97); // LCD, OBJ, unsigned tiles, 8x16 mode.
+        bus.write(0xFF48,0xE4);
+        bus.write(0xFE00,16);
+        bus.write(0xFE01,8);
+        bus.write(0xFE02,1); // 8x16 mode ignores tile bit 0.
+        bus.write(0xFE03,0x40); // Vertical flip: line zero maps to row 15.
+        bus.write(0x8000+16+14,0x80); // Tile 1, row 7, source pixel zero.
+        bus.write(0x8000+16+15,0x00);
+
+        let mut ppu=Ppu::new();
+        ppu.tick(&mut bus,104);
+        assert_eq!(ppu.bg_output_x,1);
+        assert_eq!(ppu.framebuffer()[0],LIGHT,
+            "the live OBJ fetcher must select the lower tile half after vertical flip");
+    }
+
+    #[test]
+    fn live_cgb_obj_fetch_uses_vram_bank_and_horizontal_flip() {
+        let mut rom=vec![0;0x8000];
+        rom[0x143]=0x80;rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
+        let mut bus=MemoryBus::new(HardwareMode::Cgb,Cartridge::from_bytes(rom).unwrap());
+        bus.write(0xFF40,0x93);
+        // OBJ palette 0: color 1 = blue.
+        bus.write(0xFF6A,0x80);
+        for value in [0x00,0x00,0x00,0x7C] {bus.write(0xFF6B,value);}
+        // Tile 2 in VRAM bank 1 has source pixel 7 set. H-flip moves it to X=0.
+        bus.write(0xFF4F,1);
+        bus.write(0x8020,0x01);
+        bus.write(0x8021,0x00);
+        bus.write(0xFF4F,0);
+        bus.write(0xFE00,16);
+        bus.write(0xFE01,8);
+        bus.write(0xFE02,2);
+        bus.write(0xFE03,0x28); // VRAM bank 1 + horizontal flip.
+
+        let mut ppu=Ppu::new();
+        ppu.tick(&mut bus,104);
+        assert_eq!(ppu.bg_output_x,1);
+        assert_eq!(ppu.framebuffer()[0],0xFF0000FF,
+            "the live OBJ fetcher must honor CGB bank selection and horizontal flip");
+    }
+
+    #[test]
     fn cgb_fifo_composition_applies_bg_tile_and_obj_behind_priority() {
         fn render(bg_color:u8,bg_priority:bool,obj_behind:bool)->u32 {
             let mut rom=vec![0;0x8000];
