@@ -1,7 +1,7 @@
 //! Coordinated GB/CGB machine: SM83, memory bus, timer, cartridge RTC and PPU.
 use serde::{Deserialize, Serialize};
 use crate::{Cartridge, CartridgeError, CpuBus, CpuFault, CpuMicroState, CpuMicroStepKind, CpuMicroStepOutcome, HardwareMode, JoypadButton, MemoryBus, ModelSelection, Ppu, Sm83};
-use crate::ppu::{PpuSaveStateV4,PpuSaveStateV5};
+use crate::ppu::{PpuSaveStateV4,PpuSaveStateV5,PpuSaveStateV6};
 
 /// Clock-domain work performed by one CPU execution step (instruction or micro-operation).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -358,7 +358,7 @@ impl core::fmt::Display for SaveStateError {
 impl std::error::Error for SaveStateError {}
 
 const SAVE_STATE_MAGIC:&[u8;8]=b"PGGBSTAT";
-const SAVE_STATE_VERSION:u16=7;
+const SAVE_STATE_VERSION:u16=8;
 const MAX_SAVE_STATE_BYTES:usize=64*1024*1024;
 /// Provenance captured by the AGB core when its BIOS requested CGB legacy mode.
 /// This records the validated request; it does not claim cycle-accurate bus switching.
@@ -423,6 +423,18 @@ struct GameBoySaveStateV6 {
     cpu: Sm83,
     bus: MemoryBus,
     ppu: PpuSaveStateV5,
+    gba_legacy_handoff: Option<GbaLegacyHandoffMetadata>,
+    gba_legacy_elapsed_dots: u64,
+    timeline: MachineTimeline,
+}
+
+/// Version-seven payload layout, before dot-scheduled object fetching was added.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GameBoySaveStateV7 {
+    mode: HardwareMode,
+    cpu: Sm83,
+    bus: MemoryBus,
+    ppu: PpuSaveStateV6,
     gba_legacy_handoff: Option<GbaLegacyHandoffMetadata>,
     gba_legacy_elapsed_dots: u64,
     timeline: MachineTimeline,
@@ -868,6 +880,17 @@ impl GameBoy {
                 gba_legacy_elapsed_dots:old.gba_legacy_elapsed_dots,
                 timeline:old.timeline,
             }
+        } else if version==7 {
+            let (old,consumed)=bincode::serde::decode_from_slice::<GameBoySaveStateV7,_>(
+                &data[18..],bincode::config::standard().with_limit::<67108864>(),
+            ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
+            if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
+            Self {
+                mode:old.mode,cpu:old.cpu,bus:old.bus,ppu:old.ppu.into_current(),
+                gba_legacy_handoff:old.gba_legacy_handoff,
+                gba_legacy_elapsed_dots:old.gba_legacy_elapsed_dots,
+                timeline:old.timeline,
+            }
         } else {
             let (current,consumed)=bincode::serde::decode_from_slice::<Self,_>(
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
@@ -1060,6 +1083,39 @@ mod tests {
         }
         assert_eq!(restored.ppu.framebuffer(),game.ppu.framebuffer());
         assert_eq!(restored.ppu.bg_fifo_len(),game.ppu.bg_fifo_len());
+    }
+
+    #[test]
+    fn version_seven_save_state_migrates_bg_fifo_and_finishes_line_with_legacy_obj_path() {
+        let bytes=rom(false);
+        let mut game=GameBoy::from_rom(bytes.clone(),ModelSelection::Auto).unwrap();
+        while game.ppu.mode()!=crate::PpuMode::Transfer || game.ppu.dot()<110 {
+            game.step().unwrap();
+        }
+        let old=GameBoySaveStateV7 {
+            mode:game.mode,
+            cpu:game.cpu.clone(),
+            bus:game.bus.clone(),
+            ppu:PpuSaveStateV6::from_current(&game.ppu),
+            gba_legacy_handoff:game.gba_legacy_handoff,
+            gba_legacy_elapsed_dots:game.gba_legacy_elapsed_dots,
+            timeline:game.timeline,
+        };
+        let payload=bincode::serde::encode_to_vec(old,bincode::config::standard()).unwrap();
+        let mut encoded=Vec::with_capacity(18+payload.len());
+        encoded.extend_from_slice(SAVE_STATE_MAGIC);
+        encoded.extend_from_slice(&7u16.to_le_bytes());
+        encoded.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        encoded.extend_from_slice(&payload);
+
+        let mut restored=GameBoy::from_rom(bytes,ModelSelection::Auto).unwrap();
+        restored.load_state(&encoded).unwrap();
+        assert!(restored.is_valid());
+        while restored.ppu.mode()==crate::PpuMode::Transfer {
+            restored.step().unwrap();
+        }
+        assert_eq!(restored.ppu.mode(),crate::PpuMode::HBlank);
+        assert!(restored.is_valid());
     }
 
     #[test]
