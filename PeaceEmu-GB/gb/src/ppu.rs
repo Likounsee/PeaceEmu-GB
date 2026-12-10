@@ -315,6 +315,10 @@ impl Ppu {
     #[cfg(test)]
     pub(crate) fn obj_fetch_active(&self)->bool { self.obj_fetch_active }
     #[cfg(test)]
+    pub(crate) fn obj_fifo_valid(&self,index:usize)->bool {
+        self.obj_line.get(index).is_some_and(|pixel|pixel.valid)
+    }
+    #[cfg(test)]
     pub(crate) fn selected_sprite_count(&self)->u8 { self.selected_sprite_count }
     #[cfg(test)]
     pub(crate) fn selected_sprite_x(&self,index:usize)->Option<i16> {
@@ -1169,7 +1173,7 @@ mod tests {
         let mut bus=bus();
         bus.write(0xFF40,0x93);
         bus.write(0xFF48,0xE4);
-        bus.write(0x8000,0xFF);
+        bus.write(0x8000,0x80);
         bus.write(0x8001,0x00);
         bus.write(0xFE00,16);
         bus.write(0xFE01,8);
@@ -1185,9 +1189,15 @@ mod tests {
         ppu.tick(&mut bus,10);
         assert!(!ppu.obj_fetch_active,"the scheduled object fetch completes after its phase");
         assert_eq!(ppu.bg_output_x,0,"BG output resumes on the dot after the object fetch");
+        assert!(ppu.obj_fifo_valid(0),"the fetched pixel is at the OBJ FIFO head");
+        assert!(!ppu.obj_fifo_valid(1),"the next pixel is transparent");
         ppu.tick(&mut bus,1);
         assert_eq!(ppu.bg_output_x,1);
         assert_eq!(ppu.framebuffer()[0],LIGHT,"the fetched OBJ pixel is composed as it leaves the BG FIFO");
+        assert!(!ppu.obj_fifo_valid(0),"emitting a BG pixel shifts the OBJ FIFO head");
+        ppu.tick(&mut bus,1);
+        assert_eq!(ppu.bg_output_x,2);
+        assert_eq!(ppu.framebuffer()[1],WHITE,"the transparent next OBJ FIFO pixel does not leak into X=1");
     }
 
     #[test]
