@@ -2365,6 +2365,42 @@ mod scheduler_arbitration_tests {
     }
 
     #[test]
+    fn gdma_commits_obj_tile_byte_before_same_dot_sprite_fetch() {
+        let mut bus=MemoryBus::new(HardwareMode::Cgb,test_cartridge());
+        let mut ppu=Ppu::new();
+        bus.write(0xFF40,0x93);
+        bus.write(0xFE00,16);
+        bus.write(0xFE01,8);
+        bus.write(0xFE02,0);
+        bus.write(0xFE03,0);
+        bus.write(0xFF6A,0x82); // OBJ palette 0, color 1.
+        bus.write(0xFF6B,0xE0);
+        bus.write(0xFF6B,0x03);
+        bus.write(0xC000,0xFF); // DMA supplies tile row low byte.
+        bus.write(0xC001,0x00); // High byte leaves pixels at color 1.
+        ppu.tick(&mut bus,92);
+        assert_eq!(ppu.dot(),92);
+
+        bus.write(0xFF51,0xC0);
+        bus.write(0xFF52,0);
+        bus.write(0xFF53,0);
+        bus.write(0xFF54,0);
+        bus.write(0xFF55,0); // One GDMA block; first byte lands on dot 93.
+
+        // The DMA write is dispatched before PPU fetch on each shared dot.
+        for _ in 0..13 {
+            MachineScheduler::advance_t_cycle(&mut bus,&mut ppu,true);
+        }
+        assert_eq!(bus.hdma_cycles_remaining(),19);
+        assert_eq!(bus.ppu_read_vram(0,0x8000),0xFF);
+        assert_eq!(
+            ppu.framebuffer()[0],
+            bus.ppu_palette_color(true,0,1),
+            "OBJ low-byte fetch on dot 93 must observe the GDMA byte committed on that same edge",
+        );
+    }
+
+    #[test]
     fn device_interrupt_requests_win_over_same_edge_if_clear() {
         let mut bus = MemoryBus::new(HardwareMode::Dmg, test_cartridge());
         let mut ppu = Ppu::new();
