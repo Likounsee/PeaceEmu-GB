@@ -1144,8 +1144,11 @@ mod tests {
     fn version_eight_save_state_rebases_absolute_obj_pixels_into_fifo() {
         let bytes=rom(false);
         let mut game=GameBoy::from_rom(bytes.clone(),ModelSelection::Auto).unwrap();
-        while game.ppu.mode()!=crate::PpuMode::Transfer || game.ppu.bg_output_x()<2 {
-            game.step().unwrap();
+        while game.ppu.mode()!=crate::PpuMode::Transfer {
+            game.ppu.tick(&mut game.bus,1);
+        }
+        while game.ppu.bg_output_x()<2 {
+            game.ppu.tick(&mut game.bus,1);
         }
         let output_x=usize::from(game.ppu.bg_output_x());
         assert_eq!(output_x,2);
