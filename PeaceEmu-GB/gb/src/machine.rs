@@ -358,7 +358,7 @@ impl core::fmt::Display for SaveStateError {
 impl std::error::Error for SaveStateError {}
 
 const SAVE_STATE_MAGIC:&[u8;8]=b"PGGBSTAT";
-const SAVE_STATE_VERSION:u16=9;
+const SAVE_STATE_VERSION:u16=10;
 const MAX_SAVE_STATE_BYTES:usize=64*1024*1024;
 /// Provenance captured by the AGB core when its BIOS requested CGB legacy mode.
 /// This records the validated request; it does not claim cycle-accurate bus switching.
@@ -908,7 +908,8 @@ impl GameBoy {
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
             ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
             if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
-            let ppu=old.ppu.into_current();
+            let mut ppu=old.ppu.into_current();
+            ppu.migrate_legacy_mode3_timing();
             Self {
                 mode:old.mode,cpu:old.cpu,bus:old.bus,ppu,
                 gba_legacy_handoff:old.gba_legacy_handoff,
@@ -916,10 +917,13 @@ impl GameBoy {
                 timeline:old.timeline,
             }
         } else {
-            let (current,consumed)=bincode::serde::decode_from_slice::<Self,_>(
+            let (mut current,consumed)=bincode::serde::decode_from_slice::<Self,_>(
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
             ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
             if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
+            // Version 9 used a precomputed mode-3 end dot. The payload layout is
+            // unchanged, but in-flight lines must resume from the live FIFO cursor.
+            if version==9 { current.ppu.migrate_legacy_mode3_timing(); }
             current
         };
         restored.bus.migrate_legacy_dma_counters(version);
