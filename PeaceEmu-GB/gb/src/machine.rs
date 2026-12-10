@@ -1589,8 +1589,8 @@ mod tests {
         let mut other=GameBoy::from_rom(other_rom,ModelSelection::Auto).unwrap();
         assert_eq!(other.load_state(&state),Err(SaveStateError::WrongRom));
         assert_eq!(source.load_state(&state[..state.len()-1]),Err(SaveStateError::InvalidHeader));
-        let mut bad=state.clone();bad[8]=8;
-        assert_eq!(source.load_state(&bad),Err(SaveStateError::UnsupportedVersion(8)));
+        let mut bad=state.clone();bad[8]=9;
+        assert_eq!(source.load_state(&bad),Err(SaveStateError::UnsupportedVersion(9)));
     }
 
     #[test]
