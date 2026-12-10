@@ -2397,7 +2397,7 @@ mod scheduler_arbitration_tests {
             "the DMA byte must be committed after the same-dot PPU sample");
         assert_eq!(ppu.obj_fetch_address,0x8000,
             "the in-flight OBJ fetch must retain the tile address sampled before DMA's trailing edge");
-        for _ in 0..10 {
+        for _ in 0..11 {
             MachineScheduler::advance_t_cycle(&mut bus,&mut ppu,true);
         }
         assert_eq!(ppu.framebuffer()[0],bus.ppu_palette_color(true,0,1),
