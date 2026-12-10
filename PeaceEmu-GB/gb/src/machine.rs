@@ -2395,7 +2395,7 @@ mod scheduler_arbitration_tests {
 
         assert_eq!(bus.ppu_read_oam_for_sprite_fetch(2),2,
             "the DMA byte must be committed after the same-dot PPU sample");
-        assert_eq!(ppu.obj_fetch_address,0x8000,
+        assert_eq!(ppu.obj_fetch_address(),0x8000,
             "the active OBJ fetch must retain the tile sampled before the trailing-edge DMA write");
         for _ in 0..11 {
             MachineScheduler::advance_t_cycle(&mut bus,&mut ppu,true);
@@ -2432,8 +2432,8 @@ mod scheduler_arbitration_tests {
         }
         assert_eq!(ppu.dot(),92);
         MachineScheduler::advance_t_cycle(&mut bus,&mut ppu,true);
-        assert!(ppu.obj_fetch_active);
-        assert_eq!(ppu.obj_fetch_address,0x8020,
+        assert!(ppu.obj_fetch_active());
+        assert_eq!(ppu.obj_fetch_address(),0x8020,
             "the OBJ fetch samples the tile committed on the preceding dot");
     }
 
