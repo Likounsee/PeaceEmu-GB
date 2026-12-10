@@ -110,4 +110,4 @@ The runner recursively scans the supplied directory without following directory 
 
 ## Current limitations
 
-This is an actively developed core, not yet a compatibility-complete emulator. See [GB_CORE_ROADMAP.md](../../GB_CORE_ROADMAP.md) for the remaining work: boot ROM conformance tests, full bus-cycle accuracy, a PPU FIFO pipeline, CGB HDMA arbitration edge cases, APU quirks, additional cartridge controllers, public test-ROM suites and PeaceEmu host integration. No full-speed or game-compatibility claim is made until those are measured.
+This is an actively developed core, not yet a compatibility-complete emulator. See [GB_CORE_ROADMAP.md](../../GB_CORE_ROADMAP.md) for the remaining work: boot ROM conformance tests, exact PPU bus arbitration and sub-dot fetch phases, CGB HDMA arbitration edge cases, APU quirks, additional cartridge controllers, public test-ROM suites and PeaceEmu host integration. No full-speed or game-compatibility claim is made until those are measured.
