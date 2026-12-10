@@ -663,6 +663,12 @@ impl Ppu {
         }
     }
 
+    #[inline]
+    fn shift_object_fifo(&mut self) {
+        self.obj_line.copy_within(1..16,0);
+        self.obj_line[15]=ObjFifoPixel::default();
+    }
+
     fn composite_object_pixel(&self,bus:&MemoryBus,lcdc:u8,x:usize)->Option<u32> {
         let object=*self.obj_line.first()?;
         if !object.valid {return None;}
