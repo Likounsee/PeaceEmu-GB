@@ -377,9 +377,14 @@ impl Ppu {
                 &&self.window_line<=144&&(252..456).contains(&self.transfer_end)
                 &&self.selected_sprite_count<=10&&self.bg_fifo_head<16&&self.bg_fifo_len<=16
                 &&self.obj_fetched_mask&!0x03FF==0
-                &&self.obj_fetch_slot<10&&self.obj_fetch_elapsed<=11
-                &&(!self.obj_fetch_active||self.obj_fetch_stall>=6&&self.obj_fetch_stall<=11
-                    &&self.obj_fetch_elapsed>0&&self.obj_fetch_elapsed<self.obj_fetch_stall)
+                &&self.obj_fetch_slot<10&&self.obj_fetch_elapsed<=11&&self.obj_fetch_bank<2
+                &&(!self.obj_fetch_active
+                    ||(self.obj_fetch_stall>=6&&self.obj_fetch_stall<=11
+                        &&self.obj_fetch_elapsed>0&&self.obj_fetch_elapsed<self.obj_fetch_stall
+                        &&self.obj_fetch_slot<self.selected_sprite_count
+                        &&self.obj_fetched_mask&(1u16<<self.obj_fetch_slot)!=0
+                        &&(0x8000..=0x8FFF).contains(&self.obj_fetch_address)
+                        &&self.obj_fetch_address&1==0))
                 &&self.bg_fetch_phase<4&&self.bg_fetch_phase_dots<2&&self.bg_fetch_tile_x<32
                 &&self.bg_fetch_row<8&&self.bg_fetch_bank<2&&self.bg_fetch_pixel_offset<8
                 &&self.bg_startup_dots<=12&&self.bg_discard_pixels<=7
@@ -1026,6 +1031,35 @@ mod tests {
         let mut rom=vec![0;0x8000];rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
         MemoryBus::new(HardwareMode::Dmg,Cartridge::from_bytes(rom).unwrap())
     }
+    #[test]
+    fn ppu_state_validation_rejects_inconsistent_active_obj_fetch_cursor() {
+        let mut ppu=Ppu::new();
+        assert!(ppu.is_valid());
+
+        ppu.selected_sprite_count=1;
+        ppu.obj_fetch_active=true;
+        ppu.obj_fetch_slot=0;
+        ppu.obj_fetch_elapsed=1;
+        ppu.obj_fetch_stall=6;
+        ppu.obj_fetched_mask=1;
+        ppu.obj_fetch_address=0x8000;
+        assert!(ppu.is_valid(),"a coherent in-flight OBJ fetch is valid");
+
+        ppu.obj_fetch_slot=1;
+        assert!(!ppu.is_valid(),"an active fetch cannot reference an unselected sprite");
+        ppu.obj_fetch_slot=0;
+        ppu.obj_fetched_mask=0;
+        assert!(!ppu.is_valid(),"the active fetch must be represented in the fetched mask");
+        ppu.obj_fetched_mask=1;
+        ppu.obj_fetch_address=0x9000;
+        assert!(!ppu.is_valid(),"OBJ fetch addresses must stay in the unsigned tile region");
+        ppu.obj_fetch_address=0x8001;
+        assert!(!ppu.is_valid(),"OBJ tile-row addresses must be byte-pair aligned");
+        ppu.obj_fetch_address=0x8000;
+        ppu.obj_fetch_bank=2;
+        assert!(!ppu.is_valid(),"OBJ fetch bank must be a physical VRAM bank");
+    }
+
     #[test]
     fn post_boot_lcd_position_matches_each_hardware_profile() {
         let profiles = [
