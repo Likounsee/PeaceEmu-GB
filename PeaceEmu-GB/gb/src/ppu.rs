@@ -1225,6 +1225,40 @@ mod tests {
     }
 
     #[test]
+    fn obj_fifo_merges_overlapping_fetches_using_dmg_oam_priority() {
+        let mut bus=bus();
+        bus.write(0xFF40,0x93);
+        bus.write(0xFF48,0xE4);
+        bus.write(0x8000,0xFF); // tile 0: color 1 across the row
+        bus.write(0x8001,0x00);
+        bus.write(0x8010,0x00); // tile 1: color 2 across the row
+        bus.write(0x8011,0xFF);
+        for (index,tile) in [0u8,1u8].into_iter().enumerate() {
+            let base=0xFE00+index as u16*4;
+            bus.write(base,16);
+            bus.write(base+1,8);
+            bus.write(base+2,tile);
+            bus.write(base+3,0);
+        }
+        let mut ppu=Ppu::new();
+
+        ppu.tick(&mut bus,93);
+        assert!(ppu.obj_fetch_active);
+        ppu.tick(&mut bus,10);
+        assert!(!ppu.obj_fetch_active);
+        ppu.tick(&mut bus,1);
+        assert!(ppu.obj_fetch_active,"the second overlapping sprite fetches at the same output X");
+        ppu.tick(&mut bus,10);
+        assert!(!ppu.obj_fetch_active);
+        assert!(ppu.obj_fifo_valid(0));
+        ppu.tick(&mut bus,1);
+
+        assert_eq!(ppu.framebuffer()[0],LIGHT,
+            "the first OAM entry wins even though the later fetch overlaps the same FIFO pixels");
+        assert!(ppu.obj_fifo_valid(0),"the overlapping sprite FIFO retains the next pixel after shifting");
+    }
+
+    #[test]
     fn cached_sprite_rows_preserve_horizontal_and_vertical_flips() {
         let mut bus=bus();
         bus.write(0xFF40,0x93);
