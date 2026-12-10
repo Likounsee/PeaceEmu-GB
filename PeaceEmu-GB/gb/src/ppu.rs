@@ -182,6 +182,68 @@ impl PpuSaveStateV5 {
         ppu
     }
 }
+
+/// Exact version-seven PPU payload shape, before the dot-scheduled OBJ fetcher.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct PpuSaveStateV6 {
+    dot:u16,line:u8,mode:PpuMode,stat_line:bool,window_line:u8,line_rendered:bool,
+    frame_count:u64,framebuffer:Box<[u32]>,bg_ids:Box<[u8]>,bg_priority:Box<[bool]>,
+    transfer_end:u16,lcd_enabled:bool,selected_sprites:[Sprite;10],selected_sprite_count:u8,
+    bg_fifo:[BgFifoPixel;16],bg_fifo_head:u8,bg_fifo_len:u8,
+    bg_fetch_phase:u8,bg_fetch_phase_dots:u8,bg_fetch_tile_x:u8,
+    bg_fetch_tile:u8,bg_fetch_attr:u8,bg_fetch_low:u8,bg_fetch_high:u8,
+    bg_fetch_row:u8,bg_fetch_bank:u8,bg_fetch_data_address:u16,bg_fetch_pixel_offset:u8,
+    bg_fetch_window:bool,bg_fetch_initialized:bool,bg_startup_dots:u8,bg_discard_pixels:u8,
+    bg_output_x:u16,window_started:bool,window_used_this_line:bool,
+}
+
+impl PpuSaveStateV6 {
+    pub(crate) fn from_current(ppu:&Ppu)->Self {
+        Self {
+            dot:ppu.dot,line:ppu.line,mode:ppu.mode,stat_line:ppu.stat_line,
+            window_line:ppu.window_line,line_rendered:ppu.line_rendered,
+            frame_count:ppu.frame_count,framebuffer:ppu.framebuffer.clone(),
+            bg_ids:ppu.bg_ids.clone(),bg_priority:ppu.bg_priority.clone(),
+            transfer_end:ppu.transfer_end,lcd_enabled:ppu.lcd_enabled,
+            selected_sprites:ppu.selected_sprites,selected_sprite_count:ppu.selected_sprite_count,
+            bg_fifo:ppu.bg_fifo,bg_fifo_head:ppu.bg_fifo_head,bg_fifo_len:ppu.bg_fifo_len,
+            bg_fetch_phase:ppu.bg_fetch_phase,bg_fetch_phase_dots:ppu.bg_fetch_phase_dots,
+            bg_fetch_tile_x:ppu.bg_fetch_tile_x,bg_fetch_tile:ppu.bg_fetch_tile,
+            bg_fetch_attr:ppu.bg_fetch_attr,bg_fetch_low:ppu.bg_fetch_low,bg_fetch_high:ppu.bg_fetch_high,
+            bg_fetch_row:ppu.bg_fetch_row,bg_fetch_bank:ppu.bg_fetch_bank,
+            bg_fetch_data_address:ppu.bg_fetch_data_address,bg_fetch_pixel_offset:ppu.bg_fetch_pixel_offset,
+            bg_fetch_window:ppu.bg_fetch_window,bg_fetch_initialized:ppu.bg_fetch_initialized,
+            bg_startup_dots:ppu.bg_startup_dots,bg_discard_pixels:ppu.bg_discard_pixels,
+            bg_output_x:ppu.bg_output_x,window_started:ppu.window_started,
+            window_used_this_line:ppu.window_used_this_line,
+        }
+    }
+
+    pub(crate) fn into_current(self)->Ppu {
+        let mut ppu=Ppu::new();
+        ppu.dot=self.dot;ppu.line=self.line;ppu.mode=self.mode;ppu.stat_line=self.stat_line;
+        ppu.window_line=self.window_line;ppu.line_rendered=self.line_rendered;ppu.frame_count=self.frame_count;
+        ppu.framebuffer=self.framebuffer;ppu.bg_ids=self.bg_ids;ppu.bg_priority=self.bg_priority;
+        ppu.transfer_end=self.transfer_end;ppu.lcd_enabled=self.lcd_enabled;
+        ppu.selected_sprites=self.selected_sprites;ppu.selected_sprite_count=self.selected_sprite_count;
+        ppu.bg_fifo=self.bg_fifo;ppu.bg_fifo_head=self.bg_fifo_head;ppu.bg_fifo_len=self.bg_fifo_len;
+        ppu.bg_fetch_phase=self.bg_fetch_phase;ppu.bg_fetch_phase_dots=self.bg_fetch_phase_dots;
+        ppu.bg_fetch_tile_x=self.bg_fetch_tile_x;ppu.bg_fetch_tile=self.bg_fetch_tile;
+        ppu.bg_fetch_attr=self.bg_fetch_attr;ppu.bg_fetch_low=self.bg_fetch_low;ppu.bg_fetch_high=self.bg_fetch_high;
+        ppu.bg_fetch_row=self.bg_fetch_row;ppu.bg_fetch_bank=self.bg_fetch_bank;
+        ppu.bg_fetch_data_address=self.bg_fetch_data_address;ppu.bg_fetch_pixel_offset=self.bg_fetch_pixel_offset;
+        ppu.bg_fetch_window=self.bg_fetch_window;ppu.bg_fetch_initialized=self.bg_fetch_initialized;
+        ppu.bg_startup_dots=self.bg_startup_dots;ppu.bg_discard_pixels=self.bg_discard_pixels;
+        ppu.bg_output_x=self.bg_output_x;ppu.window_started=self.window_started;
+        ppu.window_used_this_line=self.window_used_this_line;
+        // A v7 state has no OBJ fetch cursor. Finish an in-flight line through
+        // the compatibility renderer rather than dropping already-passed OBJ pixels.
+        if ppu.line<144 && ppu.mode==PpuMode::Transfer {
+            ppu.bg_fetch_initialized=false;
+        }
+        ppu
+    }
+}
 impl Default for Ppu {
     fn default()->Self { Self::new() }
 }
