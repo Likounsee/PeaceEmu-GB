@@ -135,7 +135,7 @@ impl PpuSaveStateV8 {
             dot:ppu.dot,line:ppu.line,mode:ppu.mode,stat_line:ppu.stat_line,
             window_line:ppu.window_line,line_rendered:ppu.line_rendered,frame_count:ppu.frame_count,
             framebuffer:ppu.framebuffer.clone(),bg_ids:ppu.bg_ids.clone(),bg_priority:ppu.bg_priority.clone(),
-            transfer_end:ppu.transfer_end,lcd_enabled:ppu.lcd_enabled,
+            transfer_end:if ppu.transfer_end==456 {252} else {ppu.transfer_end},lcd_enabled:ppu.lcd_enabled,
             selected_sprites:ppu.selected_sprites,selected_sprite_count:ppu.selected_sprite_count,
             bg_fifo:ppu.bg_fifo,bg_fifo_head:ppu.bg_fifo_head,bg_fifo_len:ppu.bg_fifo_len,
             bg_fetch_phase:ppu.bg_fetch_phase,bg_fetch_phase_dots:ppu.bg_fetch_phase_dots,
@@ -375,7 +375,7 @@ impl Ppu {
             self.dot<456&&self.line<154
                 &&self.framebuffer.len()==SCREEN_WIDTH*SCREEN_HEIGHT
                 &&self.bg_ids.len()==SCREEN_WIDTH&&self.bg_priority.len()==SCREEN_WIDTH
-                &&self.window_line<=144&&(252..456).contains(&self.transfer_end)
+                &&self.window_line<=144&&(252..=456).contains(&self.transfer_end)
                 &&self.selected_sprite_count<=10&&self.bg_fifo_head<16&&self.bg_fifo_len<=16
                 &&self.obj_fetched_mask&!0x03FF==0
                 &&self.obj_fetch_slot<10&&self.obj_fetch_elapsed<=11&&self.obj_fetch_bank<2
@@ -398,6 +398,16 @@ impl Ppu {
                             self.transfer_end==456
                         }))
         }
+    /// Convert a pre-dynamic-mode-3 save state to the FIFO completion contract.
+    /// Older versions stored a predicted HBlank dot; the live pipeline now owns
+    /// that edge, so incomplete transfers resume with the sentinel and completed
+    /// transfers enter HBlank on the next dot.
+    pub(crate) fn migrate_legacy_mode3_timing(&mut self) {
+        if self.bg_fetch_initialized && self.line<144 && self.mode==PpuMode::Transfer {
+            self.transfer_end=if self.bg_output_x>=SCREEN_WIDTH as u16 {self.dot} else {456};
+        }
+    }
+
     #[inline] pub fn lcd_enabled(&self)->bool { self.lcd_enabled }
     #[inline] pub fn dot(&self)->u16 { self.dot }
     #[inline] pub fn line(&self)->u8 { self.line }
@@ -553,7 +563,9 @@ impl Ppu {
     }
 
     fn maybe_start_window(&mut self,bus:&MemoryBus,lcdc:u8) {
-        if self.window_started || self.bg_fetch_window || self.line>=144 {return;}
+        // SCX fine-scroll pixels belong to the BG stream and must be consumed
+        // before a WX=0 window can flush/restart that stream.
+        if self.window_started || self.bg_fetch_window || self.line>=144 || self.bg_discard_pixels!=0 {return;}
         let wx=bus.read(0xFF4B);
         let wy=bus.read(0xFF4A);
         let enabled=lcdc&0x20!=0
