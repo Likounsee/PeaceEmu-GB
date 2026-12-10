@@ -834,7 +834,12 @@ impl Ppu {
             self.update_stat(bus, interrupt_requests);
             self.dot+=1;
             // LY reads as zero from dot 4 of line 153 until the frame wraps.
-            if self.line==153 && self.dot==4 {bus.ppu_set_ly(0);}
+            // Re-evaluate the combined STAT line on this same dot: a late
+            // coincidence edge must not be postponed until the next LCD dot.
+            if self.line==153 && self.dot==4 {
+                bus.ppu_set_ly(0);
+                self.update_stat(bus,interrupt_requests);
+            }
             if self.dot>=456 {
                 self.dot=0;
                 self.line=self.line.wrapping_add(1);
@@ -848,6 +853,12 @@ impl Ppu {
                     self.frame_count=self.frame_count.wrapping_add(1);
                     frame_ready=true;
                 }
+
+                // The new line's mode is observable at dot 0, not one dot
+                // later. Update STAT after LY so mode/coincidence sources are
+                // combined at the actual line boundary.
+                self.mode=if self.line>=144 {PpuMode::VBlank}else{PpuMode::OamSearch};
+                self.update_stat(bus,interrupt_requests);
             }
         }
         frame_ready
@@ -1288,6 +1299,66 @@ mod tests {
         assert_eq!(ppu.framebuffer()[7],LIGHT);
         assert_eq!(ppu.framebuffer()[8],DARK);
         assert_eq!(ppu.window_line,1);
+    }
+
+    #[test]
+    fn stat_mode_interrupts_are_sampled_at_the_new_line_dot_zero() {
+        let mut bus=bus();
+        bus.write(0xFF40,0x91);
+        bus.write(0xFF41,0x20); // Mode-2 STAT interrupt only.
+        let mut ppu=Ppu::new();
+        let mut requests=0;
+
+        ppu.tick_with_interrupts(&mut bus,1,&mut requests);
+        assert_ne!(requests&0x02,0,"line zero enters mode 2");
+        requests=0;
+        ppu.tick_with_interrupts(&mut bus,455,&mut requests);
+        assert_eq!((ppu.line(),ppu.dot()),(0,456-1));
+        assert_eq!(requests&0x02,0,"mode 2 is not active during the previous line's HBlank");
+
+        ppu.tick_with_interrupts(&mut bus,1,&mut requests);
+        assert_eq!((ppu.line(),ppu.dot()),(1,0));
+        assert_eq!(ppu.mode(),PpuMode::OamSearch);
+        assert_ne!(requests&0x02,0,"the new line's mode-2 STAT edge occurs at dot zero");
+        assert_eq!(bus.read(0xFF41)&3,PpuMode::OamSearch as u8);
+    }
+
+    #[test]
+    fn stat_vblank_mode_interrupt_is_raised_at_line_144_dot_zero() {
+        let mut bus=bus();
+        bus.write(0xFF40,0x91);
+        bus.write(0xFF41,0x10); // Mode-1 STAT interrupt only.
+        let mut ppu=Ppu::new();
+        let mut requests=0;
+        ppu.tick_with_interrupts(&mut bus,144*456-1,&mut requests);
+        assert_eq!((ppu.line(),ppu.dot()),(143,455));
+        requests=0;
+
+        assert!(ppu.tick_with_interrupts(&mut bus,1,&mut requests));
+        assert_eq!((ppu.line(),ppu.dot()),(144,0));
+        assert_eq!(ppu.mode(),PpuMode::VBlank);
+        assert_ne!(requests&0x01,0,"VBlank interrupt is requested at line 144");
+        assert_ne!(requests&0x02,0,"mode-1 STAT interrupt shares the line-boundary edge");
+        assert_eq!(bus.read(0xFF41)&3,PpuMode::VBlank as u8);
+    }
+
+    #[test]
+    fn ly153_readback_change_updates_stat_coincidence_on_the_same_dot() {
+        let mut bus=bus();
+        bus.write(0xFF40,0x91);
+        let mut ppu=Ppu::new();
+        let mut requests=0;
+        ppu.tick_with_interrupts(&mut bus,153*456+3,&mut requests);
+        assert_eq!((ppu.line(),ppu.dot()),(153,3));
+        assert_eq!(bus.read(0xFF44),153);
+
+        bus.write(0xFF45,0);
+        bus.write(0xFF41,0x40); // LYC=LY STAT interrupt only.
+        requests=0;
+        ppu.tick_with_interrupts(&mut bus,1,&mut requests);
+        assert_eq!(bus.read(0xFF44),0);
+        assert_ne!(bus.read(0xFF41)&0x04,0,"STAT coincidence follows the dot-4 LY readback");
+        assert_ne!(requests&0x02,0,"the coincidence edge is not delayed by one dot");
     }
 
     #[test] fn ly_readback_wraps_to_zero_during_line_153() {
