@@ -455,6 +455,10 @@ impl Ppu {
     fn begin_background_transfer(&mut self,bus:&MemoryBus) {
         self.reset_background_pipeline();
         self.bg_fetch_initialized=true;
+        // Mode 3 has no fixed duration: its end is determined by the dot on
+        // which the 160th pixel leaves the BG/OBJ pipelines. 456 is a safe
+        // in-line sentinel until that completion edge is observed.
+        self.transfer_end=456;
         self.bg_startup_dots=12;
         self.bg_discard_pixels=bus.read(0xFF43)&7;
         self.bg_fetch_tile_x=0;
@@ -732,6 +736,11 @@ impl Ppu {
         }
         self.shift_object_fifo();
         self.bg_output_x+=1;
+        if self.bg_output_x==SCREEN_WIDTH as u16 {
+            // The current dot emitted the final visible pixel. HBlank starts
+            // on the following dot, after all SCX, window and OBJ stalls.
+            self.transfer_end=self.dot.saturating_add(1);
+        }
     }
 
     /// Advance the PPU by LCD dots. Returns true once when a new VBlank frame begins.
@@ -776,7 +785,6 @@ impl Ppu {
                 self.scan_oam_entry(bus,usize::from(self.dot/2));
             }
             if self.line<144 && self.dot==80 {
-                self.transfer_end=self.calculate_transfer_end(bus,lcdc);
                 self.begin_background_transfer(bus);
             }
             let next_mode=if self.line>=144 {PpuMode::VBlank}
@@ -1194,8 +1202,9 @@ mod tests {
             bus.write(0xFF4A,0);bus.write(0xFF4B,7);
             let mut ppu=Ppu::new();
             assert_eq!(ppu.background_pixel(&bus,0xA0,0,0).2,false,"{mode:?}");
-            ppu.tick(&mut bus,81);
-            assert_eq!(ppu.transfer_end,252,"{mode:?}");
+            ppu.tick(&mut bus,93);
+            assert!(!ppu.window_started,"monochrome BG-disable semantics also disable the window: {mode:?}");
+            assert_eq!(ppu.transfer_end,456,"mode 3 waits for actual pixel completion: {mode:?}");
         }
     }
 
@@ -1209,8 +1218,9 @@ mod tests {
             bus.write(0xFF4A,0);bus.write(0xFF4B,7);
             let mut ppu=Ppu::new();
             assert!(ppu.background_pixel(&bus,0xA0,0,0).2,"{mode:?}");
-            ppu.tick(&mut bus,81);
-            assert_eq!(ppu.transfer_end,258,"{mode:?}");
+            ppu.tick(&mut bus,93);
+            assert!(ppu.window_started,"CGB keeps the window enabled when LCDC bit 0 is clear: {mode:?}");
+            assert_eq!(ppu.transfer_end,456,"mode 3 waits for actual pixel completion: {mode:?}");
         }
     }
 
@@ -1522,8 +1532,12 @@ mod tests {
         bus.write(0xFF4B,7); // window starts at screen X=0
         let mut ppu=Ppu::new();
         ppu.tick(&mut bus,81);
+        assert_eq!(ppu.transfer_end,456,
+            "the PPU must wait for actual FIFO completion instead of predicting mode 3");
+        while ppu.mode()==PpuMode::Transfer { ppu.tick(&mut bus,1); }
         assert_eq!(ppu.transfer_end,263,
-            "mode 3 includes five fine-scroll dots and six window startup dots");
+            "five fine-scroll dots and six window restart dots extend the actual pipeline");
+        assert_eq!(ppu.dot(),264);
     }
 
     #[test]
@@ -1533,22 +1547,28 @@ mod tests {
         bus.write(0xFE00,16);bus.write(0xFE01,8);
         let mut disabled=Ppu::new();
         disabled.tick(&mut bus,81);
+        assert_eq!(disabled.transfer_end,456);
+        while disabled.mode()==PpuMode::Transfer { disabled.tick(&mut bus,1); }
         assert_eq!(disabled.transfer_end,252);
 
         bus.write(0xFF40,0x93); // enable OBJ
         bus.write(0xFE01,0); // fully left of the visible screen
         let mut hidden=Ppu::new();
         hidden.tick(&mut bus,81);
-        assert_eq!(hidden.transfer_end,252);
+        assert_eq!(hidden.transfer_end,456);
         hidden.tick(&mut bus,12);
         assert!(!hidden.obj_fetch_active,"a fully clipped sprite must not start an OBJ fetch");
         assert_eq!(hidden.obj_fetched_mask,0);
+        while hidden.mode()==PpuMode::Transfer { hidden.tick(&mut bus,1); }
+        assert_eq!(hidden.transfer_end,252,"a fully clipped object adds no fetch stall");
 
         bus.write(0xFE01,1); // one visible pixel at X=0
         let mut visible=Ppu::new();
         visible.tick(&mut bus,81);
+        assert_eq!(visible.transfer_end,456);
+        while visible.mode()==PpuMode::Transfer { visible.tick(&mut bus,1); }
         assert_eq!(visible.transfer_end,262,
-            "the first visible object adds the phase-dependent ten-dot fetch penalty");
+            "the first visible object adds its real ten-dot fetch stall");
     }
 
     #[test] fn mode3_duration_includes_sprite_fetch_penalty() {
