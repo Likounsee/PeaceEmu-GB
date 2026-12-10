@@ -1,5 +1,5 @@
 //! Dot-stepped DMG/CGB background/window fetcher and object fetch sequencer.
-//! BG pixels use a bounded FIFO; fetched OBJ pixels are overlaid by screen X.
+//! BG and OBJ pixels use independent bounded FIFOs and are composed at pixel output.
 use serde::{Deserialize, Serialize};
 use crate::{HardwareMode, MemoryBus, SCREEN_HEIGHT, SCREEN_WIDTH};
 
