@@ -403,6 +403,8 @@ impl Ppu {
     #[cfg(test)]
     pub(crate) fn obj_fetch_active(&self)->bool { self.obj_fetch_active }
     #[cfg(test)]
+    pub(crate) fn obj_fetch_address(&self)->u16 { self.obj_fetch_address }
+    #[cfg(test)]
     pub(crate) fn obj_fifo_valid(&self,index:usize)->bool {
         self.obj_line.get(index).is_some_and(|pixel|pixel.valid)
     }
