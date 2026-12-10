@@ -277,7 +277,7 @@ impl Ppu {
         self.bg_fetch_window=false;self.bg_fetch_initialized=false;self.bg_startup_dots=0;
         self.bg_discard_pixels=0;self.bg_output_x=0;self.window_started=false;
         self.window_used_this_line=false;
-        self.obj_line=default_obj_line();
+        self.obj_line.fill(ObjFifoPixel::default());
         self.obj_fetched_mask=0;self.obj_fetch_active=false;
         self.obj_fetch_slot=0;self.obj_fetch_elapsed=0;self.obj_fetch_stall=0;
         self.obj_fetch_attr=0;self.obj_fetch_bank=0;self.obj_fetch_address=0;
@@ -423,7 +423,7 @@ impl Ppu {
                 if self.obj_fetched_mask&(1u16<<slot)!=0 {continue;}
                 let sprite=self.selected_sprites[slot];
                 let trigger_x=sprite.x.max(0);
-                if sprite.x>=SCREEN_WIDTH as i16 || trigger_x>output_x {continue;}
+                if sprite.x<=-8 || sprite.x>=SCREEN_WIDTH as i16 || trigger_x>output_x {continue;}
                 selected=Some(slot);
                 break;
             }
@@ -1294,6 +1294,9 @@ mod tests {
         let mut hidden=Ppu::new();
         hidden.tick(&mut bus,81);
         assert_eq!(hidden.transfer_end,252);
+        hidden.tick(&mut bus,12);
+        assert!(!hidden.obj_fetch_active,"a fully clipped sprite must not start an OBJ fetch");
+        assert_eq!(hidden.obj_fetched_mask,0);
 
         bus.write(0xFE01,1); // one visible pixel at X=0
         let mut visible=Ppu::new();
