@@ -1,7 +1,7 @@
 //! Coordinated GB/CGB machine: SM83, memory bus, timer, cartridge RTC and PPU.
 use serde::{Deserialize, Serialize};
 use crate::{Cartridge, CartridgeError, CpuBus, CpuFault, CpuMicroState, CpuMicroStepKind, CpuMicroStepOutcome, HardwareMode, JoypadButton, MemoryBus, ModelSelection, Ppu, Sm83};
-use crate::ppu::{PpuSaveStateV4,PpuSaveStateV5,PpuSaveStateV6};
+use crate::ppu::{PpuSaveStateV4,PpuSaveStateV5,PpuSaveStateV6,PpuSaveStateV8};
 
 /// Clock-domain work performed by one CPU execution step (instruction or micro-operation).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -446,7 +446,7 @@ struct GameBoySaveStateV8 {
     mode: HardwareMode,
     cpu: Sm83,
     bus: MemoryBus,
-    ppu: Ppu,
+    ppu: PpuSaveStateV8,
     gba_legacy_handoff: Option<GbaLegacyHandoffMetadata>,
     gba_legacy_elapsed_dots: u64,
     timeline: MachineTimeline,
@@ -908,8 +908,7 @@ impl GameBoy {
                 &data[18..],bincode::config::standard().with_limit::<67108864>(),
             ).map_err(|error|SaveStateError::Codec(error.to_string()))?;
             if consumed!=payload_len{return Err(SaveStateError::InvalidHeader);}
-            let mut ppu=old.ppu;
-            ppu.migrate_legacy_obj_line_to_fifo();
+            let ppu=old.ppu.into_current();
             Self {
                 mode:old.mode,cpu:old.cpu,bus:old.bus,ppu,
                 gba_legacy_handoff:old.gba_legacy_handoff,
@@ -1150,9 +1149,9 @@ mod tests {
         }
         let output_x=usize::from(game.ppu.bg_output_x());
         assert_eq!(output_x,2);
-        game.ppu.seed_legacy_obj_pixel(output_x+2);
+        game.ppu.seed_obj_fifo_pixel(2);
         let old=GameBoySaveStateV8 {
-            mode:game.mode,cpu:game.cpu.clone(),bus:game.bus.clone(),ppu:game.ppu.clone(),
+            mode:game.mode,cpu:game.cpu.clone(),bus:game.bus.clone(),ppu:PpuSaveStateV8::from_current(&game.ppu),
             gba_legacy_handoff:game.gba_legacy_handoff,
             gba_legacy_elapsed_dots:game.gba_legacy_elapsed_dots,timeline:game.timeline,
         };
