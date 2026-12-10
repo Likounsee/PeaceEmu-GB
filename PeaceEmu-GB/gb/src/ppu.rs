@@ -1534,6 +1534,46 @@ mod tests {
     }
 
     #[test]
+    fn cgb_fifo_composition_applies_bg_tile_and_obj_behind_priority() {
+        fn render(bg_color:u8,bg_priority:bool,obj_behind:bool)->u32 {
+            let mut rom=vec![0;0x8000];
+            rom[0x143]=0x80;rom[0x147]=0;rom[0x148]=0;rom[0x149]=0;
+            let mut bus=MemoryBus::new(HardwareMode::Cgb,Cartridge::from_bytes(rom).unwrap());
+
+            // BG palette color 1 = red; OBJ palette color 1 = blue.
+            bus.write(0xFF68,0x80);
+            for value in [0x00,0x00,0x1F,0x00] {bus.write(0xFF69,value);}
+            bus.write(0xFF6A,0x80);
+            for value in [0x00,0x00,0x00,0x7C] {bus.write(0xFF6B,value);}
+
+            // BG tile 0 and OBJ tile 2 both use color index 1 when enabled.
+            bus.write(0x8000,if bg_color==0 {0x00}else{0xFF});
+            bus.write(0x8020,0xFF);
+            bus.write(0x9800,0);
+            bus.write(0xFF4F,1);
+            bus.write(0x9800,if bg_priority {0x80}else{0x00});
+            bus.write(0xFF4F,0);
+
+            bus.write(0xFE00,16);
+            bus.write(0xFE01,8);
+            bus.write(0xFE02,2);
+            bus.write(0xFE03,if obj_behind {0x80}else{0x00});
+            bus.write(0xFF40,0x93);
+
+            let mut ppu=Ppu::new();
+            ppu.tick(&mut bus,104);
+            ppu.framebuffer()[0]
+        }
+
+        assert_eq!(render(1,true,false),0xFFFF0000,
+            "CGB BG tile priority hides OBJ over a nonzero BG pixel");
+        assert_eq!(render(1,false,true),0xFFFF0000,
+            "the OBJ behind-BG attribute hides OBJ over a nonzero BG pixel");
+        assert_eq!(render(0,true,true),0xFF0000FF,
+            "BG color index zero never hides an OBJ, even with both priority flags set");
+    }
+
+    #[test]
     fn obj_fifo_merges_overlapping_fetches_using_dmg_oam_priority() {
         let mut bus=bus();
         bus.write(0xFF40,0x93);
