@@ -23,6 +23,21 @@ struct BgFifoPixel {
     window:bool,
 }
 
+/// One non-transparent object pixel waiting to be composed with the BG pixel.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+struct ObjFifoPixel {
+    color:u8,
+    palette:u8,
+    behind_bg:bool,
+    index:u8,
+    priority_x:i16,
+    valid:bool,
+}
+
+fn default_obj_line()->Box<[ObjFifoPixel]> {
+    vec![ObjFifoPixel::default();SCREEN_WIDTH].into_boxed_slice()
+}
+
 /// One selected object decoded for the current scanline's render pass.
 #[derive(Debug, Clone, Copy)]
 struct SpriteLineFetch {
@@ -74,6 +89,19 @@ pub struct Ppu {
     bg_output_x:u16,
     window_started:bool,
     window_used_this_line:bool,
+    /// Object pixels fetched during mode 3, indexed by visible screen X.
+    #[serde(default="default_obj_line")]
+    obj_line:Box<[ObjFifoPixel]>,
+    #[serde(default)] obj_fetched_mask:u16,
+    #[serde(default)] obj_fetch_active:bool,
+    #[serde(default)] obj_fetch_slot:u8,
+    #[serde(default)] obj_fetch_elapsed:u8,
+    #[serde(default)] obj_fetch_stall:u8,
+    #[serde(default)] obj_fetch_attr:u8,
+    #[serde(default)] obj_fetch_bank:u8,
+    #[serde(default)] obj_fetch_address:u16,
+    #[serde(default)] obj_fetch_low:u8,
+    #[serde(default)] obj_fetch_high:u8,
 }
 
 /// Exact version-4 PPU payload shape, kept solely for save-state migration.
@@ -117,6 +145,9 @@ impl PpuSaveStateV4 {
             bg_fetch_row:0,bg_fetch_bank:0,bg_fetch_data_address:0,bg_fetch_pixel_offset:0,
             bg_fetch_window:false,bg_fetch_initialized:false,bg_startup_dots:0,
             bg_discard_pixels:0,bg_output_x:0,window_started:false,window_used_this_line:false,
+            obj_line:default_obj_line(),obj_fetched_mask:0,obj_fetch_active:false,
+            obj_fetch_slot:0,obj_fetch_elapsed:0,obj_fetch_stall:0,obj_fetch_attr:0,
+            obj_fetch_bank:0,obj_fetch_address:0,obj_fetch_low:0,obj_fetch_high:0,
         }
     }
 }
@@ -165,7 +196,10 @@ impl Ppu {
             bg_fetch_tile:0,bg_fetch_attr:0,bg_fetch_low:0,bg_fetch_high:0,
             bg_fetch_row:0,bg_fetch_bank:0,bg_fetch_data_address:0,bg_fetch_pixel_offset:0,
             bg_fetch_window:false,bg_fetch_initialized:false,bg_startup_dots:0,
-            bg_discard_pixels:0,bg_output_x:0,window_started:false,window_used_this_line:false }
+            bg_discard_pixels:0,bg_output_x:0,window_started:false,window_used_this_line:false,
+            obj_line:default_obj_line(),obj_fetched_mask:0,obj_fetch_active:false,
+            obj_fetch_slot:0,obj_fetch_elapsed:0,obj_fetch_stall:0,obj_fetch_attr:0,
+            obj_fetch_bank:0,obj_fetch_address:0,obj_fetch_low:0,obj_fetch_high:0 }
     }
     /// Construct the LCD state left by the selected hardware boot ROM.
     pub(crate) fn post_boot(mode: HardwareMode, bus: &mut MemoryBus) -> Self {
@@ -196,6 +230,10 @@ impl Ppu {
                 &&self.bg_ids.len()==SCREEN_WIDTH&&self.bg_priority.len()==SCREEN_WIDTH
                 &&self.window_line<=144&&(252..456).contains(&self.transfer_end)
                 &&self.selected_sprite_count<=10&&self.bg_fifo_head<16&&self.bg_fifo_len<=16
+                &&self.obj_line.len()==SCREEN_WIDTH&&self.obj_fetched_mask&!0x03FF==0
+                &&self.obj_fetch_slot<10&&self.obj_fetch_elapsed<=11
+                &&(!self.obj_fetch_active||self.obj_fetch_stall>=6&&self.obj_fetch_stall<=11
+                    &&self.obj_fetch_elapsed>0&&self.obj_fetch_elapsed<self.obj_fetch_stall)
                 &&self.bg_fetch_phase<4&&self.bg_fetch_phase_dots<2&&self.bg_fetch_tile_x<32
                 &&self.bg_fetch_row<8&&self.bg_fetch_bank<2&&self.bg_fetch_pixel_offset<8
                 &&self.bg_startup_dots<=12&&self.bg_discard_pixels<=7
@@ -239,6 +277,11 @@ impl Ppu {
         self.bg_fetch_window=false;self.bg_fetch_initialized=false;self.bg_startup_dots=0;
         self.bg_discard_pixels=0;self.bg_output_x=0;self.window_started=false;
         self.window_used_this_line=false;
+        self.obj_line=default_obj_line();
+        self.obj_fetched_mask=0;self.obj_fetch_active=false;
+        self.obj_fetch_slot=0;self.obj_fetch_elapsed=0;self.obj_fetch_stall=0;
+        self.obj_fetch_attr=0;self.obj_fetch_bank=0;self.obj_fetch_address=0;
+        self.obj_fetch_low=0;self.obj_fetch_high=0;
     }
 
     fn begin_background_transfer(&mut self,bus:&MemoryBus) {
@@ -371,15 +414,130 @@ impl Ppu {
         }
     }
 
+    fn tick_object_fetcher(&mut self,bus:&MemoryBus,lcdc:u8)->bool {
+        if !self.obj_fetch_active {
+            if lcdc&0x02==0 || self.bg_discard_pixels!=0 {return false;}
+            let output_x=i16::try_from(self.bg_output_x).unwrap_or(i16::MAX);
+            let mut selected=None;
+            for slot in 0..usize::from(self.selected_sprite_count) {
+                if self.obj_fetched_mask&(1u16<<slot)!=0 {continue;}
+                let sprite=self.selected_sprites[slot];
+                let trigger_x=sprite.x.max(0);
+                if sprite.x>=SCREEN_WIDTH as i16 || trigger_x>output_x {continue;}
+                selected=Some(slot);
+                break;
+            }
+            let Some(slot)=selected else {return false;};
+            let sprite=self.selected_sprites[slot];
+            let base=usize::from(sprite.index)*4;
+            let tile=bus.ppu_read_oam_for_sprite_fetch(base+2);
+            let attr=bus.ppu_read_oam_for_sprite_fetch(base+3);
+            let height=if lcdc&0x04!=0 {16i16}else{8i16};
+            let mut row=i16::from(self.line)-sprite.y;
+            if attr&0x40!=0 {row=height-1-row;}
+            let mut tile=tile;
+            if height==16 {
+                tile&=0xFE;
+                if row>=8 {tile=tile.wrapping_add(1);row-=8;}
+            }
+            let raw_x=(sprite.x+8) as u8;
+            let phase=raw_x.wrapping_add(bus.read(0xFF43))&7;
+            self.obj_fetch_stall=11-phase.min(5);
+            self.obj_fetch_slot=slot as u8;
+            self.obj_fetch_elapsed=0;
+            self.obj_fetch_attr=attr;
+            self.obj_fetch_bank=if bus.ppu_color_features_enabled(){(attr>>3)&1}else{0};
+            self.obj_fetch_address=0x8000+u16::from(tile)*16+u16::from(row as u8)*2;
+            self.obj_fetch_low=0;
+            self.obj_fetch_high=0;
+            self.obj_fetch_active=true;
+            self.obj_fetched_mask|=1u16<<slot;
+        }
+
+        self.obj_fetch_elapsed=self.obj_fetch_elapsed.saturating_add(1);
+        if self.obj_fetch_elapsed==2 {
+            self.obj_fetch_low=bus.ppu_read_vram(self.obj_fetch_bank,self.obj_fetch_address);
+        } else if self.obj_fetch_elapsed==4 {
+            self.obj_fetch_high=bus.ppu_read_vram(self.obj_fetch_bank,self.obj_fetch_address+1);
+        }
+        if self.obj_fetch_elapsed>=self.obj_fetch_stall {
+            self.finish_object_fetch(bus);
+            self.obj_fetch_active=false;
+        }
+        true
+    }
+
+    fn finish_object_fetch(&mut self,bus:&MemoryBus) {
+        let sprite=self.selected_sprites[usize::from(self.obj_fetch_slot)];
+        let cgb=bus.ppu_color_features_enabled();
+        for pixel_x in 0..8i16 {
+            let screen_x=sprite.x+pixel_x;
+            if !(0..SCREEN_WIDTH as i16).contains(&screen_x) {continue;}
+            let bit=if self.obj_fetch_attr&0x20!=0 {pixel_x as u8}else{7-pixel_x as u8};
+            let color=((self.obj_fetch_high>>bit)&1)*2+((self.obj_fetch_low>>bit)&1);
+            if color==0 {continue;}
+            let x=screen_x as usize;
+            let candidate_priority=if cgb {
+                (i16::from(sprite.index),sprite.index)
+            } else {
+                (sprite.x,sprite.index)
+            };
+            let current=self.obj_line[x];
+            let current_priority=if cgb {
+                (i16::from(current.index),current.index)
+            } else {
+                (current.priority_x,current.index)
+            };
+            if current.valid && candidate_priority>=current_priority {continue;}
+            self.obj_line[x]=ObjFifoPixel {
+                color,
+                palette:if cgb {self.obj_fetch_attr&7}else{(self.obj_fetch_attr>>4)&1},
+                behind_bg:self.obj_fetch_attr&0x80!=0,
+                index:sprite.index,
+                priority_x:sprite.x,
+                valid:true,
+            };
+        }
+    }
+
+    fn composite_object_pixel(&self,bus:&MemoryBus,lcdc:u8,x:usize)->Option<u32> {
+        let object=*self.obj_line.get(x)?;
+        if !object.valid {return None;}
+        let cgb=bus.ppu_color_features_enabled();
+        let bg_nonzero=self.bg_ids[x]!=0;
+        let visible=if cgb {
+            !bg_nonzero || lcdc&1==0 || !(self.bg_priority[x] || object.behind_bg)
+        } else {
+            !object.behind_bg || !bg_nonzero
+        };
+        if !visible {return None;}
+        Some(if cgb {
+            bus.ppu_palette_color(true,object.palette,object.color)
+        } else if bus.mode().uses_compatibility_palette_ram() {
+            let palette=if object.palette!=0 {bus.read(0xFF49)}else{bus.read(0xFF48)};
+            let shade=(palette>>(object.color*2))&3;
+            bus.ppu_palette_color(true,object.palette,shade)
+        } else {
+            let palette=if object.palette!=0 {bus.read(0xFF49)}else{bus.read(0xFF48)};
+            self.dmg_color(object.color,palette)
+        })
+    }
+
     fn tick_background_pipeline(&mut self,bus:&MemoryBus,lcdc:u8) {
-        self.tick_background_fetcher(bus,lcdc);
         if self.bg_startup_dots!=0 {
+            self.tick_background_fetcher(bus,lcdc);
             self.bg_startup_dots-=1;
             return;
         }
         if self.bg_output_x>=SCREEN_WIDTH as u16 {return;}
         self.maybe_start_window(bus,lcdc);
-        if self.bg_startup_dots!=0 {return;}
+        if self.bg_startup_dots!=0 {
+            self.tick_background_fetcher(bus,lcdc);
+            self.bg_startup_dots-=1;
+            return;
+        }
+        if self.tick_object_fetcher(bus,lcdc) {return;}
+        self.tick_background_fetcher(bus,lcdc);
         let Some(pixel)=self.pop_bg_fifo() else {return;};
         if self.bg_discard_pixels!=0 {
             self.bg_discard_pixels-=1;
@@ -387,10 +545,15 @@ impl Ppu {
         }
         let x=usize::from(self.bg_output_x);
         let y=usize::from(self.line);
-        let color=if pixel.window {self.window_used_this_line=true;pixel.color}else{pixel.color};
-        self.bg_ids[x]=if lcdc&1==0&&!bus.ppu_color_features_enabled(){0}else{color};
+        if pixel.window {self.window_used_this_line=true;}
+        self.bg_ids[x]=if lcdc&1==0&&!bus.ppu_color_features_enabled(){0}else{pixel.color};
         self.bg_priority[x]=pixel.priority;
         self.framebuffer[y*SCREEN_WIDTH+x]=self.resolve_bg_pixel(bus,lcdc,pixel);
+        if lcdc&0x02!=0 {
+            if let Some(object)=self.composite_object_pixel(bus,lcdc,x) {
+                self.framebuffer[y*SCREEN_WIDTH+x]=object;
+            }
+        }
         self.bg_output_x+=1;
     }
 
@@ -549,13 +712,13 @@ impl Ppu {
                 self.framebuffer[y*SCREEN_WIDTH+x]=bg_color;
             }
             if used_window {self.window_line=self.window_line.wrapping_add(1);}
+            if lcdc&0x02!=0 {
+                let count=usize::from(self.selected_sprite_count);
+                let selected=self.selected_sprites;
+                self.render_sprites_from_selection(bus,lcdc,y,&selected[..count]);
+            }
         } else if self.window_used_this_line {
             self.window_line=self.window_line.wrapping_add(1);
-        }
-        if lcdc&0x02!=0 {
-            let count=usize::from(self.selected_sprite_count);
-            let selected=self.selected_sprites;
-            self.render_sprites_from_selection(bus,lcdc,y,&selected[..count]);
         }
     }
 
@@ -931,6 +1094,32 @@ mod tests {
         ppu.tick(&mut bus,173); // Reach HBlank and render the line.
         assert_eq!(ppu.framebuffer()[0],WHITE,
             "mode-3 sprite fetch must observe the tile written by active OAM DMA");
+    }
+
+    #[test]
+    fn object_fetch_stalls_bg_fifo_and_emits_sprite_pixels_during_mode3() {
+        let mut bus=bus();
+        bus.write(0xFF40,0x93);
+        bus.write(0xFF48,0xE4);
+        bus.write(0x8000,0xFF);
+        bus.write(0x8001,0x00);
+        bus.write(0xFE00,16);
+        bus.write(0xFE01,8);
+        bus.write(0xFE02,0);
+        bus.write(0xFE03,0);
+        let mut ppu=Ppu::new();
+
+        ppu.tick(&mut bus,93);
+        assert!(ppu.obj_fetch_active,"the object fetch starts at visible X=0");
+        assert_eq!(ppu.bg_output_x,0,"the object fetch holds BG pixel output");
+        assert_eq!(ppu.obj_fetch_stall,11,"X=0 with SCX=0 uses the eleven-dot fetch phase");
+
+        ppu.tick(&mut bus,10);
+        assert!(!ppu.obj_fetch_active,"the scheduled object fetch completes after its phase");
+        assert_eq!(ppu.bg_output_x,0,"BG output resumes on the dot after the object fetch");
+        ppu.tick(&mut bus,1);
+        assert_eq!(ppu.bg_output_x,1);
+        assert_eq!(ppu.framebuffer()[0],LIGHT,"the fetched OBJ pixel is composed as it leaves the BG FIFO");
     }
 
     #[test]
