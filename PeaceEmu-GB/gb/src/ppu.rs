@@ -1312,7 +1312,7 @@ mod tests {
         ppu.tick_with_interrupts(&mut bus,1,&mut requests);
         assert_ne!(requests&0x02,0,"line zero enters mode 2");
         requests=0;
-        ppu.tick_with_interrupts(&mut bus,455,&mut requests);
+        ppu.tick_with_interrupts(&mut bus,454,&mut requests);
         assert_eq!((ppu.line(),ppu.dot()),(0,456-1));
         assert_eq!(requests&0x02,0,"mode 2 is not active during the previous line's HBlank");
 
